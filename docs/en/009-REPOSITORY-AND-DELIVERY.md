@@ -724,6 +724,7 @@ Additional constraints:
 Additional constraints:
 
 - Support selecting a source subtree and target location from Firefox / Chrome native bookmark trees, then running overwrite import, overwrite export, merge import, or merge export.
+- The Iter17 MVP is implemented: `packages/amagi-sync-client` provides neutral transfer tree, Netscape HTML parse/serialize, selector/exclusion/dedupe helpers; `packages/amagi-webext` provides Chrome / Firefox root/folder discovery, selected subtree load, and browser target preview/apply; `apps/extension-web` options wires the two-direction native transfer UI.
 - Required common use cases:
   - Firefox "Bookmarks Toolbar" -> a specific amagi location -> Chrome "Bookmarks Toolbar"
   - Firefox "Bookmarks Toolbar" -> a specific amagi location -> Firefox "Mobile Bookmarks"

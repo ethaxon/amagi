@@ -127,6 +127,8 @@ After Iter15, the adapter main line adds these requirements:
 - Extension options and Dashboard both support bookmark HTML import/export; the popup does not handle HTML file I/O. Safari first-stage support only promises an HTML file bridge, not full native bookmark tree read/write.
 - `packages/amagi-sync-client` owns the unified transfer mode and selector/exclusion types; future native-tree extension modes should reuse those types.
 - `apps/extension-web` may host popup/options/side-panel containers, but sync modes, dedupe, and HTML tree parse/serialize logic must move down into shared packages.
+- Starting in Iter17, `packages/amagi-webext` exposes native root/folder discovery, selected subtree load, and browser target preview/apply; Chrome / Firefox toolbar, other/unfiled, mobile, root, and ordinary folders are normalized into `BrowserBookmarkTargetView`. Missing `browser.bookmarks` API or unwritable root targets return typed errors.
+- For Amagi -> browser `overwrite_export`, preview summary counts nodes that will be deleted, and apply prefers `removeTree` for folder/subtree deletion; separators do not participate in dedupe and are not treated as delete keep keys.
 - Conflict resolution UI
 - Real extension OIDC / token-set login loop
 - Firefox / Safari real browser load smoke

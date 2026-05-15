@@ -27,6 +27,11 @@ test("loads the MV3 service worker, popup, options, and background status path",
 	).toBeVisible();
 	await expect(optionsPage.getByText("API Base URL")).toBeVisible();
 	await expect(optionsPage.getByText("OIDC Source")).toBeVisible();
+	await expect(
+		optionsPage.getByRole("heading", { name: "Native bookmark transfer" }),
+	).toBeVisible();
+	await expect(optionsPage.getByText("Browser -> amagi")).toBeVisible();
+	await expect(optionsPage.getByText("Amagi -> browser")).toBeVisible();
 	await optionsPage.getByRole("button", { name: "Save Options" }).click();
 	await expect(
 		optionsPage.getByText("Saved local extension config."),

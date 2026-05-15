@@ -331,11 +331,13 @@ Iter15 之后的 sync 主线先补普通书签同步，不接入加密 vault。
 - 排除规则使用 `excludeNodeIds`、`excludePaths`、`excludeTitles`，path/title 比较前需要 trim + lowercase normalization。
 - 浏览器原生树字段预留为 `browserRootKind`、`browserFolderId`、`browserFolderPath`，由 adapter 负责把平台本地 root/folder 映射成稳定 selector。
 - 当前 HTML import 已落地两阶段 `preview -> apply`：preview 只解析和持久化计划，apply 必须消费 preview id、校验 owner/library/head clock/expiry/confirm 后再写 bookmark mutation。
+- Extension 原生浏览器树 MVP 复用 Netscape HTML 作为 browser 与 backend 之间的 transfer serialization：Browser -> amagi 先由 `packages/amagi-webext` 读取 selected subtree，再由 `packages/amagi-sync-client` 序列化为 HTML 并调用 Dashboard HTML import preview/apply；Amagi -> browser 先调用 Dashboard HTML export，再在 extension 本地解析 HTML 并生成 browser-side preview/apply。
 
 同层级去重规则只承诺在 extension 原生树同步中执行：
 
 - bookmark 以 normalized URL 为主键，同 parent 下重复 URL 默认保留较早/已有节点，合并 title/meta 时必须可解释。
-- folder 以同 parent 下 normalized title 为候选 key，但不得误删 title 相同而内容不同的 folder；有歧义时进入 preview conflict。
+- folder 以同 parent 下 normalized title 为候选 key；若同 parent 下已有多个同名 folder，本轮 extension MVP 不自动删除或合并该 subtree，而是在 preview summary 中计入 warning / skipped。
+- `overwrite_export` 删除 browser target 下未保留的 children；folder/subtree 删除优先使用 `browser.bookmarks.removeTree`，bookmark 删除可使用 `remove`。
 - Dashboard Web 不能伪造 browser native tree 能力；Dashboard 只处理 amagi tree 与 HTML import/export。
 
 必须覆盖的用例：

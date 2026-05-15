@@ -125,6 +125,7 @@ Starting in Iter15, Dashboard / Extension need a shared formal bookmark manageme
 - Add `packages/amagi-bookmark-ui` or an equivalent package based on shadcn + Tailwind CSS; bookmark management should no longer be assembled from demo forms inside Dashboard.
 - The current shared package foundation provides a reusable bookmark tree, node editor, create actions, move target picker, delete/restore action entrypoints, an HTML import/export panel, and loading / empty / error / populated states.
 - The HTML import/export panel receives typed callbacks from the container; the shared UI owns file reading, mode selection, target/root selectors, excluded paths/titles, preview summary, apply confirmation, and export download, but not auth, API base URLs, or business clients.
+- Extension options is the UI surface for native browser bookmark transfer: it shows Browser -> amagi and Amagi -> browser selector, mode, exclude, preview, and apply controls, and renders native bookmarks API loading/error/success states. The popup remains a status and options-entry surface and does not perform native tree mutation.
 - UI must be responsive for:
   - desktop Dashboard wide screens
   - mobile Web / PWA narrow screens

@@ -27,6 +27,17 @@ export const BookmarkTransferMode = {
 export type BookmarkTransferMode =
 	(typeof BookmarkTransferMode)[keyof typeof BookmarkTransferMode];
 
+export const BrowserBookmarkRootKind = {
+	Toolbar: "toolbar",
+	Other: "other",
+	Mobile: "mobile",
+	Root: "root",
+	Folder: "folder",
+} as const;
+
+export type BrowserBookmarkRootKind =
+	(typeof BrowserBookmarkRootKind)[keyof typeof BrowserBookmarkRootKind];
+
 export interface BookmarkTransferSelector {
 	libraryId?: string | null;
 	rootNodeId?: string | null;
@@ -34,9 +45,37 @@ export interface BookmarkTransferSelector {
 	excludeNodeIds: string[];
 	excludePaths: string[];
 	excludeTitles: string[];
-	browserRootKind?: string | null;
+	browserRootKind?: BrowserBookmarkRootKind | null;
 	browserFolderId?: string | null;
 	browserFolderPath?: string | null;
+}
+
+export interface BrowserBookmarkTargetView {
+	id: string;
+	parentId: string | null;
+	title: string;
+	rootKind: BrowserBookmarkRootKind;
+	path: string;
+	canReadChildren: boolean;
+	canWriteChildren: boolean;
+}
+
+export interface BookmarkTransferNode {
+	nodeType: LocalNodeType;
+	title: string;
+	url: string | null;
+	children: BookmarkTransferNode[];
+}
+
+export interface BookmarkTransferSummary {
+	foldersCreated: number;
+	bookmarksCreated: number;
+	nodesUpdated: number;
+	nodesDeleted: number;
+	nodesSkipped: number;
+	duplicatesMerged: number;
+	excludedSubtrees: number;
+	warnings: string[];
 }
 
 export const ManualSyncStatus = {

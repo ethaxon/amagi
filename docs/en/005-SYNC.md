@@ -331,11 +331,13 @@ Unified selector / exclusion fields:
 - Exclusions use `excludeNodeIds`, `excludePaths`, and `excludeTitles`; paths/titles are trimmed and lowercased before comparison.
 - Native browser tree fields are reserved as `browserRootKind`, `browserFolderId`, and `browserFolderPath`; adapters map platform-local roots/folders into stable selectors.
 - The current HTML import path has a two-phase `preview -> apply` implementation: preview only parses and persists the plan, while apply must consume the preview id and verify owner/library/head clock/expiry/confirm before writing bookmark mutations.
+- The Extension native browser-tree MVP reuses Netscape HTML as the transfer serialization between browser and backend: Browser -> amagi reads the selected subtree through `packages/amagi-webext`, serializes it in `packages/amagi-sync-client`, and calls the Dashboard HTML import preview/apply endpoints; Amagi -> browser calls the Dashboard HTML export endpoint, then the extension parses the HTML locally and runs browser-side preview/apply.
 
 Same-level deduplication is only promised for extension native-tree sync:
 
 - bookmarks use normalized URL as the primary key; duplicate URLs under the same parent keep the earlier/existing node by default, and title/meta merging must be explainable.
-- folders use normalized title under the same parent as a candidate key, but a same-title folder with different contents must not be deleted blindly; ambiguous cases enter preview conflicts.
+- folders use normalized title under the same parent as a candidate key; when multiple existing same-title folders exist under one parent, the current extension MVP does not automatically delete or merge that subtree and instead records a warning / skipped count in preview summary.
+- `overwrite_export` deletes browser target children that are not kept; folder/subtree deletion must prefer `browser.bookmarks.removeTree`, while bookmark deletion may use `remove`.
 - Dashboard Web must not fake browser native tree capabilities; Dashboard only handles amagi trees and HTML import/export.
 
 Required use cases:

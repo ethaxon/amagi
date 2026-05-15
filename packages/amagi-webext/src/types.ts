@@ -27,6 +27,11 @@ export interface BrowserBookmarksLike {
 	removeTree?(id: string): Promise<void>;
 }
 
+export interface BrowserBookmarkTransferErrorPayload {
+	code: string;
+	message: string;
+}
+
 export interface BrowserStorageAreaLike {
 	get(
 		keys?: string | string[] | Record<string, unknown> | null,

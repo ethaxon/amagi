@@ -7,4 +7,5 @@ export * from "./local-tree";
 export * from "./normalize";
 export * from "./orchestrator";
 export * from "./storage";
+export * from "./transfer";
 export * from "./types";

@@ -127,6 +127,8 @@ Iter15 之后的 adapter 主线增加以下要求：
 - extension options 与 Dashboard 都支持 bookmark HTML import/export；popup 不承载 HTML 文件读写。Safari 首阶段只承诺 HTML 文件桥接，不承诺原生书签树完整读写。
 - `packages/amagi-sync-client` 维护统一 transfer mode 与 selector/exclusion types，extension adapter 后续原生树模式应复用这些类型。
 - `apps/extension-web` 可以承载 popup/options/side panel 容器，但同步模式、dedupe 与 HTML tree 解析/序列化逻辑必须下沉到共享 package。
+- Iter17 起 `packages/amagi-webext` 暴露 native root/folder discovery、selected subtree load、browser target preview/apply；Chrome / Firefox 的 toolbar、other/unfiled、mobile、root 与普通 folder 会归一化为 `BrowserBookmarkTargetView`。缺少 `browser.bookmarks` API 或不可写 root target 时返回 typed error。
+- Amagi -> browser 的 `overwrite_export` 在 preview summary 中计数将删除节点，apply 时对 folder/subtree 优先调用 `removeTree`；separator 不参与 dedupe，也不会作为删除保留 key。
 - conflict resolution UI
 - 真实 extension OIDC / token-set 登录闭环
 - Firefox / Safari 真实浏览器加载 smoke

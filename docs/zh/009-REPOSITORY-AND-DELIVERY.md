@@ -724,6 +724,7 @@ implementation iteration 文档统一命名：Guide 使用 `temp/IMPL_ITERn_GUID
 补充约束：
 
 - 支持从 Firefox / Chrome 原生书签树选择源子树与目标位置，执行覆盖导入、覆盖导出、合并导入、合并导出。
+- Iter17 MVP 已落地：`packages/amagi-sync-client` 提供 neutral transfer tree、Netscape HTML parse/serialize、selector/exclusion/dedupe helper；`packages/amagi-webext` 提供 Chrome / Firefox root/folder discovery、selected subtree load、browser target preview/apply；`apps/extension-web` options 接入两方向 native transfer UI。
 - 常见用例必须覆盖：
   - Firefox “书签工具栏” -> amagi 指定位置 -> Chrome “书签工具栏”
   - Firefox “书签工具栏” -> amagi 指定位置 -> Firefox “移动设备上的书签”
