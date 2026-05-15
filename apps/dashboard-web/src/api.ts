@@ -57,6 +57,67 @@ export interface SyncProfileDetailView {
 	targets: SyncProfileTargetView[];
 }
 
+export interface LibraryView {
+	id: string;
+	kind: string;
+	name: string;
+	currentRevisionClock: number;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface BookmarkNodeView {
+	id: string;
+	libraryId: string;
+	parentId: string | null;
+	nodeType: "folder" | "bookmark" | "separator";
+	title: string;
+	url: string | null;
+	urlNormalized: string | null;
+	sortKey: string;
+	isDeleted: boolean;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface LibraryTreeView {
+	library: LibraryView;
+	nodes: BookmarkNodeView[];
+}
+
+export interface BookmarkNodeDetailView {
+	library: LibraryView;
+	node: BookmarkNodeView;
+}
+
+export interface CreateLibraryInput {
+	name: string;
+	kind: "normal";
+}
+
+export interface CreateNodeInput {
+	parentId: string;
+	nodeType: "folder" | "bookmark" | "separator";
+	title: string;
+	url?: string;
+	sortKey?: string;
+}
+
+export interface UpdateNodeInput {
+	title?: string;
+	url?: string;
+	sortKey?: string;
+}
+
+export interface MoveNodeInput {
+	parentId: string;
+	sortKey?: string;
+}
+
+export interface DeleteNodeInput {
+	recursive?: boolean;
+}
+
 export interface CreateSyncProfileInput {
 	name: string;
 	mode: SyncProfileMode;
@@ -114,6 +175,81 @@ export function createDashboardApiClient(options: DashboardApiClientOptions) {
 	const fetchImpl = options.fetchImpl ?? fetch;
 
 	return {
+		listLibraries() {
+			return request<LibraryView[]>("/api/v1/dashboard/libraries", {
+				method: "GET",
+			});
+		},
+		createLibrary(input: CreateLibraryInput) {
+			return request<LibraryTreeView>("/api/v1/dashboard/libraries", {
+				method: "POST",
+				body: JSON.stringify(input),
+			});
+		},
+		getLibraryTree(libraryId: string) {
+			return request<LibraryTreeView>(
+				`/api/v1/dashboard/libraries/${libraryId}/tree`,
+				{
+					method: "GET",
+				},
+			);
+		},
+		getNode(nodeId: string) {
+			return request<BookmarkNodeDetailView>(
+				`/api/v1/dashboard/nodes/${nodeId}`,
+				{
+					method: "GET",
+				},
+			);
+		},
+		createNode(options: { libraryId: string; input: CreateNodeInput }) {
+			return request<BookmarkNodeView>(
+				`/api/v1/dashboard/libraries/${options.libraryId}/nodes`,
+				{
+					method: "POST",
+					body: JSON.stringify({
+						...options.input,
+						parentId: options.input.parentId,
+					}),
+				},
+			);
+		},
+		updateNode(options: { nodeId: string; input: UpdateNodeInput }) {
+			return request<BookmarkNodeView>(
+				`/api/v1/dashboard/nodes/${options.nodeId}`,
+				{
+					method: "PATCH",
+					body: JSON.stringify(options.input),
+				},
+			);
+		},
+		moveNode(options: { nodeId: string; input: MoveNodeInput }) {
+			return request<BookmarkNodeView>(
+				`/api/v1/dashboard/nodes/${options.nodeId}/move`,
+				{
+					method: "POST",
+					body: JSON.stringify(options.input),
+				},
+			);
+		},
+		deleteNode(options: { nodeId: string; input?: DeleteNodeInput }) {
+			return request<BookmarkNodeView>(
+				`/api/v1/dashboard/nodes/${options.nodeId}/delete`,
+				{
+					method: "POST",
+					body: JSON.stringify(options.input ?? {}),
+				},
+			);
+		},
+		restoreNode(nodeId: string) {
+			return request<BookmarkNodeView>(
+				`/api/v1/dashboard/nodes/${nodeId}/restore`,
+				{
+					method: "POST",
+					body: JSON.stringify({}),
+				},
+			);
+		},
 		listSyncProfiles() {
 			return request<SyncProfileDetailView[]>(
 				"/api/v1/dashboard/sync-profiles",

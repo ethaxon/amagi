@@ -24,9 +24,7 @@ export async function detectWebExtCapabilities(
 async function detectBrowserFamily(
 	browserLike: BrowserLike,
 ): Promise<BrowserFamily> {
-	const browserInfo = await browserLike.runtime
-		?.getBrowserInfo?.()
-		.catch(() => null);
+	const browserInfo = await readBrowserInfo(browserLike);
 	const name = browserInfo?.name?.toLowerCase();
 	if (name?.includes("firefox")) {
 		return "firefox";
@@ -40,9 +38,23 @@ async function detectBrowserFamily(
 	return browserLike.chrome ? "chrome" : "unknown";
 }
 
+async function readBrowserInfo(
+	browserLike: BrowserLike,
+): Promise<{ name?: string } | null> {
+	try {
+		return (await browserLike.runtime?.getBrowserInfo?.()) ?? null;
+	} catch {
+		return null;
+	}
+}
+
 function readManifestVersion(browserLike: BrowserLike): number | undefined {
-	return (
-		browserLike.runtime?.getManifest?.()?.manifest_version ??
-		browserLike.chrome?.runtime?.getManifest?.()?.manifest_version
-	);
+	try {
+		return (
+			browserLike.runtime?.getManifest?.()?.manifest_version ??
+			browserLike.chrome?.runtime?.getManifest?.()?.manifest_version
+		);
+	} catch {
+		return undefined;
+	}
 }

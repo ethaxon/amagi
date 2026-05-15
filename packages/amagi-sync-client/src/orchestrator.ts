@@ -1,6 +1,7 @@
 import type { SyncAdapter } from "./adapter";
 import { buildLocalApplyPlan } from "./apply-plan";
 import { buildLocalMutations } from "./diff";
+import { ManualSyncDomainError, ManualSyncErrorCode } from "./errors";
 import { normalizeLocalTree } from "./normalize";
 import { createEmptySyncState, type SyncStorage } from "./storage";
 import type {
@@ -87,7 +88,12 @@ export async function runManualSync(
 		(library) => library.projection === "include",
 	);
 	if (!selectedLibrary) {
-		throw new Error("manual sync requires at least one included library");
+		throw new ManualSyncDomainError({
+			code: ManualSyncErrorCode.NoIncludedLibrary,
+			message:
+				"No included normal library is available for manual sync. Create a normal library in Dashboard, then retry Preview Manual Sync.",
+			remediation: "create_normal_library_in_dashboard",
+		});
 	}
 	const cursor =
 		state.cursorsByLibraryId[selectedLibrary.id] ??

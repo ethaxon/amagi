@@ -118,6 +118,14 @@ Currently not yet implemented:
 - Automatic background sync
 - Side panel
 - Complete preview/apply UI interaction
+
+After Iter15, the adapter main line adds these requirements:
+
+- Select sync source and target subtrees by native browser folder id / path; do not default to whole-tree sync.
+- Special Chromium / Firefox roots such as bookmarks toolbar, other bookmarks, and mobile bookmarks must be normalized by the adapter layer into stable selectors, while UI displays friendly localized names.
+- The extension side supports overwrite import, overwrite export, merge import, and merge export manual modes, while same-level dedupe, excluded subtrees, and preview/apply state are handled by shared sync-client semantics.
+- Extension and Dashboard both support bookmark HTML import/export; Safari first-stage support only promises an HTML file bridge, not full native bookmark tree read/write.
+- `apps/extension-web` may host popup/options/side-panel containers, but sync modes, dedupe, and HTML tree parse/serialize logic must move down into shared packages.
 - Conflict resolution UI
 - Real extension OIDC / token-set login loop
 - Firefox / Safari real browser load smoke

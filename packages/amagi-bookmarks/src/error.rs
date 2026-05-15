@@ -28,6 +28,9 @@ pub enum BookmarkError {
     #[snafu(display("root bookmark node is immutable"))]
     RootNodeImmutable,
 
+    #[snafu(display("non-empty folder delete requires recursive=true"))]
+    NonEmptyFolderRequiresRecursive,
+
     #[snafu(display("vault libraries require a security policy and are not supported in Iter6"))]
     VaultNotSupportedInIter6,
 
@@ -49,6 +52,7 @@ impl BookmarkError {
             Self::InvalidParent => "invalid_parent",
             Self::InvalidUrl => "invalid_url",
             Self::RootNodeImmutable => "root_node_immutable",
+            Self::NonEmptyFolderRequiresRecursive => "non_empty_folder_requires_recursive",
             Self::VaultNotSupportedInIter6 => "vault_not_supported_in_iter6",
             Self::Unauthenticated => "unauthenticated",
             Self::Forbidden => "forbidden",
@@ -64,6 +68,7 @@ impl BookmarkError {
             | Self::InvalidParent
             | Self::InvalidUrl
             | Self::RootNodeImmutable
+            | Self::NonEmptyFolderRequiresRecursive
             | Self::VaultNotSupportedInIter6 => 400,
             Self::DatabaseUnavailable => 503,
             Self::DatabaseQuery { .. } => 500,

@@ -49,9 +49,9 @@ export function buildLocalApplyPlan(context: ApplyPlanContext): LocalApplyOp[] {
 		context.mappingsByClientExternalId,
 		context.createdMappings ?? [],
 	);
-	const ops = context.serverOps.map((serverOp) =>
-		toLocalApplyOp(serverOp, reverseMapping),
-	);
+	const ops = context.serverOps
+		.filter((serverOp) => serverOp.opType.startsWith("node."))
+		.map((serverOp) => toLocalApplyOp(serverOp, reverseMapping));
 	return ops.sort((left, right) => left.phase - right.phase);
 }
 

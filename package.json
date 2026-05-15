@@ -16,7 +16,6 @@
 	],
 	"license": "MPL-2.0",
 	"author": "Zhou Yeheng <root@aitiotekt.com>",
-	"packageManager": "pnpm@11.0.3",
 	"engines": {
 		"node": ">=24.4.0"
 	},
@@ -29,7 +28,7 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.4.14",
-		"@j178/prek": "^0.3.11",
+		"@j178/prek": "^0.4.0",
 		"@tailwindcss/vite": "^4.2.4",
 		"@types/node": "^25.6.0",
 		"@types/react": "^19.2.14",
@@ -38,9 +37,12 @@
 		"react": "^19.2.5",
 		"react-dom": "^19.2.5",
 		"shx": "^0.4.0",
-		"tsdown": "^0.21.10",
+		"tsdown": "^0.22.0",
 		"typescript": "^6.0.3",
 		"vite": "^8.0.10",
-		"vitest": "^4.1.5"
+		"vitest": "^4.1.5",
+		"@playwright/cli": "^0.1.13",
+		"@playwright/test": "^1.60.0",
+		"playwright": "^1.60.0"
 	}
 }

@@ -6,6 +6,8 @@ import {
 	type FeedRequest,
 	type LocalApplyOp,
 	type LocalBookmarkNode,
+	ManualSyncDomainError,
+	ManualSyncErrorCode,
 	normalizeLocalTree,
 	runManualSync,
 	type SyncAdapter,
@@ -46,6 +48,79 @@ class FakeAdapter implements SyncAdapter {
 }
 
 describe("runManualSync", () => {
+	it("throws a typed domain error when no included library is available", async () => {
+		const storage = createMemorySyncStorage({
+			browserClientId: "client-1",
+			selectedProfileId: "profile-1",
+		});
+		const adapter = new FakeAdapter([]);
+		const api = {
+			async registerClient() {
+				throw new Error("register should not be called");
+			},
+			async startSession() {
+				return {
+					browserClient: {
+						id: "client-1",
+						deviceId: "device-1",
+						browserFamily: "chrome",
+						browserProfileName: "Default",
+						extensionInstanceId: "ext-1",
+						capabilities: {},
+						lastSeenAt: null,
+					},
+					selectedProfile: {
+						id: "profile-1",
+						name: "Default",
+						mode: "manual",
+						defaultDirection: "bidirectional",
+						conflictPolicy: "manual",
+						enabled: true,
+						rules: [],
+					},
+					availableProfiles: [],
+					libraries: [],
+					cursors: [],
+					serverTime: "2026-05-05T00:00:00Z",
+				};
+			},
+			async feed() {
+				throw new Error("feed should not be called");
+			},
+			async preview() {
+				throw new Error("preview should not be called");
+			},
+			async apply() {
+				throw new Error("apply should not be called");
+			},
+			async ackCursor() {
+				throw new Error("ack should not be called");
+			},
+		};
+
+		const error = await runManualSync({
+			api,
+			adapter,
+			storage,
+			auth: {
+				deviceName: "My Mac",
+				deviceType: "desktop",
+				platform: "macos",
+				browserFamily: "chrome",
+				browserProfileName: "Default",
+				extensionInstanceId: "ext-1",
+			},
+			confirmApply: () => true,
+		}).catch((reason: unknown) => reason);
+
+		expect(error).toBeInstanceOf(ManualSyncDomainError);
+		expect(error).toMatchObject({
+			code: ManualSyncErrorCode.NoIncludedLibrary,
+			remediation: "create_normal_library_in_dashboard",
+		});
+		expect(adapter.calls).toEqual(["capabilities"]);
+	});
+
 	it("completes register session feed preview apply adapter apply and ack", async () => {
 		const calls: string[] = [];
 		const adapter = new FakeAdapter([
@@ -355,6 +430,129 @@ describe("runManualSync", () => {
 		expect((await storage.loadState()).pendingPreview?.preview.previewId).toBe(
 			"preview-1",
 		);
+	});
+
+	it("stores a successful preview without applying when confirmation is denied", async () => {
+		const calls: string[] = [];
+		const adapter = new FakeAdapter([
+			{
+				clientExternalId: "root",
+				parentClientExternalId: null,
+				nodeType: "folder",
+				title: "Bookmarks Bar",
+				url: null,
+				sortKey: "a",
+			},
+		]);
+		const storage = createMemorySyncStorage({
+			browserClientId: "client-1",
+			selectedProfileId: "profile-1",
+		});
+		const api = {
+			async registerClient() {
+				throw new Error("register should not be called");
+			},
+			async startSession() {
+				calls.push("session");
+				return {
+					browserClient: {
+						id: "client-1",
+						deviceId: "device-1",
+						browserFamily: "chrome",
+						browserProfileName: "Default",
+						extensionInstanceId: "ext-1",
+						capabilities: {},
+						lastSeenAt: null,
+					},
+					selectedProfile: {
+						id: "profile-1",
+						name: "Default",
+						mode: "manual",
+						defaultDirection: "bidirectional",
+						conflictPolicy: "manual",
+						enabled: true,
+						rules: [],
+					},
+					availableProfiles: [],
+					libraries: [
+						{
+							id: "library-1",
+							name: "Default",
+							kind: "normal",
+							projection: "include",
+							currentRevisionClock: 1,
+						},
+					],
+					cursors: [],
+					serverTime: "2026-05-05T00:00:00Z",
+				};
+			},
+			async feed() {
+				calls.push("feed");
+				return {
+					browserClientId: "client-1",
+					libraryId: "library-1",
+					fromClock: 0,
+					toClock: 1,
+					currentClock: 1,
+					serverOps: [],
+					nextCursor: null,
+				};
+			},
+			async preview() {
+				calls.push("preview");
+				return {
+					previewId: "preview-ready-1",
+					expiresAt: "2026-05-05T00:10:00Z",
+					summary: {
+						serverToLocal: 0,
+						localToServerAccepted: 0,
+						conflicts: 0,
+					},
+					serverOps: [],
+					acceptedLocalMutations: [],
+					conflicts: [],
+				};
+			},
+			async apply() {
+				throw new Error("apply should not be called");
+			},
+			async ackCursor() {
+				throw new Error("ack should not be called");
+			},
+		};
+
+		const result = await runManualSync({
+			api,
+			adapter,
+			storage,
+			auth: {
+				deviceName: "My Mac",
+				deviceType: "desktop",
+				platform: "macos",
+				browserFamily: "chrome",
+				browserProfileName: "Default",
+				extensionInstanceId: "ext-1",
+			},
+			confirmApply: () => false,
+		});
+
+		expect(result.status).toBe("awaiting-confirmation");
+		expect(calls).toEqual(["session", "feed", "preview"]);
+		expect(adapter.calls).toEqual(["capabilities", "loadTree"]);
+		await expect(storage.loadState()).resolves.toMatchObject({
+			pendingPreview: {
+				libraryId: "library-1",
+				preview: {
+					previewId: "preview-ready-1",
+				},
+				needsUserResolution: false,
+			},
+			lastSyncStatus: {
+				state: "awaiting-confirmation",
+				libraryId: "library-1",
+			},
+		});
 	});
 
 	it("stores recovery state when adapter apply fails and does not ack", async () => {

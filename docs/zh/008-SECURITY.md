@@ -286,7 +286,7 @@ vault 默认不出现在：
 
 扩展认证基线应优先使用 SecurityDept `token-set-context` 的 `backend-oidc` mode 产物，并由 amagi 绑定到具体 browser client / extension instance。不要把 Dashboard cookie session 当作扩展后台同步 API 的隐含凭据。
 
-当前实现中，Dashboard 与 extension 共享 `packages/amagi-auth-client` 作为前端 auth boundary；extension 通过 `browser.storage.local` 适配 SecurityDept record store，让 popup / options / background 共享同一份 token-set state。
+当前实现中，Dashboard 与 extension 共享 `packages/amagi-auth-client` 作为前端 auth boundary。该包的根导出只保留 platform-neutral type、route builder 与 storage-independent helper；Dashboard/page callback helper 从 `@ethaxon/amagi-auth-client/web` 导入，WebExtension storage adapter 与 extension auth helper 从 `@ethaxon/amagi-auth-client/webext` 导入。extension 通过 `browser.storage.local` 适配 SecurityDept record store，让 popup / options / background 共享同一份 token-set state。
 
 ### 8.2 本地存储最小化
 

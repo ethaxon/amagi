@@ -8,6 +8,9 @@
 			"path": "./packages/amagi-sync-client/tsconfig.json"
 		},
 		{
+			"path": "./packages/amagi-bookmark-ui/tsconfig.json"
+		},
+		{
 			"path": "./packages/amagi-webext/tsconfig.json"
 		},
 		{

@@ -1,13 +1,21 @@
+import { AmagiAuthHost } from "@ethaxon/amagi-auth-client";
 import {
 	type AmagiAuthClient,
-	AmagiAuthHost,
 	createAmagiAuthClient,
-} from "@ethaxon/amagi-auth-client";
+} from "@ethaxon/amagi-auth-client/web";
+import {
+	type BookmarkCreateNodeInput,
+	BookmarkManager,
+	type BookmarkMoveNodeInput,
+	type BookmarkUpdateNodeInput,
+} from "@ethaxon/amagi-bookmark-ui";
 import { startTransition, useEffect, useState } from "react";
 
 import {
 	createDashboardApiClient,
 	type DashboardApiErrorPayload,
+	type LibraryTreeView,
+	type LibraryView,
 	type SyncProfileDetailView,
 } from "./api";
 import {
@@ -87,6 +95,19 @@ export function App() {
 	const [selectedProfileId, setSelectedProfileId] = useState<string | null>(
 		null,
 	);
+	const [libraries, setLibraries] = useState<LibraryView[]>([]);
+	const [selectedLibraryId, setSelectedLibraryId] = useState<string | null>(
+		null,
+	);
+	const [bookmarkTree, setBookmarkTree] = useState<LibraryTreeView | null>(
+		null,
+	);
+	const [bookmarkState, setBookmarkState] = useState<
+		"loading" | "empty" | "error" | "ready"
+	>("empty");
+	const [selectedBookmarkNodeId, setSelectedBookmarkNodeId] = useState<
+		string | null
+	>(null);
 	const [connectionMessage, setConnectionMessage] = useState(
 		"Load a dev sync profile list to start editing policy.",
 	);
@@ -303,6 +324,13 @@ export function App() {
 						>
 							{isLoading ? "Loading..." : "Load Profiles"}
 						</button>
+						<button
+							disabled={isLoading || !canCallDashboardApi}
+							onClick={() => void handleCreateDemoLibrary()}
+							type="button"
+						>
+							Create Demo Library
+						</button>
 					</div>
 					<p className="status-line">{connectionMessage}</p>
 					<details className="advanced-fallback">
@@ -419,6 +447,63 @@ export function App() {
 					</section>
 				) : null}
 
+				<section className="bookmark-workspace">
+					<div className="panel bookmark-toolbar">
+						<div className="panel-header-inline">
+							<p className="eyebrow">Bookmarks</p>
+							<a href="/docs/api" rel="noreferrer" target="_blank">
+								API Docs
+							</a>
+						</div>
+						<div className="profile-editor-grid">
+							<label>
+								<span>Library</span>
+								<select
+									disabled={libraries.length === 0 || isLoading}
+									value={selectedLibraryId ?? ""}
+									onChange={(event) =>
+										void handleSelectLibrary(event.currentTarget.value)
+									}
+								>
+									<option value="">No library selected</option>
+									{libraries.map((library) => (
+										<option key={library.id} value={library.id}>
+											{library.name}
+										</option>
+									))}
+								</select>
+							</label>
+							<button
+								disabled={isLoading || !canCallDashboardApi}
+								onClick={() => void handleLoadLibraries()}
+								type="button"
+							>
+								Load Libraries
+							</button>
+						</div>
+					</div>
+					<BookmarkManager
+						layout="desktop"
+						state={bookmarkState}
+						tree={bookmarkTree}
+						selectedNodeId={selectedBookmarkNodeId}
+						errorMessage="Bookmark tree could not be loaded."
+						onRefresh={() => void handleLoadLibraries()}
+						onSelectNode={setSelectedBookmarkNodeId}
+						onCreateNode={(input) => void handleCreateBookmarkNode(input)}
+						onUpdateNode={(nodeId, input) =>
+							void handleUpdateBookmarkNode(nodeId, input)
+						}
+						onMoveNode={(nodeId, input) =>
+							void handleMoveBookmarkNode(nodeId, input)
+						}
+						onDeleteNode={(nodeId, recursive) =>
+							void handleDeleteBookmarkNode(nodeId, recursive)
+						}
+						onRestoreNode={(nodeId) => void handleRestoreBookmarkNode(nodeId)}
+					/>
+				</section>
+
 				{selectedProfile ? (
 					<>
 						<section className="panel">
@@ -533,52 +618,57 @@ export function App() {
 								<input
 									placeholder="platform"
 									value={targetDraft.platform}
-									onChange={(event) =>
+									onChange={(event) => {
+										const platform = event.currentTarget.value;
 										setTargetDraft((current) => ({
 											...current,
-											platform: event.currentTarget.value,
-										}))
-									}
+											platform,
+										}));
+									}}
 								/>
 								<input
 									placeholder="deviceType"
 									value={targetDraft.deviceType}
-									onChange={(event) =>
+									onChange={(event) => {
+										const deviceType = event.currentTarget.value;
 										setTargetDraft((current) => ({
 											...current,
-											deviceType: event.currentTarget.value,
-										}))
-									}
+											deviceType,
+										}));
+									}}
 								/>
 								<input
 									placeholder="deviceId"
 									value={targetDraft.deviceId}
-									onChange={(event) =>
+									onChange={(event) => {
+										const deviceId = event.currentTarget.value;
 										setTargetDraft((current) => ({
 											...current,
-											deviceId: event.currentTarget.value,
-										}))
-									}
+											deviceId,
+										}));
+									}}
 								/>
 								<input
 									placeholder="browserFamily"
 									value={targetDraft.browserFamily}
-									onChange={(event) =>
+									onChange={(event) => {
+										const browserFamily = event.currentTarget.value;
 										setTargetDraft((current) => ({
 											...current,
-											browserFamily: event.currentTarget.value,
-										}))
-									}
+											browserFamily,
+										}));
+									}}
 								/>
 								<input
 									placeholder="browserClientId"
 									value={targetDraft.browserClientId}
-									onChange={(event) =>
+									onChange={(event) => {
+										const browserClientId = event.currentTarget.value;
 										setTargetDraft((current) => ({
 											...current,
-											browserClientId: event.currentTarget.value,
-										}))
-									}
+											browserClientId,
+										}));
+									}}
 								/>
 								<button
 									disabled={isLoading || !canCallDashboardApi}
@@ -619,30 +709,34 @@ export function App() {
 													<input
 														type="number"
 														value={draft.ruleOrder}
-														onChange={(event) =>
+														onChange={(event) => {
+															const ruleOrder = Number(
+																event.currentTarget.value,
+															);
 															setRuleDrafts((current) => ({
 																...current,
 																[rule.id]: {
 																	...draft,
-																	ruleOrder: Number(event.currentTarget.value),
+																	ruleOrder,
 																},
-															}))
-														}
+															}));
+														}}
 													/>
 												</td>
 												<td>
 													<select
 														value={draft.action}
-														onChange={(event) =>
+														onChange={(event) => {
+															const action = event.currentTarget
+																.value as RuleAction;
 															setRuleDrafts((current) => ({
 																...current,
 																[rule.id]: {
 																	...draft,
-																	action: event.currentTarget
-																		.value as RuleAction,
+																	action,
 																},
-															}))
-														}
+															}));
+														}}
 													>
 														{RULE_ACTIONS.map((action) => (
 															<option key={action} value={action}>
@@ -654,16 +748,17 @@ export function App() {
 												<td>
 													<select
 														value={draft.matcherType}
-														onChange={(event) =>
+														onChange={(event) => {
+															const matcherType = event.currentTarget
+																.value as RuleMatcherType;
 															setRuleDrafts((current) => ({
 																...current,
 																[rule.id]: {
 																	...draft,
-																	matcherType: event.currentTarget
-																		.value as RuleMatcherType,
+																	matcherType,
 																},
-															}))
-														}
+															}));
+														}}
 													>
 														{RULE_MATCHER_TYPES.map((matcherType) => (
 															<option key={matcherType} value={matcherType}>
@@ -675,15 +770,16 @@ export function App() {
 												<td>
 													<input
 														value={draft.matcherValue}
-														onChange={(event) =>
+														onChange={(event) => {
+															const matcherValue = event.currentTarget.value;
 															setRuleDrafts((current) => ({
 																...current,
 																[rule.id]: {
 																	...draft,
-																	matcherValue: event.currentTarget.value,
+																	matcherValue,
 																},
-															}))
-														}
+															}));
+														}}
 													/>
 												</td>
 												<td className="button-cluster">
@@ -711,21 +807,23 @@ export function App() {
 								<input
 									type="number"
 									value={newRuleDraft.ruleOrder}
-									onChange={(event) =>
+									onChange={(event) => {
+										const ruleOrder = Number(event.currentTarget.value);
 										setNewRuleDraft((current) => ({
 											...current,
-											ruleOrder: Number(event.currentTarget.value),
-										}))
-									}
+											ruleOrder,
+										}));
+									}}
 								/>
 								<select
 									value={newRuleDraft.action}
-									onChange={(event) =>
+									onChange={(event) => {
+										const action = event.currentTarget.value as RuleAction;
 										setNewRuleDraft((current) => ({
 											...current,
-											action: event.currentTarget.value as RuleAction,
-										}))
-									}
+											action,
+										}));
+									}}
 								>
 									{RULE_ACTIONS.map((action) => (
 										<option key={action} value={action}>
@@ -735,12 +833,14 @@ export function App() {
 								</select>
 								<select
 									value={newRuleDraft.matcherType}
-									onChange={(event) =>
+									onChange={(event) => {
+										const matcherType = event.currentTarget
+											.value as RuleMatcherType;
 										setNewRuleDraft((current) => ({
 											...current,
-											matcherType: event.currentTarget.value as RuleMatcherType,
-										}))
-									}
+											matcherType,
+										}));
+									}}
 								>
 									{RULE_MATCHER_TYPES.map((matcherType) => (
 										<option key={matcherType} value={matcherType}>
@@ -751,12 +851,13 @@ export function App() {
 								<input
 									placeholder="matcherValue"
 									value={newRuleDraft.matcherValue}
-									onChange={(event) =>
+									onChange={(event) => {
+										const matcherValue = event.currentTarget.value;
 										setNewRuleDraft((current) => ({
 											...current,
-											matcherValue: event.currentTarget.value,
-										}))
-									}
+											matcherValue,
+										}));
+									}}
 								/>
 								<button
 									disabled={isLoading || !canCallDashboardApi}
@@ -842,6 +943,133 @@ export function App() {
 			setSelectedProfileId(nextProfile.id);
 			setConnectionMessage(`Created profile ${nextProfile.name}.`);
 		});
+	}
+
+	async function handleCreateDemoLibrary() {
+		await withClient(async (client) => {
+			const tree = await client.createLibrary({
+				name: "Default",
+				kind: "normal",
+			});
+			setLibraries((current) => upsertLibrary(current, tree.library));
+			setSelectedLibraryId(tree.library.id);
+			setBookmarkTree(tree);
+			setBookmarkState("ready");
+			setSelectedBookmarkNodeId(tree.nodes[0]?.id ?? null);
+			setConnectionMessage(
+				`Created normal library ${tree.library.name}. Return to the extension and run Preview Manual Sync again.`,
+			);
+		});
+	}
+
+	async function handleLoadLibraries() {
+		await withClient(async (client) => {
+			setBookmarkState("loading");
+			const nextLibraries = await client.listLibraries();
+			setLibraries(nextLibraries);
+			const nextLibraryId = selectedLibraryId ?? nextLibraries[0]?.id ?? null;
+			setSelectedLibraryId(nextLibraryId);
+			if (!nextLibraryId) {
+				setBookmarkTree(null);
+				setSelectedBookmarkNodeId(null);
+				setBookmarkState("empty");
+				setConnectionMessage("No bookmark libraries are available.");
+				return;
+			}
+			await refreshBookmarkTree(client, nextLibraryId);
+			setConnectionMessage(
+				`Loaded ${nextLibraries.length} bookmark library(s).`,
+			);
+		});
+	}
+
+	async function handleSelectLibrary(libraryId: string) {
+		if (!libraryId) {
+			setSelectedLibraryId(null);
+			setBookmarkTree(null);
+			setSelectedBookmarkNodeId(null);
+			setBookmarkState("empty");
+			return;
+		}
+		await withClient(async (client) => {
+			setBookmarkState("loading");
+			setSelectedLibraryId(libraryId);
+			await refreshBookmarkTree(client, libraryId);
+		});
+	}
+
+	async function handleCreateBookmarkNode(input: BookmarkCreateNodeInput) {
+		if (!selectedLibraryId) {
+			return;
+		}
+		await withClient(async (client) => {
+			const node = await client.createNode({
+				libraryId: selectedLibraryId,
+				input,
+			});
+			setSelectedBookmarkNodeId(node.id);
+			await refreshBookmarkTree(client, selectedLibraryId);
+			setConnectionMessage(`Created bookmark node ${node.title}.`);
+		});
+	}
+
+	async function handleUpdateBookmarkNode(
+		nodeId: string,
+		input: BookmarkUpdateNodeInput,
+	) {
+		await withClient(async (client) => {
+			const node = await client.updateNode({ nodeId, input });
+			setSelectedBookmarkNodeId(node.id);
+			await refreshBookmarkTree(client, node.libraryId);
+			setConnectionMessage(`Updated bookmark node ${node.title}.`);
+		});
+	}
+
+	async function handleMoveBookmarkNode(
+		nodeId: string,
+		input: BookmarkMoveNodeInput,
+	) {
+		await withClient(async (client) => {
+			const node = await client.moveNode({ nodeId, input });
+			setSelectedBookmarkNodeId(node.id);
+			await refreshBookmarkTree(client, node.libraryId);
+			setConnectionMessage(`Moved bookmark node ${node.title}.`);
+		});
+	}
+
+	async function handleDeleteBookmarkNode(nodeId: string, recursive: boolean) {
+		await withClient(async (client) => {
+			const node = await client.deleteNode({
+				nodeId,
+				input: { recursive },
+			});
+			setSelectedBookmarkNodeId(node.id);
+			await refreshBookmarkTree(client, node.libraryId);
+			setConnectionMessage(`Deleted bookmark node ${node.title}.`);
+		});
+	}
+
+	async function handleRestoreBookmarkNode(nodeId: string) {
+		await withClient(async (client) => {
+			const node = await client.restoreNode(nodeId);
+			setSelectedBookmarkNodeId(node.id);
+			await refreshBookmarkTree(client, node.libraryId);
+			setConnectionMessage(`Restored bookmark node ${node.title}.`);
+		});
+	}
+
+	async function refreshBookmarkTree(
+		client: ReturnType<typeof createDashboardApiClient>,
+		libraryId: string,
+	) {
+		const tree = await client.getLibraryTree(libraryId);
+		setBookmarkTree(tree);
+		setLibraries((current) => upsertLibrary(current, tree.library));
+		setSelectedLibraryId(tree.library.id);
+		setSelectedBookmarkNodeId(
+			(current) => current ?? tree.nodes[0]?.id ?? null,
+		);
+		setBookmarkState(tree.nodes.length === 0 ? "empty" : "ready");
 	}
 
 	async function handleSaveProfile() {
@@ -1011,6 +1239,7 @@ export function App() {
 		const nextError = toDashboardErrorPayload(error);
 		setLastError(nextError);
 		setConnectionMessage(`${nextError.code}: ${nextError.message}`);
+		setBookmarkState("error");
 	}
 
 	function handleLogin() {
@@ -1062,6 +1291,21 @@ function createDashboardAuthClient(config: {
 		oidcSource: config.oidcSource,
 		host: AmagiAuthHost.Dashboard,
 	});
+}
+
+function upsertLibrary(
+	libraries: LibraryView[],
+	nextLibrary: LibraryView,
+): LibraryView[] {
+	const existingIndex = libraries.findIndex(
+		(library) => library.id === nextLibrary.id,
+	);
+	if (existingIndex === -1) {
+		return [...libraries, nextLibrary];
+	}
+	const nextLibraries = [...libraries];
+	nextLibraries[existingIndex] = nextLibrary;
+	return nextLibraries;
 }
 
 function resolveAuthorizationHeader(

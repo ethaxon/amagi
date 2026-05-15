@@ -301,7 +301,44 @@ apply 应以 preview 结果为基础，不应在客户端自行重算后偷偷�
 - 若本地 cursor 落后且本轮还带 local mutations，服务端可返回 `stale_base_clock` conflict；客户端应保存 pending preview，不 apply、不 ack，等待先 pull/apply 新 server ops 后再重试 preview。
 - 对于 server-created local node，local apply create 必须返回 `createdMappings`，`runManualSync()` 合并后再 reload tree / ack cursor。
 - local apply plan 目前按 create -> update -> move -> delete 四阶段执行。
+- local apply plan 只处理 `node.*` revision；`library.create` 等非本地书签树操作用于 cursor/审计语义，不生成 browser bookmarks apply op。
 - client 解析 revision payload 时，字段来源以 `payload.node.*` 为主：`payload.node.nodeType`、`payload.node.parentId`、`payload.node.title`、`payload.node.url`、`payload.node.sortKey`；其中 `node.move` 的目标父节点优先取顶层 `payload.parentId`，其次才回退到 `payload.node.parentId`。
+- 若 start session 后没有任何 `projection=include` 的 normal library，manual sync client 必须返回稳定 domain error `manual_sync_no_included_library`，extension 渲染 Dashboard 创建 normal/demo library 的 CTA；`start_session`、preview、background sync 不得静默创建用户内容资源。
+
+### 9.4 指定子树手动同步模式
+
+Iter15 之后的 sync 主线先补普通书签同步，不接入加密 vault。
+
+源与目标都必须显式选择，不允许隐式全树同步：
+
+- browser source：Firefox / Chrome 原生书签树中的 root、书签工具栏、移动设备书签或任意 folder subtree
+- amagi source：normal library 下的任意 folder subtree
+- HTML source：Netscape bookmark HTML 文件中的 root 或任意导入 subtree
+- browser target：Firefox / Chrome 原生书签树中的指定 parent folder
+- amagi target：normal library 下的指定 parent folder
+- HTML target：导出为 Netscape bookmark HTML 文件
+
+手动操作模式：
+
+- `overwrite_import`：browser / HTML subtree 覆盖写入 amagi target。target 原有子树按 tombstone / revision 语义删除，再写入 source snapshot。
+- `merge_import`：browser / HTML subtree 合并写入 amagi target。保留 target 中未冲突内容，对同层级重复 bookmark 做去重。
+- `overwrite_export`：amagi subtree 覆盖写入 browser / HTML target。浏览器原 target 原有子树由 extension adapter 删除或替换。
+- `merge_export`：amagi subtree 合并写入 browser / HTML target。保留 target 中未冲突内容，对同层级重复 bookmark 做去重。
+
+同层级去重规则只承诺在 extension 原生树同步中执行：
+
+- bookmark 以 normalized URL 为主键，同 parent 下重复 URL 默认保留较早/已有节点，合并 title/meta 时必须可解释。
+- folder 以同 parent 下 normalized title 为候选 key，但不得误删 title 相同而内容不同的 folder；有歧义时进入 preview conflict。
+- Dashboard Web 不能伪造 browser native tree 能力；Dashboard 只处理 amagi tree 与 HTML import/export。
+
+必须覆盖的用例：
+
+- Firefox “书签工具栏” -> amagi 指定位置 -> Chrome “书签工具栏”
+- Firefox “书签工具栏” -> amagi 指定位置 -> Firefox “移动设备上的书签”
+- Chrome “书签工具栏” -> amagi 指定位置，并排除 `work` folder 及其子树
+- HTML 手动导入/导出到 amagi 指定位置，并排除指定子树，用于外部备份/恢复与 Safari 降级双向同步
+
+所有模式都必须先生成 preview，由用户确认后 apply；不允许默认静默后台覆盖。
 
 ---
 

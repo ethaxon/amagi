@@ -10,6 +10,20 @@ export default defineConfig({
 		conditions: ["monorepo-tsc"],
 		alias: [
 			{
+				find: "@ethaxon/amagi-auth-client/webext",
+				replacement: path.resolve(
+					projectRoot,
+					"packages/amagi-auth-client/src/webext.ts",
+				),
+			},
+			{
+				find: "@ethaxon/amagi-auth-client/web",
+				replacement: path.resolve(
+					projectRoot,
+					"packages/amagi-auth-client/src/web.ts",
+				),
+			},
+			{
 				find: "@ethaxon/amagi-auth-client",
 				replacement: path.resolve(
 					projectRoot,
@@ -21,6 +35,13 @@ export default defineConfig({
 				replacement: path.resolve(
 					projectRoot,
 					"packages/amagi-sync-client/src/index.ts",
+				),
+			},
+			{
+				find: "@ethaxon/amagi-bookmark-ui",
+				replacement: path.resolve(
+					projectRoot,
+					"packages/amagi-bookmark-ui/src/index.ts",
 				),
 			},
 			{

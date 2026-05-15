@@ -7,8 +7,6 @@ config.toml
 !**/.env.*.j2
 data/*
 !data/.gitkeep
-temp/*
-!temp/.gitkeep
 
 # Rust Dev
 rustc-ice*
@@ -22,13 +20,16 @@ rustc-ice*
 **/dist-tsc
 **/.vite
 **/.vitest
+**/playwright-report
+**/test-results
 **/node_modules
 **/tsconfig.tsbuildinfo
 **/*.local.*
+!dev/amagi.config.local.toml
 
 # Misc
 
-temp
+temp/*
 !temp/.gitkeep
 .gitnexus
 

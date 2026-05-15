@@ -328,6 +328,7 @@ WXT 支持 Safari 构建不等于 amagi 承诺 Safari 原生书签树完整双�
 - `packages/amagi-webext` 已提供 WebExtension bookmarks/storage adapter baseline、capability detection 和 fake-browser tests。
 - `apps/extension-web` 已提供基于 WXT 的 background/popup/options 构建产物 baseline，并已验证 Chrome MV3 build + real extension load smoke、Firefox build + manifest smoke、Safari build + manifest smoke。
 - server-created local node 的 mapping reconcile 已由 `amagi-sync-client` + `amagi-webext` 回填完成。
+- `packages/amagi-auth-client` 根导出只保留 platform-neutral core；Dashboard/page 使用 `/web` 子路径，WebExtension storage/auth helper 使用 `/webext` 子路径。
 
 当前缺口：
 
@@ -379,14 +380,20 @@ WXT 支持 Safari 构建不等于 amagi 承诺 Safari 原生书签树完整双�
 
 ## 7. 首阶段 MVP 定义
 
-首阶段 MVP 先以"桌面浏览器 + Dashboard + 真实本地认证同步闭环"为核心。vault 基础能力仍是重要目标，但在可体验 happy-path demo 打通前不再作为当前阶段阻塞项。
+首阶段 MVP 先以"桌面浏览器 + Dashboard + 真实本地认证同步闭环"为核心。Iter15 起主线继续优先补齐普通书签管理与手动同步能力；vault / WebAuthn 基础能力仍是重要目标，但在 normal bookmark CRUD、正式 UI、指定子树同步与 HTML import/export 闭环可用前不进入当前主线。
 
 必须完成：
 
 - OIDC 登录
 - normal library CRUD
+- bookmark node CRUD API / UI，不再停留在 demo library action
+- Rovo 生成的 OpenAPI 文档
+- 共享 bookmark UI 包，基于 shadcn + Tailwind CSS，支持 Dashboard、extension popup/options/side panel、PC 与 mobile 响应式布局
 - revisions + cursors
 - manual preview/apply sync
+- 指定子树的覆盖导入、覆盖导出、合并导入、合并导出
+- Firefox / Chrome 原生书签树与 amagi 指定位置之间的手动同步
+- bookmark HTML 手动 import/export，用于外部备份/恢复与 Safari 降级双向同步
 - WXT Chromium extension MVP
 - WXT Firefox build baseline
 - sync profile + rules 基础
@@ -408,6 +415,8 @@ WXT 支持 Safari 构建不等于 amagi 承诺 Safari 原生书签树完整双�
 
 ## 8. 测试策略
 
+测试体系应分层覆盖后端、共享前端包、Dashboard Web、WXT extension 以及本地 happy-path demo。agent 驱动开发不能只依赖手动 smoke；关键用户路径需要有可重复命令、稳定 fixture、明确浏览器能力探测与失败原因。
+
 ### 8.1 后端必须覆盖
 
 - node CRUD
@@ -420,18 +429,30 @@ WXT 支持 Safari 构建不等于 amagi 承诺 Safari 原生书签树完整双�
 
 ### 8.2 前端至少覆盖
 
-- route loading
-- tree/list interaction
-- preview/apply UI
-- vault unlock flow
+- 共享 TS package 的 host-neutral API、host-specific subpath 与 transport 注入
+- Dashboard API client、auth panel、profile/rule UI、normal library 显式创建动作
+- Dashboard Playwright E2E：至少覆盖 unauthenticated 状态、SecurityDept token-set / Dex 登录回跳、创建 normal demo library、业务 API bearer header 主路径
+- Playwright browser harness 应支持 Linux 非 Debian host：优先探测可用 system browser / Playwright-managed browser，明确 available / blocked / unavailable 状态，不允许 silent skip 冒充覆盖
+- Dashboard 基础测试集合需要覆盖 auth state、API error/empty/loading 状态、profile/rule/target CRUD UI、normal library 创建错误处理，以及 browser harness detection 的 available / blocked / unavailable / unknown request 分支
+- vault unlock flow 在 vault 迭代开始后纳入 E2E
 
 ### 8.3 扩展至少覆盖
 
-- register
-- load tree
-- diff/scan
-- apply ops
-- ack
+- 底层 adapter 与中层 runtime 使用 Vitest + WXT testing 支持；需要 WebExtension API 的测试应使用 `wxt/testing/vitest-plugin` 与 `wxt/testing/fake-browser`，不要长期手写不完整 browser mock
+- register、load tree、diff/scan、apply ops、mapping reconcile、ack
+- popup/options/background messaging、auth state restore、advanced dev fallback、typed error CTA
+- 扩展基础测试集合需要覆盖 options 保存/校验、popup 按钮状态、background message lifecycle、capability detection、bookmark adapter apply op、storage persistence、manual sync preview/apply success path、typed error path 与 extension E2E 的 popup/options/status 主路径
+- Chrome MV3 E2E 使用 Playwright bundled Chromium 的 persistent context 加载 WXT `chrome-mv3` 构建产物；从 service worker URL 解析 extension id 后打开 `chrome-extension://<id>/popup.html` / `options.html` 验证 UI
+- 扩展 E2E 首选 `channel: "chromium"`，并用 `--disable-extensions-except` / `--load-extension` 加载 `.output/chrome-mv3`；不要把 Chrome / Edge side-load 能力当作 baseline
+- Firefox / Safari 保持 build / manifest / adapter 层验证；除非有明确稳定 harness，不作为首阶段扩展 E2E 的通过条件
+
+### 8.4 E2E 命令与报告
+
+- `just test-e2e-dashboard`：Dashboard Web Playwright E2E，负责纯 Web UI 与 token-set login happy path
+- `just test-extension-wxt`：WXT/Vitest extension 单元与轻量集成测试
+- `just test-e2e-extension-chrome`：构建 `chrome-mv3` 后用 Playwright persistent Chromium 加载扩展并验证 popup/options/background 主路径
+- `just test-e2e`：组合上述 E2E smoke，不替代 `just test`
+- Playwright artifacts、trace、screenshots、browser user data、temporary auth state 应写入 `temp/` 或 Playwright 默认 ignored output，不进入 git
 
 ---
 
@@ -650,9 +671,75 @@ implementation iteration 文档统一命名：Guide 使用 `temp/IMPL_ITERn_GUID
 - Dashboard Web 与 extension 不再以手填 `devBearerToken` 作为主路径；主路径必须来自 SecurityDept token-set 前端 SDK 的 auth snapshot / authorization header。
 - 本地 Dex 使用 `amagi/amagi`，OIDC source 使用 `default`，client id / secret 与提交的 local demo config 对齐。
 - demo 闭环至少覆盖：登录、account binding、创建或读取 normal library、extension register/start session、preview、apply、ack 或等价的 cursor 推进验证。
+- 空 normal library 状态必须走 typed `manual_sync_no_included_library` error + extension CTA + Dashboard 显式创建 normal/demo library；不得由 start session、preview 或 background sync 静默创建。
 - dev-only bearer token 可以临时保留为测试 fallback，但 UI 和文档必须明确它不是默认 happy path。
 
-### T13 实现 vault library + unlock session + WebAuthn
+### T13 建立 Dashboard / Extension 自动化测试体系
+
+补充约束：
+
+- Dashboard Web 接入 Playwright E2E，并复用 SecurityDept 风格的浏览器探测与 Linux 非 Debian 适配思路。
+- WXT extension 底层与中层测试接入 `wxt/testing`，避免继续扩张手写 browser mock。
+- Chrome MV3 extension 上层 E2E 使用 Playwright bundled Chromium persistent context 加载 `.output/chrome-mv3`，并通过 service worker URL 解析 extension id 测 popup/options。
+- 本轮目标是为 agent 后续迭代提供可重复测试 harness；vault/WebAuthn 继续后移，不混入本轮。
+
+当前 Iter13 baseline：
+
+- `apps/dashboard-web/playwright.config.ts` 拥有 Dashboard E2E harness。默认只运行 Chromium happy path；可通过 `AMAGI_DASHBOARD_E2E_BROWSERS=chromium,firefox,webkit` 扩展到其它已探测可用浏览器。
+- Dashboard E2E 通过 `apps/dashboard-web/e2e/support/browser-harness.ts` 显式区分 browser `available` / `blocked` / `unavailable`，并记录 `system_executable` / `playwright_managed` / `environment_override` detection source。Linux 非 Debian setup 安装的 system Chromium / Firefox 会被 harness 识别；缺浏览器时失败并提示 `just setup-playwright` 或 `AMAGI_PLAYWRIGHT_*_EXECUTABLE_PATH` override，不 silent skip。
+- Dashboard E2E 的 local happy path 由 Playwright webServer 启动 dev deps、API server 与 Vite Dashboard，覆盖 Dex `amagi/amagi` 登录、未登录不调用 Dashboard 业务 API、登录后加载 sync profiles、显式创建 demo normal library。
+- `apps/extension-web/vitest.config.ts` 使用 `WxtVitest()`；WXT 环境测试放在 `apps/extension-web/test/wxt/`，通过 `wxt/testing/fake-browser` 覆盖 config storage、auth restore、manual sync message dispatch、`manual_sync_no_included_library` CTA 与 background status message。
+- `apps/extension-web/playwright.config.ts` 与 `apps/extension-web/e2e/` 使用 Playwright bundled Chromium persistent context 加载真实 `.output/chrome-mv3`，解析 MV3 service worker URL 得到 extension id，并覆盖 popup unauthenticated state、options save 与 background `amagi.sync.status` 响应。
+- `just test` 仍只代表常规 Rust/TS unit/integration 主入口；E2E 通过 `just test-e2e-dashboard`、`just test-e2e-extension-chrome` 或聚合的 `just test-e2e` 显式运行。
+
+### T14 补齐 Dashboard / Extension 基础测试集合
+
+补充约束：
+
+- 在 T13 harness 基础上补测试矩阵，而不是推进新产品功能。
+- Dashboard 需要补单元/组件级基础测试与 Playwright E2E 分支测试，覆盖 auth panel、API error states、profile/rule/target 操作、Create Demo Library 成功与失败、browser harness detection 分支。
+- Extension 需要补 WXT fake-browser 测试、amagi-webext adapter 测试与 Chrome MV3 E2E 分支，覆盖 popup/options/background lifecycle、manual sync preview/apply success path、typed errors、capability fallback、storage 和 bookmarks apply 行为。
+- 本轮可以为了测试可用性做小规模 testability seam，但不得引入 mock-only 产品行为。
+
+### T15 补齐 bookmark CRUD API、Rovo OpenAPI 与共享 UI 包基础
+
+补充约束：
+
+- 暂不接入加密 vault / WebAuthn；本轮先让普通书签管理不再依赖 demo action。
+- Rust 侧补齐 normal library bookmark node 的增删改查、move、restore、recursive delete 安全语义、revision / library head 推进与 RLS ownership 校验。
+- OpenAPI 文档通过 Rovo 生成；handler doc comment、response schema、security metadata 与实际 route 保持同步，并在测试中验证文档可生成。
+- 新增 `packages/amagi-bookmark-ui` 或等价共享 UI 包，基于 shadcn + Tailwind CSS 提供正式 bookmark tree/editor 操作界面；Dashboard Web 与 extension Web 都从该包接入，不再复制 demo UI。
+- UI 必须响应式适配 PC、mobile 与浏览器面板宽度；extension 侧不得假设固定 popup 宽度。
+
+### T16 接入 Dashboard / Extension 正式书签管理体验
+
+补充约束：
+
+- Dashboard Web 提供 normal library / folder / bookmark / separator 的浏览、创建、编辑、移动、删除、恢复入口。
+- Extension Web 在 popup/options/side panel 容器中复用共享 UI，至少支持查看 amagi 目标树、选择同步源/目标位置、触发手动操作。
+- API client / DTO 不应继续散落在 app 内；可复用请求、错误与 view model 应下沉到共享 package。
+
+### T17 实现指定子树手动同步模式
+
+补充约束：
+
+- 支持从 Firefox / Chrome 原生书签树选择源子树与目标位置，执行覆盖导入、覆盖导出、合并导入、合并导出。
+- 常见用例必须覆盖：
+  - Firefox “书签工具栏” -> amagi 指定位置 -> Chrome “书签工具栏”
+  - Firefox “书签工具栏” -> amagi 指定位置 -> Firefox “移动设备上的书签”
+  - Chrome “书签工具栏” -> amagi 指定位置，并排除 `work` folder 及其子树
+- 同层级书签去重仅作为 extension 原生树同步能力承诺；Dashboard 不伪造浏览器原生树能力。
+- 操作必须显式 preview，再由用户确认 apply；不默认静默后台同步。
+
+### T18 实现 bookmark HTML import/export 与 Safari 降级桥接
+
+补充约束：
+
+- Dashboard 与 extension 都支持从 Netscape bookmark HTML 手动导入到 amagi 指定位置，也支持从 amagi 指定位置导出 HTML。
+- HTML import/export 支持排除指定子树，用于外部备份/恢复。
+- Safari 首阶段通过 HTML import/export 形成变通的双向同步；不承诺 Safari 原生书签树完整读写。
+
+### T19 实现 vault library + unlock session + WebAuthn
 
 ---
 

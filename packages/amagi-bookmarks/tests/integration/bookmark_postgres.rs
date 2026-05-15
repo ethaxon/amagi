@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use amagi_bookmarks::{
-    BookmarkError, BookmarkService, CreateLibraryRequest, CreateNodeRequest, LibraryKind,
-    MoveNodeRequest, NodeType, RestoreNodeRequest, UpdateNodeRequest,
+    BookmarkError, BookmarkService, CreateLibraryRequest, CreateNodeRequest, DeleteNodeRequest,
+    LibraryKind, MoveNodeRequest, NodeType, RestoreNodeRequest, UpdateNodeRequest,
 };
 use amagi_config::DatabaseConfig;
 use amagi_db::{CurrentUserId, DatabaseService, entities::users, set_current_user_id};
@@ -105,11 +105,13 @@ async fn bookmark_service_vertical_slice_works_with_postgres_rls_and_revisions()
             &UpdateNodeRequest {
                 title: Some("Example Updated".to_owned()),
                 url: Some("https://example.com/updated".to_owned()),
+                sort_key: Some("updated-sort".to_owned()),
             },
         )
         .await
         .expect("bookmark updates");
     assert_eq!(updated.title, "Example Updated");
+    assert_eq!(updated.sort_key, "updated-sort");
     assert!(updated.updated_at > bookmark.updated_at);
 
     tokio::time::sleep(Duration::from_millis(5)).await;
@@ -129,7 +131,7 @@ async fn bookmark_service_vertical_slice_works_with_postgres_rls_and_revisions()
 
     tokio::time::sleep(Duration::from_millis(5)).await;
     let deleted = service
-        .delete_node(user_a, bookmark_id)
+        .delete_node(user_a, bookmark_id, &DeleteNodeRequest::default())
         .await
         .expect("bookmark logical deletes");
     assert!(deleted.is_deleted);
@@ -142,6 +144,12 @@ async fn bookmark_service_vertical_slice_works_with_postgres_rls_and_revisions()
         .expect("bookmark restores");
     assert!(!restored.is_deleted);
     assert!(restored.updated_at > deleted.updated_at);
+    let detail = service
+        .node(user_a, bookmark_id)
+        .await
+        .expect("single node loads");
+    assert_eq!(detail.library.id, created.library.id);
+    assert_eq!(detail.node.id, bookmark.id);
 
     let tree = service
         .tree(user_a, library_id)
@@ -225,7 +233,9 @@ async fn bookmark_service_vertical_slice_works_with_postgres_rls_and_revisions()
     ));
 
     assert!(matches!(
-        service.delete_node(user_a, root_id).await,
+        service
+            .delete_node(user_a, root_id, &DeleteNodeRequest::default())
+            .await,
         Err(BookmarkError::RootNodeImmutable)
     ));
     assert!(matches!(
@@ -249,6 +259,7 @@ async fn bookmark_service_vertical_slice_works_with_postgres_rls_and_revisions()
                 &UpdateNodeRequest {
                     title: Some("Root rename".to_owned()),
                     url: None,
+                    sort_key: None,
                 },
             )
             .await,
@@ -267,6 +278,123 @@ async fn bookmark_service_vertical_slice_works_with_postgres_rls_and_revisions()
             .await,
         Err(BookmarkError::VaultNotSupportedInIter6)
     ));
+}
+
+#[tokio::test]
+async fn bookmark_delete_requires_recursive_for_non_empty_folders() {
+    let (_postgres, database, service) = bookmark_service().await;
+    let user_id = Uuid::now_v7();
+    insert_user(&database, user_id).await;
+
+    let created = service
+        .create_library(
+            user_id,
+            &CreateLibraryRequest {
+                name: "Default".to_owned(),
+                kind: LibraryKind::Normal,
+            },
+        )
+        .await
+        .expect("library creates");
+    let library_id = parse_uuid(&created.library.id);
+    let root_id = parse_uuid(&created.nodes[0].id);
+
+    let folder = service
+        .create_node(
+            user_id,
+            library_id,
+            &CreateNodeRequest {
+                node_type: NodeType::Folder,
+                parent_id: Some(root_id),
+                title: "Folder".to_owned(),
+                url: None,
+                sort_key: Some("a".to_owned()),
+            },
+        )
+        .await
+        .expect("folder creates");
+    let folder_id = parse_uuid(&folder.id);
+    let child = service
+        .create_node(
+            user_id,
+            library_id,
+            &CreateNodeRequest {
+                node_type: NodeType::Bookmark,
+                parent_id: Some(folder_id),
+                title: "Child".to_owned(),
+                url: Some("https://child.example".to_owned()),
+                sort_key: Some("b".to_owned()),
+            },
+        )
+        .await
+        .expect("child creates");
+    let child_id = parse_uuid(&child.id);
+
+    assert!(matches!(
+        service
+            .delete_node(user_id, folder_id, &DeleteNodeRequest::default())
+            .await,
+        Err(BookmarkError::NonEmptyFolderRequiresRecursive)
+    ));
+
+    let deleted_folder = service
+        .delete_node(user_id, folder_id, &DeleteNodeRequest { recursive: true })
+        .await
+        .expect("recursive folder delete succeeds");
+    assert!(deleted_folder.is_deleted);
+    assert!(matches!(
+        service.node(user_id, folder_id).await,
+        Err(BookmarkError::NodeNotFound)
+    ));
+
+    let tree = service
+        .tree(user_id, library_id)
+        .await
+        .expect("tree loads after recursive delete");
+    assert!(
+        tree.nodes
+            .iter()
+            .find(|node| node.id == folder.id)
+            .expect("folder remains as tombstone")
+            .is_deleted
+    );
+    assert!(
+        tree.nodes
+            .iter()
+            .find(|node| node.id == child.id)
+            .expect("child remains as tombstone")
+            .is_deleted
+    );
+    assert_eq!(tree.library.current_revision_clock, 5);
+
+    let restored_folder = service
+        .restore_node(user_id, folder_id, &RestoreNodeRequest::default())
+        .await
+        .expect("folder restores");
+    assert!(!restored_folder.is_deleted);
+    assert!(matches!(
+        service.node(user_id, child_id).await,
+        Err(BookmarkError::NodeNotFound)
+    ));
+    let clock_after_restore = service
+        .tree(user_id, library_id)
+        .await
+        .expect("tree loads after restore")
+        .library
+        .current_revision_clock;
+    assert_eq!(clock_after_restore, 6);
+
+    service
+        .restore_node(user_id, folder_id, &RestoreNodeRequest::default())
+        .await
+        .expect("live restore is idempotent");
+    let clock_after_live_restore = service
+        .tree(user_id, library_id)
+        .await
+        .expect("tree loads after idempotent restore")
+        .library
+        .current_revision_clock;
+    assert_eq!(clock_after_live_restore, clock_after_restore);
 }
 
 async fn bookmark_service() -> (StartedPostgres, DatabaseService, BookmarkService) {

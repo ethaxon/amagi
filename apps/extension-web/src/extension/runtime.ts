@@ -1,12 +1,16 @@
+import { AmagiAuthHost } from "@ethaxon/amagi-auth-client";
 import {
-	AmagiAuthHost,
 	createAmagiAuthClient,
 	createBrowserStorageRecordStore,
-} from "@ethaxon/amagi-auth-client";
+} from "@ethaxon/amagi-auth-client/webext";
 import {
+	AmagiApiError,
 	AmagiSyncApiClient,
+	ManualSyncDomainError,
+	ManualSyncErrorCode,
 	type ManualSyncResult,
 	runManualSync,
+	SyncClientError,
 } from "@ethaxon/amagi-sync-client";
 import {
 	type BrowserLike,
@@ -102,17 +106,50 @@ export function createBackgroundRuntime(options: { browser: BrowserLike }) {
 				};
 			}
 
-			return runManualSync({
-				api: new AmagiSyncApiClient({
-					baseUrl: normalizedConfig.apiBaseUrl,
-					bearerToken: stripBearerPrefix(authorizationHeader),
-					oidcSource: normalizedConfig.oidcSource,
-				}),
-				adapter: createWebExtBookmarkAdapter({ browser: options.browser }),
-				storage: syncStorage,
-				auth: toManualSyncAuthContext(capabilities),
-				confirmApply: () => message.type === ExtensionMessageType.Apply,
-			});
+			try {
+				return await runManualSync({
+					api: new AmagiSyncApiClient({
+						baseUrl: normalizedConfig.apiBaseUrl,
+						bearerToken: stripBearerPrefix(authorizationHeader),
+						oidcSource: normalizedConfig.oidcSource,
+					}),
+					adapter: createWebExtBookmarkAdapter({ browser: options.browser }),
+					storage: syncStorage,
+					auth: toManualSyncAuthContext(capabilities),
+					confirmApply: () => message.type === ExtensionMessageType.Apply,
+				});
+			} catch (error: unknown) {
+				if (
+					error instanceof ManualSyncDomainError &&
+					error.code === ManualSyncErrorCode.NoIncludedLibrary
+				) {
+					return {
+						status: ExtensionViewStateStatus.Error,
+						message:
+							"No normal library is available for manual sync. Open Dashboard, create a normal demo library, then run Preview Manual Sync again.",
+						previewSummary: null,
+					};
+				}
+				if (error instanceof AmagiApiError) {
+					return {
+						status: ExtensionViewStateStatus.Error,
+						message: `${error.code}: ${error.message}`,
+						previewSummary: null,
+					};
+				}
+				if (error instanceof SyncClientError) {
+					return {
+						status: ExtensionViewStateStatus.Error,
+						message: error.message,
+						previewSummary: null,
+					};
+				}
+				return {
+					status: ExtensionViewStateStatus.Error,
+					message: error instanceof Error ? error.message : String(error),
+					previewSummary: null,
+				};
+			}
 		},
 	};
 }
@@ -239,6 +276,13 @@ export async function clearExtensionAuth(
 
 	const authClient = createExtensionAuthClient(browser, validatedConfig.config);
 	await authClient.logout();
+}
+
+export async function resolveExtensionAuthorizationHeader(
+	browser: ExtensionAuthBrowserLike,
+	config: ExtensionConfig,
+): Promise<string | null> {
+	return resolveManualSyncAuthorizationHeader(browser, config);
 }
 
 export function manualSyncResultToViewState(

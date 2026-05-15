@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 amagi-db = { workspace = true }
+rovo = { workspace = true }
 sea-orm = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

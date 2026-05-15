@@ -26,6 +26,7 @@ chrono = { version = "0.4", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 axum = { version = "0.8", features = ["macros"] }
 serde_json = "1"
+rovo = { version = "0.4.8", features = ["swagger"] }
 schemars = { version = "1", features = ["preserve_order"] }
 figment = { version = "0.10", features = ["env", "toml"] }
 snafu = "0.9"

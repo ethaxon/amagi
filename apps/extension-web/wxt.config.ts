@@ -10,6 +10,14 @@ const platformName = platform();
 export default defineConfig({
 	modules: ["@wxt-dev/module-react", "@wxt-dev/auto-icons"],
 	alias: {
+		"@ethaxon/amagi-auth-client/webext": path.resolve(
+			repositoryRoot,
+			"packages/amagi-auth-client/src/webext.ts",
+		),
+		"@ethaxon/amagi-auth-client/web": path.resolve(
+			repositoryRoot,
+			"packages/amagi-auth-client/src/web.ts",
+		),
 		"@ethaxon/amagi-auth-client": path.resolve(
 			repositoryRoot,
 			"packages/amagi-auth-client/src/index.ts",
@@ -17,6 +25,10 @@ export default defineConfig({
 		"@ethaxon/amagi-sync-client": path.resolve(
 			repositoryRoot,
 			"packages/amagi-sync-client/src/index.ts",
+		),
+		"@ethaxon/amagi-bookmark-ui": path.resolve(
+			repositoryRoot,
+			"packages/amagi-bookmark-ui/src/index.ts",
 		),
 		"@ethaxon/amagi-webext": path.resolve(
 			repositoryRoot,

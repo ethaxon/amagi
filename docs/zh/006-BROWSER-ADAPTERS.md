@@ -118,6 +118,14 @@ interface SyncAdapter {
 - 自动后台 sync
 - side panel
 - 完整 preview/apply UI 交互
+
+Iter15 之后的 adapter 主线增加以下要求：
+
+- 支持按浏览器原生 folder id / path 选择同步源与目标子树，不默认整棵树同步。
+- Chromium / Firefox 的书签工具栏、其他书签、移动设备书签等特殊 root 名称必须通过 adapter 层归一化为稳定 selector，UI 只展示本地化友好名称。
+- extension 侧支持覆盖导入、覆盖导出、合并导入、合并导出四种手动模式，并把同层级去重、排除子树、preview/apply 状态交给共享 sync-client 语义处理。
+- extension 和 Dashboard 都支持 bookmark HTML import/export；Safari 首阶段只承诺 HTML 文件桥接，不承诺原生书签树完整读写。
+- `apps/extension-web` 可以承载 popup/options/side panel 容器，但同步模式、dedupe 与 HTML tree 解析/序列化逻辑必须下沉到共享 package。
 - conflict resolution UI
 - 真实 extension OIDC / token-set 登录闭环
 - Firefox / Safari 真实浏览器加载 smoke

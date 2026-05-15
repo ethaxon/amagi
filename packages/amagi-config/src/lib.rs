@@ -79,23 +79,21 @@ mod tests {
 
     #[test]
     fn explicit_config_file_path_overrides_env_selected_file() {
-        let temp_dir = std::env::temp_dir().join(format!(
-            "amagi-config-loader-{}",
-            std::process::id()
-        ));
+        let temp_dir =
+            std::env::temp_dir().join(format!("amagi-config-loader-{}", std::process::id()));
         fs::create_dir_all(&temp_dir).expect("temp dir is created");
 
         let env_config_path = temp_dir.join("env-config.toml");
         let cli_config_path = temp_dir.join("cli-config.toml");
-        fs::write(&env_config_path, "[server]\nport = 7810\n")
-            .expect("env config file is written");
-        fs::write(&cli_config_path, "[server]\nport = 7820\n")
-            .expect("cli config file is written");
+        fs::write(&env_config_path, "[server]\nport = 7810\n").expect("env config file is written");
+        fs::write(&cli_config_path, "[server]\nport = 7820\n").expect("cli config file is written");
 
         with_env_vars(
             &[(
                 "AMAGI_CONFIG_FILE",
-                env_config_path.to_str().expect("env config path is valid utf-8"),
+                env_config_path
+                    .to_str()
+                    .expect("env config path is valid utf-8"),
             )],
             || {
                 let config = ApiServerConfig::load_with_options(ConfigLoadOptions {

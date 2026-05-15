@@ -1,5 +1,5 @@
 use amagi_bookmarks::{
-    CreateNodeRequest, LibraryKind, MoveNodeRequest, NodeType, UpdateNodeRequest,
+    CreateNodeRequest, DeleteNodeRequest, LibraryKind, MoveNodeRequest, NodeType, UpdateNodeRequest,
 };
 use amagi_db::{CurrentUserId, DatabaseService, entities::bookmark_nodes, set_current_user_id};
 use chrono::Utc;
@@ -673,6 +673,7 @@ impl SyncService {
                                 &UpdateNodeRequest {
                                     title: mutation.title,
                                     url: mutation.url,
+                                    sort_key: None,
                                 },
                             )
                             .await
@@ -737,7 +738,7 @@ impl SyncService {
                         )
                         .await?;
                         bookmark_txn
-                            .delete_node(node_id)
+                            .delete_node(node_id, &DeleteNodeRequest::default())
                             .await
                             .map_err(map_bookmark_error)?;
                     }
@@ -1122,6 +1123,12 @@ fn map_bookmark_error(error: amagi_bookmarks::BookmarkError) -> SyncError {
             code: "root_node_immutable",
             message: error.to_string(),
         },
+        amagi_bookmarks::BookmarkError::NonEmptyFolderRequiresRecursive => {
+            SyncError::InvalidRequest {
+                code: "non_empty_folder_requires_recursive",
+                message: error.to_string(),
+            }
+        }
         amagi_bookmarks::BookmarkError::LibraryNotFound => SyncError::LibraryNotFound,
         amagi_bookmarks::BookmarkError::DatabaseUnavailable => SyncError::DatabaseUnavailable,
         amagi_bookmarks::BookmarkError::DatabaseQuery { action } => {

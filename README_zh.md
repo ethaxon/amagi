@@ -63,7 +63,7 @@ just setup
 just dev-deps
 ```
 
-Iter12 happy path 中，`just dev` 和 `just dev-api` 会默认加载 `dev/amagi.config.local.toml`。本地 Dex 演示账号为 `amagi/amagi`，Dashboard 登录回跳到 `http://127.0.0.1:4174/auth/token-set/oidc/source/default/callback`，`devBearerToken` 现在只作为前端 SDK 排障时的 advanced fallback。
+Iter12 happy path 中，`just dev` 和 `just dev-api` 会默认加载 `dev/amagi.config.local.toml`。本地 Dex 演示账号为 `amagi/amagi`，Dashboard 登录回跳到 `http://127.0.0.1:4174/auth/token-set/oidc/source/default/callback`，`devBearerToken` 现在只作为前端 SDK 排障时的 advanced fallback。若 extension 提示没有可 include 的 library，请先在 Dashboard 显式点击 `Create Demo Library`，再重试 Preview Manual Sync。
 
 常用循环：
 

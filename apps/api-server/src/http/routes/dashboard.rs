@@ -1,7 +1,8 @@
 use amagi_auth::AuthError;
 use amagi_bookmarks::{
-    BookmarkError, BookmarkNodeView, CreateLibraryRequest, CreateNodeRequest, LibraryTreeView,
-    LibraryView, MoveNodeRequest, RestoreNodeRequest, RevisionFeedView, UpdateNodeRequest,
+    BookmarkError, BookmarkNodeDetailView, BookmarkNodeView, CreateLibraryRequest,
+    CreateNodeRequest, DeleteNodeRequest, LibraryTreeView, LibraryView, MoveNodeRequest,
+    RestoreNodeRequest, RevisionFeedView, UpdateNodeRequest,
 };
 use amagi_sync::{
     CreateSyncProfileRequest, CreateSyncProfileRuleRequest, CreateSyncProfileTargetRequest,
@@ -36,7 +37,10 @@ pub fn router() -> Router<AppState> {
             "/api/v1/dashboard/libraries/{library_id}/nodes",
             post(create_node),
         )
-        .route("/api/v1/dashboard/nodes/{node_id}", patch(update_node))
+        .route(
+            "/api/v1/dashboard/nodes/{node_id}",
+            get(get_node).patch(update_node),
+        )
         .route("/api/v1/dashboard/nodes/{node_id}/move", post(move_node))
         .route(
             "/api/v1/dashboard/nodes/{node_id}/delete",
@@ -159,6 +163,20 @@ async fn create_node(
         .map_err(DashboardApiError::from)
 }
 
+async fn get_node(
+    Path(node_id): Path<String>,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<BookmarkNodeDetailView>, DashboardApiError> {
+    let user_id = resolve_dashboard_user_id(&state, &headers).await?;
+    state
+        .bookmarks
+        .node(user_id, parse_uuid(&node_id, "node_not_found")?)
+        .await
+        .map(Json)
+        .map_err(DashboardApiError::from)
+}
+
 async fn update_node(
     Path(node_id): Path<String>,
     State(state): State<AppState>,
@@ -193,11 +211,13 @@ async fn delete_node(
     Path(node_id): Path<String>,
     State(state): State<AppState>,
     headers: HeaderMap,
+    payload: Option<Json<DeleteNodeRequest>>,
 ) -> Result<Json<BookmarkNodeView>, DashboardApiError> {
     let user_id = resolve_dashboard_user_id(&state, &headers).await?;
+    let request = payload.map(|Json(payload)| payload).unwrap_or_default();
     state
         .bookmarks
-        .delete_node(user_id, parse_uuid(&node_id, "node_not_found")?)
+        .delete_node(user_id, parse_uuid(&node_id, "node_not_found")?, &request)
         .await
         .map(Json)
         .map_err(DashboardApiError::from)
@@ -613,6 +633,7 @@ mod tests {
             .as_str()
             .expect("library id");
         let tree_response = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .uri(format!("/api/v1/dashboard/libraries/{library_id}/tree"))
@@ -629,6 +650,130 @@ mod tests {
             tree_payload["nodes"].as_array().expect("nodes array").len(),
             1
         );
+        let root_id = tree_payload["nodes"][0]["id"].as_str().expect("root id");
+
+        let folder_response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/dashboard/libraries/{library_id}/nodes"))
+                    .header("authorization", "Bearer test-token")
+                    .header("content-type", "application/json")
+                    .body(Body::from(format!(
+                        r#"{{"nodeType":"folder","parentId":"{root_id}","title":"Work","sortKey":"a"}}"#
+                    )))
+                    .expect("request builds"),
+            )
+            .await
+            .expect("router responds");
+        assert_eq!(folder_response.status(), StatusCode::CREATED);
+        let folder_payload = response_json(folder_response).await;
+        let folder_id = folder_payload["id"].as_str().expect("folder id");
+
+        let bookmark_response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/dashboard/libraries/{library_id}/nodes"))
+                    .header("authorization", "Bearer test-token")
+                    .header("content-type", "application/json")
+                    .body(Body::from(format!(
+                        r#"{{"nodeType":"bookmark","parentId":"{folder_id}","title":"Example","url":"https://example.com","sortKey":"b"}}"#
+                    )))
+                    .expect("request builds"),
+            )
+            .await
+            .expect("router responds");
+        assert_eq!(bookmark_response.status(), StatusCode::CREATED);
+        let bookmark_payload = response_json(bookmark_response).await;
+        let bookmark_id = bookmark_payload["id"].as_str().expect("bookmark id");
+
+        let detail_response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/dashboard/nodes/{bookmark_id}"))
+                    .header("authorization", "Bearer test-token")
+                    .body(Body::empty())
+                    .expect("request builds"),
+            )
+            .await
+            .expect("router responds");
+        assert_eq!(detail_response.status(), StatusCode::OK);
+        let detail_payload = response_json(detail_response).await;
+        assert_eq!(
+            detail_payload["node"]["urlNormalized"],
+            "https://example.com"
+        );
+
+        let update_response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PATCH")
+                    .uri(format!("/api/v1/dashboard/nodes/{bookmark_id}"))
+                    .header("authorization", "Bearer test-token")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"title":"Example Updated","url":"https://example.com/updated","sortKey":"c"}"#,
+                    ))
+                    .expect("request builds"),
+            )
+            .await
+            .expect("router responds");
+        assert_eq!(update_response.status(), StatusCode::OK);
+        let update_payload = response_json(update_response).await;
+        assert_eq!(update_payload["sortKey"], "c");
+
+        let move_response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/dashboard/nodes/{bookmark_id}/move"))
+                    .header("authorization", "Bearer test-token")
+                    .header("content-type", "application/json")
+                    .body(Body::from(format!(
+                        r#"{{"parentId":"{root_id}","sortKey":"d"}}"#
+                    )))
+                    .expect("request builds"),
+            )
+            .await
+            .expect("router responds");
+        assert_eq!(move_response.status(), StatusCode::OK);
+        let move_payload = response_json(move_response).await;
+        assert_eq!(move_payload["parentId"], root_id);
+
+        let non_recursive_delete_response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/dashboard/nodes/{folder_id}/delete"))
+                    .header("authorization", "Bearer test-token")
+                    .body(Body::empty())
+                    .expect("request builds"),
+            )
+            .await
+            .expect("router responds");
+        assert_eq!(non_recursive_delete_response.status(), StatusCode::OK);
+
+        let restore_response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/dashboard/nodes/{folder_id}/restore"))
+                    .header("authorization", "Bearer test-token")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{}"#))
+                    .expect("request builds"),
+            )
+            .await
+            .expect("router responds");
+        assert_eq!(restore_response.status(), StatusCode::OK);
     }
 
     #[tokio::test]

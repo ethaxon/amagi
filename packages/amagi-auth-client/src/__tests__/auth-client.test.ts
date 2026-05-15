@@ -3,11 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 import {
 	AMAGI_DEFAULT_OIDC_SOURCE,
 	AmagiAuthHost,
-	createAmagiAuthClient,
 	createAmagiAuthRoutePaths,
-	createBrowserStorageRecordStore,
 	createMemoryRecordStore,
 } from "../index";
+import { createAmagiAuthClient } from "../web";
+import { createBrowserStorageRecordStore } from "../webext";
 
 describe("amagi auth client", () => {
 	it("uses default source-aware route paths", () => {

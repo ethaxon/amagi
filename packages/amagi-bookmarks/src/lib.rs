@@ -5,9 +5,9 @@ mod service;
 
 pub use error::{BookmarkError, BookmarkResult};
 pub use model::{
-    BookmarkNodeView, CreateLibraryRequest, CreateNodeRequest, LibraryKind, LibraryTreeView,
-    LibraryView, MoveNodeRequest, NodeType, RestoreNodeRequest, RevisionFeedView, RevisionView,
-    UpdateNodeRequest,
+    BookmarkNodeDetailView, BookmarkNodeView, CreateLibraryRequest, CreateNodeRequest,
+    DeleteNodeRequest, LibraryKind, LibraryTreeView, LibraryView, MoveNodeRequest, NodeType,
+    RestoreNodeRequest, RevisionFeedView, RevisionView, UpdateNodeRequest,
 };
 pub use service::{BookmarkService, BookmarkTxn};
 

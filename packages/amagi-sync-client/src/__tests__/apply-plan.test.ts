@@ -3,6 +3,51 @@ import { describe, expect, it } from "vitest";
 import { buildLocalApplyPlan } from "../index";
 
 describe("buildLocalApplyPlan", () => {
+	it("ignores non-node revision ops that do not map to the local bookmarks tree", () => {
+		const plan = buildLocalApplyPlan({
+			serverOps: [
+				{
+					revId: "1",
+					nodeId: "server-root",
+					opType: "library.create",
+					logicalClock: 1,
+					payload: {
+						library: {
+							id: "library-1",
+							name: "Default",
+							kind: "normal",
+						},
+					},
+					createdAt: "2026-05-05T00:00:00Z",
+				},
+				{
+					revId: "2",
+					nodeId: "server-bookmark-1",
+					opType: "node.create",
+					logicalClock: 2,
+					payload: {
+						node: {
+							nodeType: "bookmark",
+							parentId: "server-root",
+							title: "Pulled Bookmark",
+							url: "https://pulled.example",
+							sortKey: "a1",
+						},
+					},
+					createdAt: "2026-05-05T00:00:00Z",
+				},
+			],
+			mappingsByClientExternalId: { root: "server-root" },
+		});
+
+		expect(plan).toHaveLength(1);
+		expect(plan[0]).toMatchObject({
+			kind: "create",
+			serverNodeId: "server-bookmark-1",
+			parentClientExternalId: "root",
+		});
+	});
+
 	it("orders create update move delete phases for real revision payloads", () => {
 		const plan = buildLocalApplyPlan({
 			serverOps: [

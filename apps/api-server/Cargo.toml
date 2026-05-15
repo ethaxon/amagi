@@ -12,6 +12,7 @@ amagi-securitydept = { workspace = true }
 amagi-sync = { workspace = true }
 axum = { workspace = true }
 clap = { workspace = true }
+rovo = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 snafu = { workspace = true }

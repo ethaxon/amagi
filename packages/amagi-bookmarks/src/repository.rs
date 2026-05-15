@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use amagi_db::entities::{bookmark_meta, bookmark_nodes, libraries, library_heads, node_revisions};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait,
@@ -7,9 +9,9 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::{
-    BookmarkError, BookmarkNodeView, BookmarkResult, CreateLibraryRequest, CreateNodeRequest,
-    LibraryKind, LibraryTreeView, LibraryView, MoveNodeRequest, NodeType, RevisionFeedView,
-    RevisionView, UpdateNodeRequest,
+    BookmarkError, BookmarkNodeDetailView, BookmarkNodeView, BookmarkResult, CreateLibraryRequest,
+    CreateNodeRequest, DeleteNodeRequest, LibraryKind, LibraryTreeView, LibraryView,
+    MoveNodeRequest, NodeType, RevisionFeedView, RevisionView, UpdateNodeRequest,
 };
 
 const ROOT_SORT_KEY: &str = "root";
@@ -140,6 +142,21 @@ impl BookmarkRepository {
         })
     }
 
+    pub async fn node(
+        txn: &DatabaseTransaction,
+        owner_user_id: Uuid,
+        node_id: Uuid,
+    ) -> BookmarkResult<BookmarkNodeDetailView> {
+        let node = Self::owned_live_node(txn, owner_user_id, node_id).await?;
+        let library = Self::owned_library(txn, owner_user_id, node.library_id).await?;
+        let head = Self::library_head(txn, node.library_id).await?;
+
+        Ok(BookmarkNodeDetailView {
+            library: library_view(library, head.current_revision_clock),
+            node: node_view(node),
+        })
+    }
+
     pub async fn create_node(
         txn: &DatabaseTransaction,
         owner_user_id: Uuid,
@@ -196,7 +213,7 @@ impl BookmarkRepository {
         node_id: Uuid,
         request: &UpdateNodeRequest,
     ) -> BookmarkResult<BookmarkNodeView> {
-        let node = Self::owned_node(txn, owner_user_id, node_id).await?;
+        let node = Self::owned_live_node(txn, owner_user_id, node_id).await?;
         Self::ensure_not_root(&node)?;
         let node_type = NodeType::from_db(&node.node_type)?;
         let next_title = request
@@ -215,18 +232,28 @@ impl BookmarkRepository {
             return Err(BookmarkError::InvalidNodeType);
         }
 
-        let updated = bookmark_nodes::ActiveModel {
+        let mut update = bookmark_nodes::ActiveModel {
             id: Set(node_id),
             title: Set(next_title),
             url: Set(next_url.clone()),
             url_normalized: Set(next_url),
             ..Default::default()
+        };
+        if let Some(sort_key) = request
+            .sort_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            update.sort_key = Set(sort_key.to_owned());
         }
-        .update(txn)
-        .await
-        .map_err(|_| BookmarkError::DatabaseQuery {
-            action: "update bookmark node",
-        })?;
+
+        let updated = update
+            .update(txn)
+            .await
+            .map_err(|_| BookmarkError::DatabaseQuery {
+                action: "update bookmark node",
+            })?;
 
         Self::append_revision(
             txn,
@@ -247,7 +274,7 @@ impl BookmarkRepository {
         node_id: Uuid,
         request: &MoveNodeRequest,
     ) -> BookmarkResult<BookmarkNodeView> {
-        let node = Self::owned_node(txn, owner_user_id, node_id).await?;
+        let node = Self::owned_live_node(txn, owner_user_id, node_id).await?;
         Self::ensure_not_root(&node)?;
         let parent = Self::folder_parent(txn, node.library_id, request.parent_id).await?;
         if parent.id == node_id || Self::is_descendant(txn, node_id, parent.id).await? {
@@ -290,8 +317,36 @@ impl BookmarkRepository {
         txn: &DatabaseTransaction,
         owner_user_id: Uuid,
         node_id: Uuid,
+        request: &DeleteNodeRequest,
     ) -> BookmarkResult<BookmarkNodeView> {
-        Self::set_deleted(txn, owner_user_id, node_id, true, "node.delete").await
+        let node = Self::owned_node(txn, owner_user_id, node_id).await?;
+        Self::ensure_not_root(&node)?;
+        if node.is_deleted {
+            return Ok(node_view(node));
+        }
+
+        let node_type = NodeType::from_db(&node.node_type)?;
+        let descendants = Self::descendant_nodes(txn, node.library_id, node.id).await?;
+        let live_descendants = descendants
+            .into_iter()
+            .filter(|descendant| !descendant.is_deleted)
+            .collect::<Vec<_>>();
+
+        if node_type == NodeType::Folder && !live_descendants.is_empty() && !request.recursive {
+            return Err(BookmarkError::NonEmptyFolderRequiresRecursive);
+        }
+
+        let mut deleted =
+            Self::update_deleted_state(txn, &node, owner_user_id, true, "node.delete").await?;
+        if request.recursive {
+            for descendant in live_descendants {
+                Self::update_deleted_state(txn, &descendant, owner_user_id, true, "node.delete")
+                    .await?;
+            }
+        }
+
+        deleted.is_deleted = true;
+        Ok(node_view(deleted))
     }
 
     pub async fn restore_node(
@@ -299,7 +354,15 @@ impl BookmarkRepository {
         owner_user_id: Uuid,
         node_id: Uuid,
     ) -> BookmarkResult<BookmarkNodeView> {
-        Self::set_deleted(txn, owner_user_id, node_id, false, "node.restore").await
+        let node = Self::owned_node(txn, owner_user_id, node_id).await?;
+        Self::ensure_not_root(&node)?;
+        if !node.is_deleted {
+            return Ok(node_view(node));
+        }
+
+        let restored =
+            Self::update_deleted_state(txn, &node, owner_user_id, false, "node.restore").await?;
+        Ok(node_view(restored))
     }
 
     pub async fn revisions(
@@ -340,18 +403,15 @@ impl BookmarkRepository {
         })
     }
 
-    async fn set_deleted(
+    async fn update_deleted_state(
         txn: &DatabaseTransaction,
-        owner_user_id: Uuid,
-        node_id: Uuid,
+        node: &bookmark_nodes::Model,
+        actor_id: Uuid,
         is_deleted: bool,
         op_type: &'static str,
-    ) -> BookmarkResult<BookmarkNodeView> {
-        let node = Self::owned_node(txn, owner_user_id, node_id).await?;
-        Self::ensure_not_root(&node)?;
-
+    ) -> BookmarkResult<bookmark_nodes::Model> {
         let updated = bookmark_nodes::ActiveModel {
-            id: Set(node_id),
+            id: Set(node.id),
             is_deleted: Set(is_deleted),
             ..Default::default()
         }
@@ -364,14 +424,14 @@ impl BookmarkRepository {
         Self::append_revision(
             txn,
             updated.library_id,
-            node_id,
-            owner_user_id,
+            updated.id,
+            actor_id,
             op_type,
             json!({ "node": node_payload(&updated) }),
         )
         .await?;
 
-        Ok(node_view(updated))
+        Ok(updated)
     }
 
     async fn owned_library(
@@ -402,6 +462,18 @@ impl BookmarkRepository {
             })?
             .ok_or(BookmarkError::NodeNotFound)?;
         Self::owned_library(txn, owner_user_id, node.library_id).await?;
+        Ok(node)
+    }
+
+    async fn owned_live_node(
+        txn: &DatabaseTransaction,
+        owner_user_id: Uuid,
+        node_id: Uuid,
+    ) -> BookmarkResult<bookmark_nodes::Model> {
+        let node = Self::owned_node(txn, owner_user_id, node_id).await?;
+        if node.is_deleted {
+            return Err(BookmarkError::NodeNotFound);
+        }
         Ok(node)
     }
 
@@ -459,6 +531,47 @@ impl BookmarkRepository {
         }
 
         Err(BookmarkError::InvalidParent)
+    }
+
+    async fn descendant_nodes(
+        txn: &DatabaseTransaction,
+        library_id: Uuid,
+        ancestor_id: Uuid,
+    ) -> BookmarkResult<Vec<bookmark_nodes::Model>> {
+        let nodes = bookmark_nodes::Entity::find()
+            .filter(bookmark_nodes::Column::LibraryId.eq(library_id))
+            .order_by_asc(bookmark_nodes::Column::ParentId)
+            .order_by_asc(bookmark_nodes::Column::SortKey)
+            .all(txn)
+            .await
+            .map_err(|_| BookmarkError::DatabaseQuery {
+                action: "load bookmark descendants",
+            })?;
+        let mut descendant_ids = HashSet::new();
+        let mut descendants = Vec::new();
+
+        loop {
+            let mut changed = false;
+            for node in &nodes {
+                if descendant_ids.contains(&node.id) {
+                    continue;
+                }
+                let Some(parent_id) = node.parent_id else {
+                    continue;
+                };
+                if parent_id == ancestor_id || descendant_ids.contains(&parent_id) {
+                    descendant_ids.insert(node.id);
+                    descendants.push(node.clone());
+                    changed = true;
+                }
+            }
+
+            if !changed {
+                break;
+            }
+        }
+
+        Ok(descendants)
     }
 
     async fn insert_empty_meta(txn: &DatabaseTransaction, node_id: Uuid) -> BookmarkResult<()> {

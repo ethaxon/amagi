@@ -39,6 +39,30 @@ describe("dashboard connection state", () => {
 		});
 	});
 
+	it("rejects missing API base URL and OIDC source", () => {
+		expect(
+			validateDashboardConnectionConfig({
+				apiBaseUrl: " ",
+				oidcSource: "default",
+				devBearerToken: "",
+			}),
+		).toEqual({
+			isValid: false,
+			message: "API Base URL is required.",
+		});
+
+		expect(
+			validateDashboardConnectionConfig({
+				apiBaseUrl: "http://127.0.0.1:7800",
+				oidcSource: " ",
+				devBearerToken: "",
+			}),
+		).toEqual({
+			isValid: false,
+			message: "OIDC Source is required.",
+		});
+	});
+
 	it("round-trips the dev connection config through storage", () => {
 		const storage = new Map<string, string>();
 		const storageLike = {
@@ -61,6 +85,29 @@ describe("dashboard connection state", () => {
 			apiBaseUrl: "https://amagi.example.com",
 			oidcSource: "default",
 			devBearerToken: "dev-token",
+		});
+	});
+
+	it("falls back to defaults when storage is missing or corrupted", () => {
+		expect(loadDashboardConnectionConfig(undefined)).toEqual({
+			apiBaseUrl: "http://127.0.0.1:7800",
+			oidcSource: "default",
+			devBearerToken: "",
+		});
+
+		expect(
+			loadDashboardConnectionConfig({
+				getItem() {
+					return "{not-json";
+				},
+				setItem() {
+					throw new Error("not used");
+				},
+			}),
+		).toEqual({
+			apiBaseUrl: "http://127.0.0.1:7800",
+			oidcSource: "default",
+			devBearerToken: "",
 		});
 	});
 });

@@ -13,6 +13,9 @@
 	],
 	"references": [
 		{
+			"path": "../../packages/amagi-bookmark-ui/tsconfig.json"
+		},
+		{
 			"path": "../../packages/amagi-sync-client/tsconfig.json"
 		},
 		{

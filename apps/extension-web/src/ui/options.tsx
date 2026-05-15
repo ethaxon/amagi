@@ -1,3 +1,8 @@
+import {
+	BookmarkManager,
+	type BookmarkNodeType,
+	type BookmarkTreeViewModel,
+} from "@ethaxon/amagi-bookmark-ui";
 import { useEffect, useState } from "react";
 import { browser } from "wxt/browser";
 
@@ -5,6 +10,7 @@ import {
 	clearExtensionAuth,
 	loadBrowserExtensionConfig,
 	loadExtensionAuthState,
+	resolveExtensionAuthorizationHeader,
 	saveBrowserExtensionConfig,
 	startExtensionLogin,
 } from "../extension/runtime";
@@ -12,6 +18,7 @@ import {
 	defaultExtensionConfig,
 	type ExtensionAuthState,
 	type ExtensionConfig,
+	validateExtensionConfig,
 } from "../extension/state";
 
 const defaultAuthState: ExtensionAuthState = {
@@ -27,16 +34,31 @@ export function OptionsApp() {
 	const [authState, setAuthState] =
 		useState<ExtensionAuthState>(defaultAuthState);
 	const [status, setStatus] = useState("Loading options...");
+	const [bookmarkState, setBookmarkState] = useState<
+		"loading" | "empty" | "error" | "ready"
+	>("loading");
+	const [bookmarkTree, setBookmarkTree] =
+		useState<BookmarkTreeViewModel | null>(null);
+	const [selectedBookmarkNodeId, setSelectedBookmarkNodeId] = useState<
+		string | null
+	>(null);
+	const [bookmarkMessage, setBookmarkMessage] = useState(
+		"Loading amagi bookmarks...",
+	);
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: options bootstrap intentionally runs once against extension storage.
 	useEffect(() => {
 		void loadBrowserExtensionConfig(browser)
 			.then(async (nextConfig) => {
 				setConfig(nextConfig);
-				setAuthState(await loadExtensionAuthState(browser));
+				const nextAuthState = await loadExtensionAuthState(browser);
+				setAuthState(nextAuthState);
 				setStatus("Loaded local extension config.");
+				await refreshBookmarks(nextConfig);
 			})
 			.catch((error: unknown) => {
 				setStatus(error instanceof Error ? error.message : String(error));
+				setBookmarkState("error");
 			});
 	}, []);
 
@@ -82,6 +104,16 @@ export function OptionsApp() {
 					</button>
 				</div>
 			</section>
+			<BookmarkManager
+				layout="extension-panel"
+				state={bookmarkState}
+				selectedNodeId={selectedBookmarkNodeId}
+				tree={bookmarkTree}
+				errorMessage={bookmarkMessage}
+				readOnly
+				onRefresh={() => void refreshBookmarks(config)}
+				onSelectNode={setSelectedBookmarkNodeId}
+			/>
 			<form
 				onSubmit={(event) => {
 					event.preventDefault();
@@ -148,10 +180,13 @@ export function OptionsApp() {
 	async function saveOptions() {
 		try {
 			await saveBrowserExtensionConfig(browser, config);
-			setAuthState(await loadExtensionAuthState(browser));
+			const nextAuthState = await loadExtensionAuthState(browser);
+			setAuthState(nextAuthState);
 			setStatus("Saved local extension config.");
+			await refreshBookmarks(config);
 		} catch (error: unknown) {
 			setStatus(error instanceof Error ? error.message : String(error));
+			setBookmarkState("error");
 		}
 	}
 
@@ -169,8 +204,133 @@ export function OptionsApp() {
 			await clearExtensionAuth(browser);
 			setAuthState(await loadExtensionAuthState(browser));
 			setStatus("Cleared local extension auth state.");
+			setBookmarkTree(null);
+			setSelectedBookmarkNodeId(null);
+			setBookmarkState("empty");
 		} catch (error: unknown) {
 			setStatus(error instanceof Error ? error.message : String(error));
 		}
 	}
+
+	async function refreshBookmarks(nextConfig: ExtensionConfig) {
+		const validatedConfig = validateExtensionConfig(nextConfig);
+		if (!validatedConfig.isValid) {
+			setBookmarkState("error");
+			setBookmarkMessage(validatedConfig.message);
+			return;
+		}
+
+		setBookmarkState("loading");
+		setBookmarkMessage("Loading amagi bookmarks...");
+		try {
+			const authorizationHeader = await resolveExtensionAuthorizationHeader(
+				browser,
+				validatedConfig.config,
+			);
+			if (!authorizationHeader) {
+				setBookmarkTree(null);
+				setSelectedBookmarkNodeId(null);
+				setBookmarkState("empty");
+				setBookmarkMessage(
+					"Log in or configure the advanced dev bearer fallback to load amagi bookmarks.",
+				);
+				return;
+			}
+			const tree = await loadExtensionBookmarkTree(
+				validatedConfig.config,
+				authorizationHeader,
+			);
+			setBookmarkTree(tree);
+			setSelectedBookmarkNodeId(tree?.nodes[0]?.id ?? null);
+			setBookmarkState(tree ? "ready" : "empty");
+			setBookmarkMessage(
+				tree
+					? `Loaded bookmark library ${tree.library.name}.`
+					: "No normal bookmark library is available.",
+			);
+		} catch (error: unknown) {
+			setBookmarkState("error");
+			setBookmarkMessage(
+				error instanceof Error ? error.message : String(error),
+			);
+		}
+	}
+}
+
+interface DashboardLibraryView {
+	id: string;
+	kind: string;
+	name: string;
+	currentRevisionClock: number;
+	createdAt?: string;
+	updatedAt?: string;
+}
+
+interface DashboardBookmarkNodeView {
+	id: string;
+	libraryId: string;
+	parentId: string | null;
+	nodeType: BookmarkNodeType;
+	title: string;
+	sortKey: string;
+	url?: string | null;
+	urlNormalized?: string | null;
+	isDeleted: boolean;
+	createdAt?: string;
+	updatedAt?: string;
+}
+
+interface DashboardLibraryTreeView {
+	library: DashboardLibraryView;
+	nodes: DashboardBookmarkNodeView[];
+}
+
+export async function loadExtensionBookmarkTree(
+	config: ExtensionConfig,
+	authorizationHeader: string,
+	fetchImpl: typeof fetch = fetch,
+): Promise<BookmarkTreeViewModel | null> {
+	const libraries = await requestDashboard<DashboardLibraryView[]>(
+		config,
+		authorizationHeader,
+		"/api/v1/dashboard/libraries",
+		fetchImpl,
+	);
+	const library = libraries.find((candidate) => candidate.kind === "normal");
+	if (!library) {
+		return null;
+	}
+	return requestDashboard<DashboardLibraryTreeView>(
+		config,
+		authorizationHeader,
+		`/api/v1/dashboard/libraries/${library.id}/tree`,
+		fetchImpl,
+	);
+}
+
+async function requestDashboard<T>(
+	config: ExtensionConfig,
+	authorizationHeader: string,
+	path: string,
+	fetchImpl: typeof fetch,
+): Promise<T> {
+	const response = await fetchImpl(
+		new URL(path, normalizeBaseUrl(config.apiBaseUrl)),
+		{
+			headers: {
+				accept: "application/json",
+				authorization: authorizationHeader,
+				"x-amagi-oidc-source": config.oidcSource,
+			},
+		},
+	);
+	const text = await response.text();
+	if (!response.ok) {
+		throw new Error(text || `${response.status} ${response.statusText}`);
+	}
+	return JSON.parse(text) as T;
+}
+
+function normalizeBaseUrl(value: string): string {
+	return value.endsWith("/") ? value : `${value}/`;
 }

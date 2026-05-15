@@ -4,6 +4,7 @@
 	"type": "module",
 	"dependencies": {
 		"@ethaxon/amagi-auth-client": "workspace:*",
+		"@ethaxon/amagi-bookmark-ui": "workspace:*",
 		"@ethaxon/amagi-sync-client": "workspace:*",
 		"@ethaxon/amagi-webext": "workspace:*",
 		"react": "^19.2.5",
@@ -22,12 +23,15 @@
 		"manifest:smoke:firefox": "node ./scripts/manifest-smoke.mjs firefox",
 		"manifest:smoke:safari": "node ./scripts/manifest-smoke.mjs safari",
 		"smoke:chrome": "node ./scripts/chrome-extension-smoke.mjs",
+		"test:e2e:chrome": "pnpm build:chrome && playwright test --config playwright.config.ts",
+		"test:wxt": "vitest run --config vitest.config.ts",
 		"typecheck": "tsc -b --force"
 	},
 	"devDependencies": {
 		"@wxt-dev/auto-icons": "^1.1.1",
 		"@wxt-dev/module-react": "^1.2.2",
-		"playwright": "^1.59.1",
+		"@playwright/test": "^1.60.0",
+		"playwright": "^1.60.0",
 		"wxt": "^0.20.25"
 	}
 }

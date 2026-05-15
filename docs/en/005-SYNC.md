@@ -301,7 +301,44 @@ Current Iter8 client baseline:
 - If the local cursor is behind and there are local mutations this round, the server can return `stale_base_clock` conflict; the client should save the pending preview, not apply, not ack, wait to pull/apply new server ops first, then retry preview.
 - For server-created local nodes, local apply create must return `createdMappings`, and `runManualSync()` merges them before reloading the tree and acking the cursor.
 - The local apply plan currently executes in four phases: create -> update -> move -> delete.
+- The local apply plan only handles `node.*` revisions; non-local-tree operations such as `library.create` are used for cursor/audit semantics but do not generate browser bookmarks apply ops.
 - When the client parses revision payload, field sources prioritize `payload.node.*`: `payload.node.nodeType`, `payload.node.parentId`, `payload.node.title`, `payload.node.url`, `payload.node.sortKey`; for `node.move`, the target parent first takes the top-level `payload.parentId`, then falls back to `payload.node.parentId`.
+- If start session returns no `projection=include` normal library, the manual sync client must return the stable domain error `manual_sync_no_included_library`, and the extension renders a CTA to create a normal/demo library in Dashboard; `start_session`, preview, and background sync must not silently create user content resources.
+
+### 9.4 Targeted Subtree Manual Sync Modes
+
+After Iter15, the sync main line first completes normal bookmark sync and does not integrate encrypted vault yet.
+
+Sources and targets must be selected explicitly; implicit whole-tree sync is not allowed:
+
+- browser source: a Firefox / Chrome native bookmark root, bookmarks toolbar, mobile bookmarks folder, or any folder subtree
+- amagi source: any folder subtree under a normal library
+- HTML source: the root or any imported subtree from a Netscape bookmark HTML file
+- browser target: a specific parent folder in a Firefox / Chrome native bookmark tree
+- amagi target: a specific parent folder under a normal library
+- HTML target: export as a Netscape bookmark HTML file
+
+Manual operation modes:
+
+- `overwrite_import`: a browser / HTML subtree overwrites an amagi target. The previous target subtree is deleted through tombstone / revision semantics, then the source snapshot is written.
+- `merge_import`: a browser / HTML subtree merges into an amagi target. Non-conflicting target content is retained, and same-level duplicate bookmarks are deduplicated.
+- `overwrite_export`: an amagi subtree overwrites a browser / HTML target. For browser targets, the extension adapter deletes or replaces the previous target subtree.
+- `merge_export`: an amagi subtree merges into a browser / HTML target. Non-conflicting target content is retained, and same-level duplicate bookmarks are deduplicated.
+
+Same-level deduplication is only promised for extension native-tree sync:
+
+- bookmarks use normalized URL as the primary key; duplicate URLs under the same parent keep the earlier/existing node by default, and title/meta merging must be explainable.
+- folders use normalized title under the same parent as a candidate key, but a same-title folder with different contents must not be deleted blindly; ambiguous cases enter preview conflicts.
+- Dashboard Web must not fake browser native tree capabilities; Dashboard only handles amagi trees and HTML import/export.
+
+Required use cases:
+
+- Firefox "Bookmarks Toolbar" -> a specific amagi location -> Chrome "Bookmarks Toolbar"
+- Firefox "Bookmarks Toolbar" -> a specific amagi location -> Firefox "Mobile Bookmarks"
+- Chrome "Bookmarks Toolbar" -> a specific amagi location, excluding the `work` folder and its subtree
+- Manual HTML import/export to a specific amagi location with excluded subtrees for external backup/restore and degraded Safari bidirectional sync
+
+All modes must produce a preview first and apply only after user confirmation; silent background overwrite is not allowed by default.
 
 ---
 

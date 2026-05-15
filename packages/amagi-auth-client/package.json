@@ -7,6 +7,16 @@
 			"monorepo-tsc": "./src/index.ts",
 			"import": "./dist/index.mjs",
 			"types": "./dist/index.d.mts"
+		},
+		"./web": {
+			"monorepo-tsc": "./src/web.ts",
+			"import": "./dist/web.mjs",
+			"types": "./dist/web.d.mts"
+		},
+		"./webext": {
+			"monorepo-tsc": "./src/webext.ts",
+			"import": "./dist/webext.mjs",
+			"types": "./dist/webext.d.mts"
 		}
 	},
 	"dependencies": {

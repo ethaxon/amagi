@@ -3,9 +3,9 @@ use sea_orm::{DatabaseTransaction, TransactionTrait};
 use uuid::Uuid;
 
 use crate::{
-    BookmarkError, BookmarkNodeView, BookmarkResult, CreateLibraryRequest, CreateNodeRequest,
-    LibraryTreeView, LibraryView, MoveNodeRequest, RestoreNodeRequest, RevisionFeedView,
-    UpdateNodeRequest, repository::BookmarkRepository,
+    BookmarkError, BookmarkNodeDetailView, BookmarkNodeView, BookmarkResult, CreateLibraryRequest,
+    CreateNodeRequest, DeleteNodeRequest, LibraryTreeView, LibraryView, MoveNodeRequest,
+    RestoreNodeRequest, RevisionFeedView, UpdateNodeRequest, repository::BookmarkRepository,
 };
 
 #[derive(Debug, Clone)]
@@ -51,6 +51,16 @@ impl BookmarkService {
     pub async fn tree(&self, user_id: Uuid, library_id: Uuid) -> BookmarkResult<LibraryTreeView> {
         let txn = self.begin_owner_txn(user_id).await?;
         let result = self.bind_txn(&txn, user_id).tree(library_id).await;
+        finish_read_txn(txn, result).await
+    }
+
+    pub async fn node(
+        &self,
+        user_id: Uuid,
+        node_id: Uuid,
+    ) -> BookmarkResult<BookmarkNodeDetailView> {
+        let txn = self.begin_owner_txn(user_id).await?;
+        let result = self.bind_txn(&txn, user_id).node(node_id).await;
         finish_read_txn(txn, result).await
     }
 
@@ -100,9 +110,13 @@ impl BookmarkService {
         &self,
         user_id: Uuid,
         node_id: Uuid,
+        request: &DeleteNodeRequest,
     ) -> BookmarkResult<BookmarkNodeView> {
         let txn = self.begin_owner_txn(user_id).await?;
-        let result = self.bind_txn(&txn, user_id).delete_node(node_id).await;
+        let result = self
+            .bind_txn(&txn, user_id)
+            .delete_node(node_id, request)
+            .await;
         finish_write_txn(txn, result).await
     }
 
@@ -177,6 +191,10 @@ impl<'a> BookmarkTxn<'a> {
         BookmarkRepository::tree(self.txn, self.owner_user_id, library_id).await
     }
 
+    pub async fn node(&self, node_id: Uuid) -> BookmarkResult<BookmarkNodeDetailView> {
+        BookmarkRepository::node(self.txn, self.owner_user_id, node_id).await
+    }
+
     pub async fn create_node(
         &self,
         library_id: Uuid,
@@ -201,8 +219,12 @@ impl<'a> BookmarkTxn<'a> {
         BookmarkRepository::move_node(self.txn, self.owner_user_id, node_id, request).await
     }
 
-    pub async fn delete_node(&self, node_id: Uuid) -> BookmarkResult<BookmarkNodeView> {
-        BookmarkRepository::delete_node(self.txn, self.owner_user_id, node_id).await
+    pub async fn delete_node(
+        &self,
+        node_id: Uuid,
+        request: &DeleteNodeRequest,
+    ) -> BookmarkResult<BookmarkNodeView> {
+        BookmarkRepository::delete_node(self.txn, self.owner_user_id, node_id, request).await
     }
 
     pub async fn restore_node(&self, node_id: Uuid) -> BookmarkResult<BookmarkNodeView> {

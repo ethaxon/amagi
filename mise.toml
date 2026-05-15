@@ -1,6 +1,6 @@
 [tools]
-node = "24"
-pnpm = "11.0.3"
+node = "26"
+pnpm = "11"
 rust = "nightly"
 watchexec = "latest"
 zellij = "latest"

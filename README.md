@@ -63,7 +63,7 @@ Start local development dependencies, including PostgreSQL and the local Dex OID
 just dev-deps
 ```
 
-For the Iter12 happy path, `just dev` and `just dev-api` load `dev/amagi.config.local.toml` by default. The local Dex demo credentials are `amagi/amagi`, Dashboard auth returns through `http://127.0.0.1:4174/auth/token-set/oidc/source/default/callback`, and `devBearerToken` is now only an advanced fallback for SDK debugging.
+For the Iter12 happy path, `just dev` and `just dev-api` load `dev/amagi.config.local.toml` by default. The local Dex demo credentials are `amagi/amagi`, Dashboard auth returns through `http://127.0.0.1:4174/auth/token-set/oidc/source/default/callback`, and `devBearerToken` is now only an advanced fallback for SDK debugging. If the extension reports that no included library is available, use Dashboard's explicit `Create Demo Library` action before retrying Preview Manual Sync.
 
 Common loops:
 

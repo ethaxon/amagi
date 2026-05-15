@@ -328,6 +328,7 @@ Current Iter10 has advanced this phase to the following baseline:
 - `packages/amagi-webext` provides the WebExtension bookmarks/storage adapter baseline, capability detection, and fake-browser tests.
 - `apps/extension-web` now provides the WXT-based background/popup/options build output baseline, validated for Chrome MV3 build + real extension load smoke, Firefox build + manifest smoke, and Safari build + manifest smoke.
 - Mapping reconciliation for server-created local nodes is now completed by `amagi-sync-client` + `amagi-webext`.
+- `packages/amagi-auth-client` root exports only the platform-neutral core; Dashboard/page uses the `/web` subpath, and WebExtension storage/auth helpers use the `/webext` subpath.
 
 Current gaps:
 
@@ -379,14 +380,20 @@ Goals:
 
 ## 7. First-Stage MVP Definition
 
-The first-stage MVP now centers first on "desktop browser + Dashboard + a real local auth/sync happy path". Basic vault capabilities remain important, but they are no longer blockers before the experiential demo loop is working.
+The first-stage MVP now centers first on "desktop browser + Dashboard + a real local auth/sync happy path". Starting with Iter15, the main line continues to prioritize normal bookmark management and manual sync completeness; basic vault / WebAuthn capabilities remain important, but they do not enter the current main line before normal bookmark CRUD, formal UI, targeted subtree sync, and HTML import/export are usable.
 
 Must complete:
 
 - OIDC login
 - Normal library CRUD
+- Bookmark node CRUD API / UI, no longer only a demo library action
+- OpenAPI documentation generated through Rovo
+- A shared bookmark UI package based on shadcn + Tailwind CSS, usable by Dashboard, extension popup/options/side panel, desktop, and mobile responsive layouts
 - Revisions + cursors
 - Manual preview/apply sync
+- Targeted subtree overwrite import, overwrite export, merge import, and merge export
+- Manual sync between Firefox / Chrome native bookmark trees and specific amagi locations
+- Bookmark HTML manual import/export for external backup/restore and degraded Safari bidirectional sync
 - WXT Chromium extension MVP
 - WXT Firefox build baseline
 - Sync profile + rules basics
@@ -408,6 +415,8 @@ Can defer:
 
 ## 8. Testing Strategy
 
+The test system should cover the backend, shared frontend packages, Dashboard Web, the WXT extension, and the local happy-path demo in separate layers. Agent-driven development must not rely only on manual smoke checks; critical user paths need repeatable commands, stable fixtures, explicit browser capability detection, and clear failure reasons.
+
 ### 8.1 Backend Must Cover
 
 - Node CRUD
@@ -420,18 +429,30 @@ Can defer:
 
 ### 8.2 Frontend Must Cover at Minimum
 
-- Route loading
-- Tree/list interaction
-- Preview/apply UI
-- Vault unlock flow
+- Shared TS package host-neutral APIs, host-specific subpaths, and injectable transport
+- Dashboard API client, auth panel, profile/rule UI, and explicit normal-library creation action
+- Dashboard Playwright E2E: at least unauthenticated state, SecurityDept token-set / Dex login callback, normal demo library creation, and the business API bearer-header main path
+- The Playwright browser harness should support non-Debian Linux hosts: prefer detected system browsers / Playwright-managed browsers, expose available / blocked / unavailable state, and never treat silent skips as coverage
+- The Dashboard baseline test set needs to cover auth state, API error/empty/loading states, profile/rule/target CRUD UI, normal-library creation error handling, and browser harness detection branches for available / blocked / unavailable / unknown requested browsers
+- Vault unlock flow enters E2E once the vault iteration starts
 
 ### 8.3 Extension Must Cover at Minimum
 
-- Register
-- Load tree
-- Diff/scan
-- Apply ops
-- Ack
+- Low-level adapter and mid-level runtime tests use Vitest + WXT testing support; tests that need WebExtension APIs should use `wxt/testing/vitest-plugin` and `wxt/testing/fake-browser`, not long-lived incomplete hand-written browser mocks
+- Register, load tree, diff/scan, apply ops, mapping reconcile, and ack
+- Popup/options/background messaging, auth state restore, advanced dev fallback, and typed error CTA
+- The extension baseline test set needs to cover options save/validation, popup button states, background message lifecycle, capability detection, bookmark adapter apply ops, storage persistence, manual sync preview/apply success path, typed error paths, and extension E2E popup/options/status main paths
+- Chrome MV3 E2E uses Playwright bundled Chromium with a persistent context to load the WXT `chrome-mv3` build output; parse the extension id from the service worker URL, then open `chrome-extension://<id>/popup.html` / `options.html` to validate UI
+- Extension E2E prefers `channel: "chromium"` and loads `.output/chrome-mv3` with `--disable-extensions-except` / `--load-extension`; do not treat Chrome / Edge side-loading as the baseline
+- Firefox / Safari remain covered by build / manifest / adapter-layer checks unless a stable harness is explicitly adopted; they are not first-stage extension E2E pass criteria
+
+### 8.4 E2E Commands and Reports
+
+- `just test-e2e-dashboard`: Dashboard Web Playwright E2E for the pure Web UI and token-set login happy path
+- `just test-extension-wxt`: WXT/Vitest extension unit and light integration tests
+- `just test-e2e-extension-chrome`: build `chrome-mv3`, load it in Playwright persistent Chromium, and validate popup/options/background main paths
+- `just test-e2e`: compose the E2E smoke commands; this does not replace `just test`
+- Playwright artifacts, traces, screenshots, browser user data, and temporary auth state should be written under `temp/` or Playwright's ignored default output, not committed to git
 
 ---
 
@@ -650,9 +671,75 @@ Additional constraints:
 - Dashboard Web and the extension must no longer use manually entered `devBearerToken` as the main path; the main path must come from the SecurityDept token-set frontend SDK auth snapshot / authorization header.
 - Local Dex uses `amagi/amagi`; the OIDC source is `default`; client id / secret must match the committed local demo config.
 - The demo loop must at least cover login, account binding, creating or reading a normal library, extension register/start session, preview, apply, and ack or equivalent cursor advancement verification.
+- Empty normal-library state must use a typed `manual_sync_no_included_library` error + extension CTA + explicit Dashboard normal/demo library creation; start session, preview, and background sync must not create it silently.
 - The dev-only bearer token can remain temporarily as a test fallback, but UI and docs must clearly state that it is not the default happy path.
 
-### T13 Implement vault library + unlock session + WebAuthn
+### T13 Establish Dashboard / Extension Automated Test Harnesses
+
+Additional constraints:
+
+- Dashboard Web adopts Playwright E2E and reuses SecurityDept-style browser detection and non-Debian Linux adaptation ideas.
+- WXT extension low-level and mid-level tests adopt `wxt/testing` instead of continuing to grow hand-written browser mocks.
+- Chrome MV3 extension top-level E2E uses Playwright bundled Chromium persistent context to load `.output/chrome-mv3`, then parses the extension id from the service worker URL to test popup/options.
+- This iteration builds repeatable harnesses for later agent-driven work; vault/WebAuthn remains deferred and must not be mixed into this iteration.
+
+Current Iter13 baseline:
+
+- `apps/dashboard-web/playwright.config.ts` owns the Dashboard E2E harness. It runs the Chromium happy path by default; set `AMAGI_DASHBOARD_E2E_BROWSERS=chromium,firefox,webkit` to opt into other detected available browsers.
+- Dashboard E2E uses `apps/dashboard-web/e2e/support/browser-harness.ts` to explicitly classify browsers as `available`, `blocked`, or `unavailable`, and records the `system_executable` / `playwright_managed` / `environment_override` detection source. System Chromium / Firefox installed by the non-Debian Linux setup path are detected by the harness; missing browsers fail with a `just setup-playwright` or `AMAGI_PLAYWRIGHT_*_EXECUTABLE_PATH` hint instead of silently skipping.
+- The Dashboard local happy path is managed through Playwright web servers that start dev dependencies, the API server, and the Vite Dashboard. It covers Dex `amagi/amagi` login, no unauthenticated Dashboard business API calls, loading sync profiles after login, and explicit demo normal library creation.
+- `apps/extension-web/vitest.config.ts` uses `WxtVitest()`; WXT environment tests live under `apps/extension-web/test/wxt/` and use `wxt/testing/fake-browser` for config storage, auth restore, manual sync message dispatch, the `manual_sync_no_included_library` CTA, and background status messaging.
+- `apps/extension-web/playwright.config.ts` and `apps/extension-web/e2e/` use Playwright bundled Chromium persistent context to load the real `.output/chrome-mv3` build, derive the extension id from the MV3 service worker URL, and cover popup unauthenticated state, options save, and background `amagi.sync.status` response.
+- `just test` remains the regular Rust/TS unit and integration entry point; E2E runs explicitly through `just test-e2e-dashboard`, `just test-e2e-extension-chrome`, or the aggregate `just test-e2e`.
+
+### T14 Complete Dashboard / Extension Baseline Test Sets
+
+Additional constraints:
+
+- Build out the test matrix on top of the T13 harnesses instead of advancing new product behavior.
+- Dashboard needs unit/component-level baseline tests and Playwright E2E branch tests for the auth panel, API error states, profile/rule/target operations, Create Demo Library success and failure, and browser harness detection branches.
+- Extension needs WXT fake-browser tests, amagi-webext adapter tests, and Chrome MV3 E2E branch coverage for popup/options/background lifecycle, manual sync preview/apply success path, typed errors, capability fallback, storage, and bookmarks apply behavior.
+- This iteration may add small testability seams where needed, but must not introduce mock-only product behavior.
+
+### T15 Complete bookmark CRUD API, Rovo OpenAPI, and shared UI package foundation
+
+Additional constraints:
+
+- Do not start encrypted vault / WebAuthn integration yet; this iteration first removes the dependency on demo actions for normal bookmark management.
+- Rust must complete normal-library bookmark node create/read/update/delete, move, restore, safe recursive delete semantics, revision / library head advancement, and RLS ownership checks.
+- OpenAPI documentation is generated through Rovo; handler doc comments, response schemas, security metadata, and actual routes stay in sync, with tests verifying the document can be generated.
+- Add `packages/amagi-bookmark-ui` or an equivalent shared UI package. It should provide a formal bookmark tree/editor surface based on shadcn + Tailwind CSS; Dashboard Web and Extension Web consume that package instead of duplicating demo UI.
+- UI must be responsive for desktop, mobile, and browser panel widths; the extension side must not assume a fixed popup width.
+
+### T16 Wire the formal bookmark management experience into Dashboard / Extension
+
+Additional constraints:
+
+- Dashboard Web provides browse/create/edit/move/delete/restore flows for normal libraries, folders, bookmarks, and separators.
+- Extension Web reuses the shared UI inside popup/options/side-panel containers, at minimum supporting amagi target tree viewing, source/target selection, and manual operation triggers.
+- API clients / DTOs should not remain scattered inside app packages; reusable requests, errors, and view models should move into shared packages.
+
+### T17 Implement targeted subtree manual sync modes
+
+Additional constraints:
+
+- Support selecting a source subtree and target location from Firefox / Chrome native bookmark trees, then running overwrite import, overwrite export, merge import, or merge export.
+- Required common use cases:
+  - Firefox "Bookmarks Toolbar" -> a specific amagi location -> Chrome "Bookmarks Toolbar"
+  - Firefox "Bookmarks Toolbar" -> a specific amagi location -> Firefox "Mobile Bookmarks"
+  - Chrome "Bookmarks Toolbar" -> a specific amagi location, excluding the `work` folder and its subtree
+- Same-level bookmark deduplication is only promised for extension native-tree sync; Dashboard must not fake native browser tree capabilities.
+- Operations must explicitly preview before user-confirmed apply; no silent background sync by default.
+
+### T18 Implement bookmark HTML import/export and Safari degraded bridge
+
+Additional constraints:
+
+- Dashboard and extension both support importing Netscape bookmark HTML into a specific amagi location, and exporting a specific amagi location to HTML.
+- HTML import/export supports excluding specific subtrees for external backup/restore.
+- Safari first-stage bidirectional sync uses HTML import/export as a degraded bridge; full native Safari bookmark tree read/write is not promised.
+
+### T19 Implement vault library + unlock session + WebAuthn
 
 ---
 

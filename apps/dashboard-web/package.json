@@ -4,12 +4,14 @@
 	"type": "module",
 	"dependencies": {
 		"@ethaxon/amagi-auth-client": "workspace:*",
+		"@ethaxon/amagi-bookmark-ui": "workspace:*",
 		"react": "^19.2.5",
 		"react-dom": "^19.2.5"
 	},
 	"scripts": {
 		"build": "vite build",
 		"dev": "vite dev",
+		"test:e2e": "playwright test --config playwright.config.ts",
 		"test": "vitest run --root ../../ --config vitest.config.ts apps/dashboard-web/src/__tests__",
 		"typecheck": "tsc -b --force"
 	}

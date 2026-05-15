@@ -114,10 +114,24 @@ Displays:
 The current Iter11 baseline only implements the first sync profile management screen, including:
 
 - auth panel: API base URL, OIDC source, SecurityDept backend-oidc login / clear local token-set state, authentication status display
+- normal library action: an explicit `Create Demo Library` button calls `/api/v1/dashboard/libraries` with `kind=normal` to resolve the extension manual sync empty-library precondition; sync preview/background must not trigger this silently
 - advanced dev fallback: collapsed `devBearerToken` textarea used only to bypass frontend SDK issues during debugging
 - profile list: name, enabled, mode, default direction, conflict policy
 - selected profile detail: edit profile, list targets, add/delete target, list rules, add/edit/delete rule
 - error panel: display API error code / message
+
+Starting in Iter15, Dashboard / Extension need a shared formal bookmark management UI:
+
+- Add `packages/amagi-bookmark-ui` or an equivalent package based on shadcn + Tailwind CSS; bookmark management should no longer be assembled from demo forms inside Dashboard.
+- The current shared package foundation provides a reusable bookmark tree, node editor, create actions, move target picker, delete/restore action entrypoints, and loading / empty / error / populated states.
+- HTML import/export panels and manual sync source/target pickers remain future iteration capabilities; the current UI package must not fake business features that are not implemented yet.
+- UI must be responsive for:
+  - desktop Dashboard wide screens
+  - mobile Web / PWA narrow screens
+  - browser extension popup
+  - browser extension side panel / options page
+- The shared UI package does not own auth or API base URL; Dashboard Web / Extension Web pass in the API client, authorization header, feature flags, and container-level navigation.
+- Generated shadcn components, Tailwind tokens, and design constraints should live in the shared package or a reusable theme layer, so Dashboard and Extension do not fork separate button, table, and tree-node styles.
 
 ### 4.5 Vault Page
 

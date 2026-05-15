@@ -114,10 +114,24 @@ Dashboard 不是简单列表页，而是：
 当前 Iter11 baseline 只实现 sync profile 管理第一屏，包含：
 
 - auth panel：API base URL、OIDC source、SecurityDept backend-oidc 登录 / 清理本地 token-set state、认证状态展示
+- normal library action：显式 `Create Demo Library` 按钮，调用 `/api/v1/dashboard/libraries` 创建 `kind=normal`，用于解除 extension manual sync 的空 library 前置条件；该动作不得由 sync preview/background 静默触发
 - advanced dev fallback：折叠的 `devBearerToken` textarea，仅用于绕过前端 SDK 排障
 - profile list：name、enabled、mode、default direction、conflict policy
 - selected profile detail：编辑 profile、列出 targets、add/delete target、列出 rules、add/edit/delete rule
 - error panel：显示 API error code / message
+
+Iter15 起 Dashboard / Extension 需要共享正式 bookmark 管理 UI：
+
+- 新增 `packages/amagi-bookmark-ui` 或等价包，基于 shadcn + Tailwind CSS，不再用 Dashboard 内 demo form 拼装书签管理体验。
+- 当前共享包基础提供可复用的 bookmark tree、node editor、create actions、move target picker、delete/restore 操作入口，以及 loading / empty / error / populated 状态。
+- HTML import/export panel 与 manual sync source/target picker 仍是后续迭代能力，不应在当前 UI 包中伪造未实现的业务功能。
+- UI 必须响应式适配：
+  - PC Dashboard 宽屏
+  - mobile Web / PWA 窄屏
+  - browser extension popup
+  - browser extension side panel / options page
+- 共享 UI 包不直接拥有 auth 或 API base URL；Dashboard Web / Extension Web 负责传入 API client、authorization header、feature flags 与容器级 navigation。
+- shadcn component 生成物、Tailwind tokens 与设计约束应放在共享包或可复用 theme 层，避免 Dashboard 与 Extension 各自 fork 一套按钮、表格、树节点样式。
 
 ### 4.5 Vault 页面
 
