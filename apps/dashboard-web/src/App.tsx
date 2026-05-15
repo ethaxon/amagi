@@ -8,6 +8,8 @@ import {
 	BookmarkManager,
 	type BookmarkMoveNodeInput,
 	type BookmarkUpdateNodeInput,
+	type HtmlExportInput,
+	type HtmlImportPreviewInput,
 } from "@ethaxon/amagi-bookmark-ui";
 import { startTransition, useEffect, useState } from "react";
 
@@ -501,6 +503,9 @@ export function App() {
 							void handleDeleteBookmarkNode(nodeId, recursive)
 						}
 						onRestoreNode={(nodeId) => void handleRestoreBookmarkNode(nodeId)}
+						onPreviewHtmlImport={(input) => handlePreviewHtmlImport(input)}
+						onApplyHtmlImport={(previewId) => handleApplyHtmlImport(previewId)}
+						onExportHtml={(input) => handleExportHtml(input)}
 					/>
 				</section>
 
@@ -1058,6 +1063,52 @@ export function App() {
 		});
 	}
 
+	async function handlePreviewHtmlImport(input: HtmlImportPreviewInput) {
+		if (!selectedLibraryId) {
+			throw new Error("Select a library before importing HTML.");
+		}
+		return withClientValue(async (client) => {
+			const preview = await client.previewHtmlImport({
+				libraryId: selectedLibraryId,
+				input,
+			});
+			setConnectionMessage("HTML import preview is ready.");
+			return preview;
+		});
+	}
+
+	async function handleApplyHtmlImport(previewId: string) {
+		if (!selectedLibraryId) {
+			throw new Error("Select a library before applying an HTML import.");
+		}
+		return withClientValue(async (client) => {
+			const nextApplied = await client.applyHtmlImport({
+				libraryId: selectedLibraryId,
+				input: { previewId, confirm: true },
+			});
+			setBookmarkTree(nextApplied);
+			setLibraries((current) => upsertLibrary(current, nextApplied.library));
+			setSelectedBookmarkNodeId(nextApplied.nodes[0]?.id ?? null);
+			setBookmarkState(nextApplied.nodes.length === 0 ? "empty" : "ready");
+			setConnectionMessage("HTML import applied.");
+			return nextApplied;
+		});
+	}
+
+	async function handleExportHtml(input: HtmlExportInput) {
+		if (!selectedLibraryId) {
+			throw new Error("Select a library before exporting HTML.");
+		}
+		return withClientValue(async (client) => {
+			const exported = await client.exportHtml({
+				libraryId: selectedLibraryId,
+				input,
+			});
+			setConnectionMessage("HTML export is ready.");
+			return exported;
+		});
+	}
+
 	async function refreshBookmarkTree(
 		client: ReturnType<typeof createDashboardApiClient>,
 		libraryId: string,
@@ -1230,6 +1281,53 @@ export function App() {
 			);
 		} catch (error) {
 			handleError(error);
+		} finally {
+			setIsLoading(false);
+		}
+	}
+
+	async function withClientValue<T>(
+		action: (client: ReturnType<typeof createDashboardApiClient>) => Promise<T>,
+	): Promise<T> {
+		const validation = validateDashboardConnectionConfig(connectionConfig);
+		if (!validation.isValid) {
+			const error = {
+				code: "invalid_connection",
+				message: validation.message,
+				source: null,
+			};
+			setConnectionMessage(validation.message);
+			setLastError(error);
+			throw new Error(`${error.code}: ${error.message}`);
+		}
+		const authorizationHeader = resolveAuthorizationHeader(
+			authAuthorizationHeader,
+			validation.config.devBearerToken,
+		);
+		if (!authorizationHeader) {
+			const error = {
+				code: "unauthenticated",
+				message:
+					"dashboard API calls require an authenticated token-set session or the advanced dev fallback token.",
+				source: null,
+			};
+			setConnectionMessage("Login is required before calling Dashboard APIs.");
+			setLastError(error);
+			throw new Error(`${error.code}: ${error.message}`);
+		}
+		setIsLoading(true);
+		setLastError(null);
+		try {
+			saveDashboardConnectionConfig(globalThis.localStorage, validation.config);
+			return await action(
+				createDashboardApiClient({
+					connection: validation.config,
+					authorizationHeader,
+				}),
+			);
+		} catch (error) {
+			handleError(error);
+			throw error;
 		} finally {
 			setIsLoading(false);
 		}

@@ -1,8 +1,10 @@
 use amagi_auth::AuthError;
 use amagi_bookmarks::{
     BookmarkError, BookmarkNodeDetailView, BookmarkNodeView, CreateLibraryRequest,
-    CreateNodeRequest, DeleteNodeRequest, LibraryTreeView, LibraryView, MoveNodeRequest,
-    RestoreNodeRequest, RevisionFeedView, UpdateNodeRequest,
+    CreateNodeRequest, DeleteNodeRequest, HtmlExportRequest, HtmlExportView,
+    HtmlImportApplyRequest, HtmlImportApplyView, HtmlImportPreviewRequest, HtmlImportPreviewView,
+    LibraryTreeView, LibraryView, MoveNodeRequest, RestoreNodeRequest, RevisionFeedView,
+    UpdateNodeRequest,
 };
 use amagi_sync::{
     CreateSyncProfileRequest, CreateSyncProfileRuleRequest, CreateSyncProfileTargetRequest,
@@ -53,6 +55,18 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v1/dashboard/libraries/{library_id}/revisions",
             get(revision_feed),
+        )
+        .route(
+            "/api/v1/dashboard/libraries/{library_id}/imports/html/preview",
+            post(html_import_preview),
+        )
+        .route(
+            "/api/v1/dashboard/libraries/{library_id}/imports/html/apply",
+            post(html_import_apply),
+        )
+        .route(
+            "/api/v1/dashboard/libraries/{library_id}/exports/html",
+            post(html_export),
         )
         .route(
             "/api/v1/dashboard/sync-profiles",
@@ -252,6 +266,63 @@ async fn revision_feed(
             parse_uuid(&library_id, "library_not_found")?,
             query.after_clock.unwrap_or_default(),
             query.limit.unwrap_or(100),
+        )
+        .await
+        .map(Json)
+        .map_err(DashboardApiError::from)
+}
+
+async fn html_import_preview(
+    Path(library_id): Path<String>,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<HtmlImportPreviewRequest>,
+) -> Result<Json<HtmlImportPreviewView>, DashboardApiError> {
+    let user_id = resolve_dashboard_user_id(&state, &headers).await?;
+    state
+        .bookmarks
+        .html_import_preview(
+            user_id,
+            parse_uuid(&library_id, "library_not_found")?,
+            &payload,
+        )
+        .await
+        .map(Json)
+        .map_err(DashboardApiError::from)
+}
+
+async fn html_import_apply(
+    Path(library_id): Path<String>,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<HtmlImportApplyRequest>,
+) -> Result<Json<HtmlImportApplyView>, DashboardApiError> {
+    let user_id = resolve_dashboard_user_id(&state, &headers).await?;
+    state
+        .bookmarks
+        .html_import_apply(
+            user_id,
+            parse_uuid(&library_id, "library_not_found")?,
+            &payload,
+        )
+        .await
+        .map(Json)
+        .map_err(DashboardApiError::from)
+}
+
+async fn html_export(
+    Path(library_id): Path<String>,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<HtmlExportRequest>,
+) -> Result<Json<HtmlExportView>, DashboardApiError> {
+    let user_id = resolve_dashboard_user_id(&state, &headers).await?;
+    state
+        .bookmarks
+        .html_export(
+            user_id,
+            parse_uuid(&library_id, "library_not_found")?,
+            &payload,
         )
         .await
         .map(Json)

@@ -1,13 +1,19 @@
 mod error;
+mod html_io;
 mod model;
 mod repository;
 mod service;
+mod transfer;
 
 pub use error::{BookmarkError, BookmarkResult};
+pub use html_io::{HtmlBookmarkNode, parse_netscape_bookmarks, serialize_netscape_bookmarks};
 pub use model::{
-    BookmarkNodeDetailView, BookmarkNodeView, CreateLibraryRequest, CreateNodeRequest,
-    DeleteNodeRequest, LibraryKind, LibraryTreeView, LibraryView, MoveNodeRequest, NodeType,
-    RestoreNodeRequest, RevisionFeedView, RevisionView, UpdateNodeRequest,
+    BookmarkNodeDetailView, BookmarkNodeView, BookmarkTransferMode, BookmarkTransferSelector,
+    CreateLibraryRequest, CreateNodeRequest, DeleteNodeRequest, HtmlExportRequest,
+    HtmlExportSummaryView, HtmlExportView, HtmlImportApplyRequest, HtmlImportApplyView,
+    HtmlImportPreviewRequest, HtmlImportPreviewView, HtmlImportSummaryView, LibraryKind,
+    LibraryTreeView, LibraryView, MoveNodeRequest, NodeType, RestoreNodeRequest, RevisionFeedView,
+    RevisionView, UpdateNodeRequest,
 };
 pub use service::{BookmarkService, BookmarkTxn};
 

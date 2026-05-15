@@ -11,6 +11,11 @@ import type {
 	BookmarkTreeItem,
 	BookmarkTreeViewModel,
 	BookmarkUpdateNodeInput,
+	HtmlExportInput,
+	HtmlExportSummaryViewModel,
+	HtmlImportPreviewInput,
+	HtmlImportPreviewViewModel,
+	HtmlImportSummaryViewModel,
 } from "./types";
 
 const DEFAULT_SORT_KEY = "manual";
@@ -104,6 +109,9 @@ export function BookmarkManager({
 	onMoveNode,
 	onDeleteNode,
 	onRestoreNode,
+	onPreviewHtmlImport,
+	onApplyHtmlImport,
+	onExportHtml,
 }: BookmarkManagerProps) {
 	const rootClassName = [
 		"amagi-bookmark-ui",
@@ -204,6 +212,16 @@ export function BookmarkManager({
 					</p>
 				)}
 			</Card>
+			{onPreviewHtmlImport || onExportHtml ? (
+				<HtmlTransferPanel
+					tree={tree}
+					selectedNode={selectedNode}
+					folderOptions={folderOptions}
+					onPreviewHtmlImport={onPreviewHtmlImport}
+					onApplyHtmlImport={onApplyHtmlImport}
+					onExportHtml={onExportHtml}
+				/>
+			) : null}
 		</section>
 	);
 }
@@ -437,6 +455,294 @@ function NodeEditor({
 	);
 }
 
+export function buildHtmlImportPreviewInput(options: {
+	targetParentId: string;
+	mode: "merge_import" | "overwrite_import";
+	html: string;
+	filename?: string;
+	excludePaths?: string;
+	excludeTitles?: string;
+}): HtmlImportPreviewInput {
+	return {
+		targetParentId: options.targetParentId,
+		mode: options.mode,
+		html: options.html,
+		filename: options.filename,
+		excludeNodeIds: [],
+		excludePaths: splitLines(options.excludePaths ?? ""),
+		excludeTitles: splitLines(options.excludeTitles ?? ""),
+	};
+}
+
+export function buildHtmlExportInput(options: {
+	rootNodeId: string;
+	mode: "merge_export" | "overwrite_export";
+	excludePaths?: string;
+	excludeTitles?: string;
+}): HtmlExportInput {
+	return {
+		rootNodeId: options.rootNodeId,
+		mode: options.mode,
+		excludeNodeIds: [],
+		excludePaths: splitLines(options.excludePaths ?? ""),
+		excludeTitles: splitLines(options.excludeTitles ?? ""),
+	};
+}
+
+function HtmlTransferPanel({
+	tree,
+	selectedNode,
+	folderOptions,
+	onPreviewHtmlImport,
+	onApplyHtmlImport,
+	onExportHtml,
+}: {
+	tree: BookmarkTreeViewModel;
+	selectedNode?: BookmarkNodeViewModel;
+	folderOptions: BookmarkNodeViewModel[];
+	onPreviewHtmlImport?: BookmarkManagerProps["onPreviewHtmlImport"];
+	onApplyHtmlImport?: BookmarkManagerProps["onApplyHtmlImport"];
+	onExportHtml?: BookmarkManagerProps["onExportHtml"];
+}) {
+	const [importMode, setImportMode] = useState<
+		"merge_import" | "overwrite_import"
+	>("merge_import");
+	const [exportMode, setExportMode] = useState<
+		"merge_export" | "overwrite_export"
+	>("merge_export");
+	const [targetParentId, setTargetParentId] = useState(
+		folderOptions[0]?.id ?? "",
+	);
+	const [rootNodeId, setRootNodeId] = useState(
+		selectedNode?.id ?? tree.nodes[0]?.id ?? "",
+	);
+	const [html, setHtml] = useState("");
+	const [filename, setFilename] = useState<string | undefined>();
+	const [excludePaths, setExcludePaths] = useState("");
+	const [excludeTitles, setExcludeTitles] = useState("");
+	const [preview, setPreview] = useState<HtmlImportPreviewViewModel | null>(
+		null,
+	);
+	const [message, setMessage] = useState("");
+	const [transferError, setTransferError] = useState("");
+	const [activeTransfer, setActiveTransfer] = useState<
+		"preview" | "apply" | "export" | null
+	>(null);
+	const isTransferring = activeTransfer !== null;
+
+	const previewImport = async () => {
+		if (!html || !targetParentId || isTransferring || !onPreviewHtmlImport) {
+			return;
+		}
+		setActiveTransfer("preview");
+		setTransferError("");
+		setMessage("");
+		try {
+			const nextPreview = await onPreviewHtmlImport(
+				buildHtmlImportPreviewInput({
+					targetParentId,
+					mode: importMode,
+					html,
+					filename,
+					excludePaths,
+					excludeTitles,
+				}),
+			);
+			setPreview(nextPreview);
+			setMessage("Import preview is ready.");
+		} catch (error) {
+			setTransferError(toTransferErrorMessage(error));
+		} finally {
+			setActiveTransfer(null);
+		}
+	};
+
+	const applyImport = async () => {
+		if (!preview || !onApplyHtmlImport || isTransferring) {
+			return;
+		}
+		setActiveTransfer("apply");
+		setTransferError("");
+		setMessage("");
+		try {
+			await onApplyHtmlImport(preview.previewId);
+			setPreview(null);
+			setMessage("Import applied.");
+		} catch (error) {
+			setTransferError(toTransferErrorMessage(error));
+		} finally {
+			setActiveTransfer(null);
+		}
+	};
+
+	const exportHtml = async () => {
+		if (!rootNodeId || !onExportHtml || isTransferring) {
+			return;
+		}
+		setActiveTransfer("export");
+		setTransferError("");
+		setMessage("");
+		try {
+			const view = await onExportHtml(
+				buildHtmlExportInput({
+					rootNodeId,
+					mode: exportMode,
+					excludePaths,
+					excludeTitles,
+				}),
+			);
+			downloadHtml(view.filename, view.contentType, view.html);
+			setMessage(exportSummaryMessage(view.summary));
+		} catch (error) {
+			setTransferError(toTransferErrorMessage(error));
+		} finally {
+			setActiveTransfer(null);
+		}
+	};
+
+	return (
+		<Card title="HTML transfer">
+			<div className="grid gap-3">
+				{onPreviewHtmlImport ? (
+					<div className="grid gap-2 rounded-md border border-slate-200 p-3">
+						<Field label="Import file">
+							<Input
+								accept=".html,text/html"
+								type="file"
+								onChange={(event) => {
+									const file = event.currentTarget.files?.[0];
+									if (!file) {
+										return;
+									}
+									setFilename(file.name);
+									void file.text().then(setHtml);
+								}}
+							/>
+						</Field>
+						<div className="grid gap-2 md:grid-cols-2">
+							<Field label="Mode">
+								<Select
+									value={importMode}
+									onChange={(event) =>
+										setImportMode(
+											event.currentTarget.value as typeof importMode,
+										)
+									}
+								>
+									<option value="merge_import">Merge import</option>
+									<option value="overwrite_import">Overwrite import</option>
+								</Select>
+							</Field>
+							<Field label="Target">
+								<Select
+									value={targetParentId}
+									onChange={(event) =>
+										setTargetParentId(event.currentTarget.value)
+									}
+								>
+									{folderOptions.map((folder) => (
+										<option key={folder.id} value={folder.id}>
+											{folder.title || defaultTitle("folder")}
+										</option>
+									))}
+								</Select>
+							</Field>
+						</div>
+						<Field label="Exclude paths">
+							<Input
+								value={excludePaths}
+								onChange={(event) => setExcludePaths(event.currentTarget.value)}
+							/>
+						</Field>
+						<Field label="Exclude titles">
+							<Input
+								value={excludeTitles}
+								onChange={(event) =>
+									setExcludeTitles(event.currentTarget.value)
+								}
+							/>
+						</Field>
+						<div className="flex flex-wrap gap-2">
+							<Button
+								disabled={!html || !targetParentId || isTransferring}
+								onClick={() => void previewImport()}
+							>
+								{activeTransfer === "preview"
+									? "Previewing..."
+									: "Preview import"}
+							</Button>
+							<Button
+								disabled={!preview || !onApplyHtmlImport || isTransferring}
+								onClick={() => void applyImport()}
+							>
+								{activeTransfer === "apply" ? "Applying..." : "Apply import"}
+							</Button>
+						</div>
+						{preview ? <ImportSummary summary={preview.summary} /> : null}
+					</div>
+				) : null}
+				{onExportHtml ? (
+					<div className="grid gap-2 rounded-md border border-slate-200 p-3">
+						<div className="grid gap-2 md:grid-cols-2">
+							<Field label="Export root">
+								<Select
+									value={rootNodeId}
+									onChange={(event) => setRootNodeId(event.currentTarget.value)}
+								>
+									{tree.nodes
+										.filter((node) => !node.isDeleted)
+										.map((node) => (
+											<option key={node.id} value={node.id}>
+												{node.title || defaultTitle(node.nodeType)}
+											</option>
+										))}
+								</Select>
+							</Field>
+							<Field label="Mode">
+								<Select
+									value={exportMode}
+									onChange={(event) =>
+										setExportMode(
+											event.currentTarget.value as typeof exportMode,
+										)
+									}
+								>
+									<option value="merge_export">Merge export</option>
+									<option value="overwrite_export">Overwrite export</option>
+								</Select>
+							</Field>
+						</div>
+						<Button
+							disabled={!rootNodeId || isTransferring}
+							onClick={() => void exportHtml()}
+						>
+							{activeTransfer === "export" ? "Exporting..." : "Export HTML"}
+						</Button>
+					</div>
+				) : null}
+				{transferError ? (
+					<p className="m-0 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+						{transferError}
+					</p>
+				) : null}
+				{message ? (
+					<p className="m-0 text-sm text-slate-600">{message}</p>
+				) : null}
+			</div>
+		</Card>
+	);
+}
+
+function ImportSummary({ summary }: { summary: HtmlImportSummaryViewModel }) {
+	return (
+		<p className="m-0 text-sm text-slate-600">
+			Folders {summary.foldersCreated}, bookmarks {summary.bookmarksCreated},
+			updated {summary.nodesUpdated}, deleted {summary.nodesDeleted}, excluded{" "}
+			{summary.excludedSubtrees}.
+		</p>
+	);
+}
+
 function firstLiveNode(
 	nodes: BookmarkNodeViewModel[],
 ): BookmarkNodeViewModel | undefined {
@@ -474,4 +780,42 @@ function defaultTitle(nodeType: BookmarkNodeType): string {
 		case "separator":
 			return "Separator";
 	}
+}
+
+function splitLines(value: string): string[] {
+	return value
+		.split(/[\n,]/)
+		.map((item) => item.trim())
+		.filter(Boolean);
+}
+
+function downloadHtml(filename: string, contentType: string, html: string) {
+	const blob = new Blob([html], { type: contentType });
+	const url = URL.createObjectURL(blob);
+	const anchor = document.createElement("a");
+	anchor.href = url;
+	anchor.download = filename || "amagi-bookmarks.html";
+	anchor.click();
+	URL.revokeObjectURL(url);
+}
+
+function exportSummaryMessage(summary: HtmlExportSummaryViewModel): string {
+	return `Exported ${summary.foldersExported} folders and ${summary.bookmarksExported} bookmarks.`;
+}
+
+export function toTransferErrorMessage(error: unknown): string {
+	if (
+		typeof error === "object" &&
+		error !== null &&
+		"code" in error &&
+		typeof error.code === "string" &&
+		"message" in error &&
+		typeof error.message === "string"
+	) {
+		return `${error.code}: ${error.message}`;
+	}
+	if (error instanceof Error) {
+		return error.message;
+	}
+	return String(error);
 }

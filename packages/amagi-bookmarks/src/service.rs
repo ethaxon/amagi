@@ -4,8 +4,10 @@ use uuid::Uuid;
 
 use crate::{
     BookmarkError, BookmarkNodeDetailView, BookmarkNodeView, BookmarkResult, CreateLibraryRequest,
-    CreateNodeRequest, DeleteNodeRequest, LibraryTreeView, LibraryView, MoveNodeRequest,
-    RestoreNodeRequest, RevisionFeedView, UpdateNodeRequest, repository::BookmarkRepository,
+    CreateNodeRequest, DeleteNodeRequest, HtmlExportRequest, HtmlExportView,
+    HtmlImportApplyRequest, HtmlImportApplyView, HtmlImportPreviewRequest, HtmlImportPreviewView,
+    LibraryTreeView, LibraryView, MoveNodeRequest, RestoreNodeRequest, RevisionFeedView,
+    UpdateNodeRequest, repository::BookmarkRepository,
 };
 
 #[derive(Debug, Clone)]
@@ -146,6 +148,48 @@ impl BookmarkService {
         finish_read_txn(txn, result).await
     }
 
+    pub async fn html_import_preview(
+        &self,
+        user_id: Uuid,
+        library_id: Uuid,
+        request: &HtmlImportPreviewRequest,
+    ) -> BookmarkResult<HtmlImportPreviewView> {
+        let txn = self.begin_owner_txn(user_id).await?;
+        let result = self
+            .bind_txn(&txn, user_id)
+            .html_import_preview(library_id, request)
+            .await;
+        finish_write_txn(txn, result).await
+    }
+
+    pub async fn html_import_apply(
+        &self,
+        user_id: Uuid,
+        library_id: Uuid,
+        request: &HtmlImportApplyRequest,
+    ) -> BookmarkResult<HtmlImportApplyView> {
+        let txn = self.begin_owner_txn(user_id).await?;
+        let result = self
+            .bind_txn(&txn, user_id)
+            .html_import_apply(library_id, request)
+            .await;
+        finish_write_txn(txn, result).await
+    }
+
+    pub async fn html_export(
+        &self,
+        user_id: Uuid,
+        library_id: Uuid,
+        request: &HtmlExportRequest,
+    ) -> BookmarkResult<HtmlExportView> {
+        let txn = self.begin_owner_txn(user_id).await?;
+        let result = self
+            .bind_txn(&txn, user_id)
+            .html_export(library_id, request)
+            .await;
+        finish_read_txn(txn, result).await
+    }
+
     pub async fn begin_owner_txn(&self, user_id: Uuid) -> BookmarkResult<DatabaseTransaction> {
         let runtime = self
             .database
@@ -239,6 +283,32 @@ impl<'a> BookmarkTxn<'a> {
     ) -> BookmarkResult<RevisionFeedView> {
         BookmarkRepository::revisions(self.txn, self.owner_user_id, library_id, after_clock, limit)
             .await
+    }
+
+    pub async fn html_import_preview(
+        &self,
+        library_id: Uuid,
+        request: &HtmlImportPreviewRequest,
+    ) -> BookmarkResult<HtmlImportPreviewView> {
+        BookmarkRepository::html_import_preview(self.txn, self.owner_user_id, library_id, request)
+            .await
+    }
+
+    pub async fn html_import_apply(
+        &self,
+        library_id: Uuid,
+        request: &HtmlImportApplyRequest,
+    ) -> BookmarkResult<HtmlImportApplyView> {
+        BookmarkRepository::html_import_apply(self.txn, self.owner_user_id, library_id, request)
+            .await
+    }
+
+    pub async fn html_export(
+        &self,
+        library_id: Uuid,
+        request: &HtmlExportRequest,
+    ) -> BookmarkResult<HtmlExportView> {
+        BookmarkRepository::html_export(self.txn, self.owner_user_id, library_id, request).await
     }
 }
 

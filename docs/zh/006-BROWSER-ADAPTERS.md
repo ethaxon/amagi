@@ -124,7 +124,8 @@ Iter15 之后的 adapter 主线增加以下要求：
 - 支持按浏览器原生 folder id / path 选择同步源与目标子树，不默认整棵树同步。
 - Chromium / Firefox 的书签工具栏、其他书签、移动设备书签等特殊 root 名称必须通过 adapter 层归一化为稳定 selector，UI 只展示本地化友好名称。
 - extension 侧支持覆盖导入、覆盖导出、合并导入、合并导出四种手动模式，并把同层级去重、排除子树、preview/apply 状态交给共享 sync-client 语义处理。
-- extension 和 Dashboard 都支持 bookmark HTML import/export；Safari 首阶段只承诺 HTML 文件桥接，不承诺原生书签树完整读写。
+- extension options 与 Dashboard 都支持 bookmark HTML import/export；popup 不承载 HTML 文件读写。Safari 首阶段只承诺 HTML 文件桥接，不承诺原生书签树完整读写。
+- `packages/amagi-sync-client` 维护统一 transfer mode 与 selector/exclusion types，extension adapter 后续原生树模式应复用这些类型。
 - `apps/extension-web` 可以承载 popup/options/side panel 容器，但同步模式、dedupe 与 HTML tree 解析/序列化逻辑必须下沉到共享 package。
 - conflict resolution UI
 - 真实 extension OIDC / token-set 登录闭环

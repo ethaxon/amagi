@@ -1,3 +1,4 @@
+use rovo::schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -5,14 +6,14 @@ fn empty_json_object() -> Value {
     Value::Object(Default::default())
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterClientRequest {
     pub device: DeviceRegistrationRequest,
     pub browser_client: BrowserClientRegistrationRequest,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceRegistrationRequest {
     pub device_id: Option<String>,
@@ -21,7 +22,7 @@ pub struct DeviceRegistrationRequest {
     pub platform: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserClientRegistrationRequest {
     pub browser_family: String,
@@ -30,7 +31,7 @@ pub struct BrowserClientRegistrationRequest {
     pub capabilities: Value,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RegisterClientResponse {
     pub device: DeviceView,
@@ -39,7 +40,7 @@ pub struct RegisterClientResponse {
     pub cursor_summaries: Vec<CursorSummaryView>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncSessionStartRequest {
     pub browser_client_id: String,
@@ -47,7 +48,7 @@ pub struct SyncSessionStartRequest {
     pub local_capability_summary: Value,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncSessionStartResponse {
     pub browser_client: BrowserClientView,
@@ -58,7 +59,7 @@ pub struct SyncSessionStartResponse {
     pub server_time: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FeedRequest {
     pub browser_client_id: String,
@@ -68,7 +69,7 @@ pub struct FeedRequest {
     pub limit: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FeedResponse {
     pub browser_client_id: String,
@@ -80,7 +81,7 @@ pub struct FeedResponse {
     pub next_cursor: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncPreviewRequest {
     pub browser_client_id: String,
@@ -91,7 +92,7 @@ pub struct SyncPreviewRequest {
     pub local_mutations: Vec<LocalMutationInput>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalMutationInput {
     pub client_mutation_id: String,
@@ -106,7 +107,7 @@ pub struct LocalMutationInput {
     pub sort_key: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncPreviewResponse {
     pub preview_id: String,
@@ -117,14 +118,14 @@ pub struct SyncPreviewResponse {
     pub conflicts: Vec<SyncConflictView>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncApplyRequest {
     pub preview_id: String,
     pub confirm: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncApplyResponse {
     pub applied: bool,
@@ -134,7 +135,7 @@ pub struct SyncApplyResponse {
     pub conflicts: Vec<SyncConflictView>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CursorAckRequest {
     pub browser_client_id: String,
@@ -143,7 +144,7 @@ pub struct CursorAckRequest {
     pub last_ack_rev_id: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateSyncProfileRequest {
     pub name: String,
@@ -152,7 +153,7 @@ pub struct CreateSyncProfileRequest {
     pub conflict_policy: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateSyncProfileRequest {
     pub name: Option<String>,
@@ -161,7 +162,7 @@ pub struct UpdateSyncProfileRequest {
     pub conflict_policy: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateSyncProfileTargetRequest {
     pub platform: Option<String>,
@@ -171,7 +172,7 @@ pub struct CreateSyncProfileTargetRequest {
     pub browser_client_id: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateSyncProfileRuleRequest {
     pub rule_order: i32,
@@ -182,7 +183,7 @@ pub struct CreateSyncProfileRuleRequest {
     pub options: Value,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateSyncProfileRuleRequest {
     pub rule_order: Option<i32>,
@@ -192,13 +193,13 @@ pub struct UpdateSyncProfileRuleRequest {
     pub options: Option<Value>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CursorAckResponse {
     pub cursor: CursorSummaryView,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceView {
     pub id: String,
@@ -209,7 +210,7 @@ pub struct DeviceView {
     pub last_seen_at: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserClientView {
     pub id: String,
@@ -221,7 +222,7 @@ pub struct BrowserClientView {
     pub last_seen_at: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncProfileRuleView {
     pub id: String,
@@ -232,7 +233,7 @@ pub struct SyncProfileRuleView {
     pub options: Value,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncProfileTargetView {
     pub id: String,
@@ -243,7 +244,7 @@ pub struct SyncProfileTargetView {
     pub browser_client_id: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncProfileView {
     pub id: String,
@@ -255,7 +256,7 @@ pub struct SyncProfileView {
     pub rules: Vec<SyncProfileRuleView>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncProfileDetailView {
     pub id: String,
@@ -268,7 +269,7 @@ pub struct SyncProfileDetailView {
     pub targets: Vec<SyncProfileTargetView>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CursorSummaryView {
     pub browser_client_id: String,
@@ -278,7 +279,7 @@ pub struct CursorSummaryView {
     pub last_sync_at: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncLibraryView {
     pub id: String,
@@ -288,7 +289,7 @@ pub struct SyncLibraryView {
     pub current_revision_clock: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerOpView {
     pub rev_id: String,
@@ -299,7 +300,7 @@ pub struct ServerOpView {
     pub created_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcceptedLocalMutationView {
     pub client_mutation_id: String,
@@ -313,7 +314,7 @@ pub struct AcceptedLocalMutationView {
     pub sort_key: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreviewSummaryView {
     pub server_to_local: usize,
@@ -321,7 +322,7 @@ pub struct PreviewSummaryView {
     pub conflicts: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncConflictView {
     pub conflict_type: String,
@@ -329,7 +330,7 @@ pub struct SyncConflictView {
     pub details: Value,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NodeClientMappingView {
     pub browser_client_id: String,

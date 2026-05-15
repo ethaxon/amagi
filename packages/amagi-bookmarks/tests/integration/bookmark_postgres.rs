@@ -1,12 +1,19 @@
 use std::time::Duration;
 
 use amagi_bookmarks::{
-    BookmarkError, BookmarkService, CreateLibraryRequest, CreateNodeRequest, DeleteNodeRequest,
+    BookmarkError, BookmarkService, BookmarkTransferMode, CreateLibraryRequest, CreateNodeRequest,
+    DeleteNodeRequest, HtmlExportRequest, HtmlImportApplyRequest, HtmlImportPreviewRequest,
     LibraryKind, MoveNodeRequest, NodeType, RestoreNodeRequest, UpdateNodeRequest,
+    parse_netscape_bookmarks,
 };
 use amagi_config::DatabaseConfig;
-use amagi_db::{CurrentUserId, DatabaseService, entities::users, set_current_user_id};
+use amagi_db::{
+    CurrentUserId, DatabaseService,
+    entities::{html_import_previews, users},
+    set_current_user_id,
+};
 use amagi_test_utils::postgres::{StartedPostgres, start_amagi_postgres};
+use chrono::{Duration as ChronoDuration, Utc};
 use sea_orm::{ActiveModelTrait, Set, TransactionTrait};
 use serde_json::json;
 use uuid::Uuid;
@@ -397,6 +404,523 @@ async fn bookmark_delete_requires_recursive_for_non_empty_folders() {
     assert_eq!(clock_after_live_restore, clock_after_restore);
 }
 
+#[tokio::test]
+async fn bookmark_html_import_preview_apply_and_export_are_two_phase() {
+    let (_postgres, database, service) = bookmark_service().await;
+    let user_id = Uuid::now_v7();
+    insert_user(&database, user_id).await;
+
+    let created = service
+        .create_library(
+            user_id,
+            &CreateLibraryRequest {
+                name: "Default".to_owned(),
+                kind: LibraryKind::Normal,
+            },
+        )
+        .await
+        .expect("library creates");
+    let library_id = parse_uuid(&created.library.id);
+    let root_id = parse_uuid(&created.nodes[0].id);
+
+    let html = r#"<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<TITLE>Bookmarks</TITLE>
+<H1>Bookmarks</H1>
+<DL><p>
+  <DT><H3>Toolbar</H3>
+  <DL><p>
+    <DT><A HREF="https://example.com?a=1&amp;b=2">Example &amp; Docs</A>
+    <DT><A HREF="https://example.com?a=1&amp;b=2">Duplicate</A>
+    <DT><H3>Skip Me</H3>
+    <DL><p><DT><A HREF="https://skip.example">Skip</A></DL><p>
+    <DT><H3>Nested</H3>
+    <DL><p><DT><HR></DL><p>
+  </DL><p>
+</DL><p>"#;
+
+    let preview = service
+        .html_import_preview(
+            user_id,
+            library_id,
+            &HtmlImportPreviewRequest {
+                target_parent_id: root_id,
+                mode: BookmarkTransferMode::MergeImport,
+                html: html.to_owned(),
+                filename: Some("bookmarks.html".to_owned()),
+                exclude_node_ids: Vec::new(),
+                exclude_paths: Vec::new(),
+                exclude_titles: vec!["skip me".to_owned()],
+            },
+        )
+        .await
+        .expect("html import previews");
+    assert_eq!(preview.summary.folders_created, 2);
+    assert_eq!(preview.summary.bookmarks_created, 1);
+    assert_eq!(preview.summary.duplicates_merged, 1);
+    assert_eq!(preview.summary.excluded_subtrees, 1);
+    assert_eq!(
+        service
+            .tree(user_id, library_id)
+            .await
+            .expect("tree after preview loads")
+            .nodes
+            .len(),
+        1
+    );
+
+    assert!(matches!(
+        service
+            .html_import_apply(
+                user_id,
+                library_id,
+                &HtmlImportApplyRequest {
+                    preview_id: parse_uuid(&preview.preview_id),
+                    confirm: false,
+                },
+            )
+            .await,
+        Err(BookmarkError::HtmlImportConfirmRequired)
+    ));
+
+    let applied = service
+        .html_import_apply(
+            user_id,
+            library_id,
+            &HtmlImportApplyRequest {
+                preview_id: parse_uuid(&preview.preview_id),
+                confirm: true,
+            },
+        )
+        .await
+        .expect("html import applies");
+    assert_eq!(applied.summary.folders_created, 2);
+    assert_eq!(applied.summary.bookmarks_created, 1);
+    assert!(
+        applied
+            .nodes
+            .iter()
+            .any(|node| node.title == "Example & Docs" && node.node_type == "bookmark")
+    );
+    assert!(!applied.nodes.iter().any(|node| node.title == "Skip Me"));
+
+    let exported = service
+        .html_export(
+            user_id,
+            library_id,
+            &HtmlExportRequest {
+                root_node_id: root_id,
+                mode: BookmarkTransferMode::MergeExport,
+                exclude_node_ids: Vec::new(),
+                exclude_paths: Vec::new(),
+                exclude_titles: Vec::new(),
+            },
+        )
+        .await
+        .expect("html export succeeds");
+    assert!(
+        exported
+            .html
+            .contains("<!DOCTYPE NETSCAPE-Bookmark-file-1>")
+    );
+    assert!(exported.html.contains("Example &amp; Docs"));
+    assert!(exported.html.contains("https://example.com?a=1&amp;b=2"));
+    assert_eq!(exported.summary.folders_exported, 2);
+    assert_eq!(exported.summary.bookmarks_exported, 1);
+}
+
+#[tokio::test]
+async fn bookmark_html_overwrite_import_deletes_unkept_nodes_and_rejects_invalid_previews() {
+    let (_postgres, database, service) = bookmark_service().await;
+    let user_id = Uuid::now_v7();
+    let other_user_id = Uuid::now_v7();
+    insert_user(&database, user_id).await;
+    insert_user(&database, other_user_id).await;
+
+    let created = service
+        .create_library(
+            user_id,
+            &CreateLibraryRequest {
+                name: "Default".to_owned(),
+                kind: LibraryKind::Normal,
+            },
+        )
+        .await
+        .expect("library creates");
+    let library_id = parse_uuid(&created.library.id);
+    let root_id = parse_uuid(&created.nodes[0].id);
+    let toolbar = service
+        .create_node(
+            user_id,
+            library_id,
+            &CreateNodeRequest {
+                node_type: NodeType::Folder,
+                parent_id: Some(root_id),
+                title: "Toolbar".to_owned(),
+                url: None,
+                sort_key: Some("a".to_owned()),
+            },
+        )
+        .await
+        .expect("toolbar creates");
+    let toolbar_id = parse_uuid(&toolbar.id);
+    let old_child = service
+        .create_node(
+            user_id,
+            library_id,
+            &CreateNodeRequest {
+                node_type: NodeType::Bookmark,
+                parent_id: Some(toolbar_id),
+                title: "Old child".to_owned(),
+                url: Some("https://old.example".to_owned()),
+                sort_key: Some("b".to_owned()),
+            },
+        )
+        .await
+        .expect("old child creates");
+    let root_bookmark = service
+        .create_node(
+            user_id,
+            library_id,
+            &CreateNodeRequest {
+                node_type: NodeType::Bookmark,
+                parent_id: Some(root_id),
+                title: "Remove me".to_owned(),
+                url: Some("https://remove.example".to_owned()),
+                sort_key: Some("c".to_owned()),
+            },
+        )
+        .await
+        .expect("root bookmark creates");
+    let clock_before_preview = service
+        .tree(user_id, library_id)
+        .await
+        .expect("tree loads")
+        .library
+        .current_revision_clock;
+
+    let html = r#"<DL><p>
+  <DT><H3>Toolbar</H3>
+  <DL><p><DT><A HREF="https://new.example">New child</A></DL><p>
+</DL><p>"#;
+    let preview = service
+        .html_import_preview(
+            user_id,
+            library_id,
+            &HtmlImportPreviewRequest {
+                target_parent_id: root_id,
+                mode: BookmarkTransferMode::OverwriteImport,
+                html: html.to_owned(),
+                filename: None,
+                exclude_node_ids: Vec::new(),
+                exclude_paths: Vec::new(),
+                exclude_titles: Vec::new(),
+            },
+        )
+        .await
+        .expect("overwrite import previews");
+    assert_eq!(
+        service
+            .tree(user_id, library_id)
+            .await
+            .expect("preview does not mutate")
+            .library
+            .current_revision_clock,
+        clock_before_preview
+    );
+
+    let applied = service
+        .html_import_apply(
+            user_id,
+            library_id,
+            &HtmlImportApplyRequest {
+                preview_id: parse_uuid(&preview.preview_id),
+                confirm: true,
+            },
+        )
+        .await
+        .expect("overwrite import applies");
+    assert!(applied.summary.nodes_deleted >= 2);
+    assert!(
+        applied
+            .nodes
+            .iter()
+            .any(|node| node.title == "New child" && !node.is_deleted)
+    );
+    assert!(
+        applied
+            .nodes
+            .iter()
+            .find(|node| node.id == old_child.id)
+            .expect("old child tombstone remains")
+            .is_deleted
+    );
+    assert!(
+        applied
+            .nodes
+            .iter()
+            .find(|node| node.id == root_bookmark.id)
+            .expect("root bookmark tombstone remains")
+            .is_deleted
+    );
+    assert!(applied.library.current_revision_clock > clock_before_preview);
+
+    let stale_preview = service
+        .html_import_preview(
+            user_id,
+            library_id,
+            &HtmlImportPreviewRequest {
+                target_parent_id: root_id,
+                mode: BookmarkTransferMode::MergeImport,
+                html: r#"<DL><p><DT><A HREF="https://stale.example">Stale</A></DL><p>"#.to_owned(),
+                filename: None,
+                exclude_node_ids: Vec::new(),
+                exclude_paths: Vec::new(),
+                exclude_titles: Vec::new(),
+            },
+        )
+        .await
+        .expect("stale preview creates");
+    service
+        .create_node(
+            user_id,
+            library_id,
+            &CreateNodeRequest {
+                node_type: NodeType::Bookmark,
+                parent_id: Some(root_id),
+                title: "Concurrent".to_owned(),
+                url: Some("https://concurrent.example".to_owned()),
+                sort_key: None,
+            },
+        )
+        .await
+        .expect("concurrent mutation creates");
+    assert!(matches!(
+        service
+            .html_import_apply(
+                user_id,
+                library_id,
+                &HtmlImportApplyRequest {
+                    preview_id: parse_uuid(&stale_preview.preview_id),
+                    confirm: true,
+                },
+            )
+            .await,
+        Err(BookmarkError::HtmlImportPreviewStale)
+    ));
+
+    let second_library = service
+        .create_library(
+            user_id,
+            &CreateLibraryRequest {
+                name: "Second".to_owned(),
+                kind: LibraryKind::Normal,
+            },
+        )
+        .await
+        .expect("second library creates");
+    assert!(matches!(
+        service
+            .html_import_apply(
+                user_id,
+                parse_uuid(&second_library.library.id),
+                &HtmlImportApplyRequest {
+                    preview_id: parse_uuid(&stale_preview.preview_id),
+                    confirm: true,
+                },
+            )
+            .await,
+        Err(BookmarkError::HtmlImportPreviewNotFound)
+    ));
+    assert!(matches!(
+        service
+            .html_import_apply(
+                other_user_id,
+                library_id,
+                &HtmlImportApplyRequest {
+                    preview_id: parse_uuid(&stale_preview.preview_id),
+                    confirm: true,
+                },
+            )
+            .await,
+        Err(BookmarkError::HtmlImportPreviewNotFound)
+    ));
+
+    let expired_preview = service
+        .html_import_preview(
+            user_id,
+            library_id,
+            &HtmlImportPreviewRequest {
+                target_parent_id: root_id,
+                mode: BookmarkTransferMode::MergeImport,
+                html: r#"<DL><p><DT><A HREF="https://expired.example">Expired</A></DL><p>"#
+                    .to_owned(),
+                filename: None,
+                exclude_node_ids: Vec::new(),
+                exclude_paths: Vec::new(),
+                exclude_titles: Vec::new(),
+            },
+        )
+        .await
+        .expect("expired preview creates");
+    expire_html_import_preview(&database, user_id, parse_uuid(&expired_preview.preview_id)).await;
+    assert!(matches!(
+        service
+            .html_import_apply(
+                user_id,
+                library_id,
+                &HtmlImportApplyRequest {
+                    preview_id: parse_uuid(&expired_preview.preview_id),
+                    confirm: true,
+                },
+            )
+            .await,
+        Err(BookmarkError::HtmlImportPreviewExpired)
+    ));
+}
+
+#[tokio::test]
+async fn bookmark_html_export_excludes_titles_paths_node_ids_and_round_trips_subtree() {
+    let (_postgres, database, service) = bookmark_service().await;
+    let user_id = Uuid::now_v7();
+    insert_user(&database, user_id).await;
+
+    let created = service
+        .create_library(
+            user_id,
+            &CreateLibraryRequest {
+                name: "Default".to_owned(),
+                kind: LibraryKind::Normal,
+            },
+        )
+        .await
+        .expect("library creates");
+    let library_id = parse_uuid(&created.library.id);
+    let root_id = parse_uuid(&created.nodes[0].id);
+    let archive = service
+        .create_node(
+            user_id,
+            library_id,
+            &CreateNodeRequest {
+                node_type: NodeType::Folder,
+                parent_id: Some(root_id),
+                title: "Archive".to_owned(),
+                url: None,
+                sort_key: Some("a".to_owned()),
+            },
+        )
+        .await
+        .expect("archive creates");
+    service
+        .create_node(
+            user_id,
+            library_id,
+            &CreateNodeRequest {
+                node_type: NodeType::Bookmark,
+                parent_id: Some(parse_uuid(&archive.id)),
+                title: "Archived".to_owned(),
+                url: Some("https://archive.example".to_owned()),
+                sort_key: Some("a".to_owned()),
+            },
+        )
+        .await
+        .expect("archived bookmark creates");
+    let work = service
+        .create_node(
+            user_id,
+            library_id,
+            &CreateNodeRequest {
+                node_type: NodeType::Folder,
+                parent_id: Some(root_id),
+                title: "Work".to_owned(),
+                url: None,
+                sort_key: Some("b".to_owned()),
+            },
+        )
+        .await
+        .expect("work creates");
+    let work_id = parse_uuid(&work.id);
+    service
+        .create_node(
+            user_id,
+            library_id,
+            &CreateNodeRequest {
+                node_type: NodeType::Bookmark,
+                parent_id: Some(work_id),
+                title: "Keep".to_owned(),
+                url: Some("https://keep.example".to_owned()),
+                sort_key: Some("a".to_owned()),
+            },
+        )
+        .await
+        .expect("keep creates");
+    service
+        .create_node(
+            user_id,
+            library_id,
+            &CreateNodeRequest {
+                node_type: NodeType::Bookmark,
+                parent_id: Some(work_id),
+                title: "Drop Title".to_owned(),
+                url: Some("https://drop-title.example".to_owned()),
+                sort_key: Some("b".to_owned()),
+            },
+        )
+        .await
+        .expect("drop title creates");
+    let excluded_by_id = service
+        .create_node(
+            user_id,
+            library_id,
+            &CreateNodeRequest {
+                node_type: NodeType::Bookmark,
+                parent_id: Some(root_id),
+                title: "Drop ID".to_owned(),
+                url: Some("https://drop-id.example".to_owned()),
+                sort_key: Some("c".to_owned()),
+            },
+        )
+        .await
+        .expect("drop id creates");
+
+    let exported = service
+        .html_export(
+            user_id,
+            library_id,
+            &HtmlExportRequest {
+                root_node_id: root_id,
+                mode: BookmarkTransferMode::MergeExport,
+                exclude_node_ids: vec![parse_uuid(&excluded_by_id.id)],
+                exclude_paths: vec!["archive".to_owned()],
+                exclude_titles: vec!["drop title".to_owned()],
+            },
+        )
+        .await
+        .expect("html export succeeds");
+    assert!(exported.html.contains("Keep"));
+    assert!(!exported.html.contains("Archived"));
+    assert!(!exported.html.contains("Drop Title"));
+    assert!(!exported.html.contains("Drop ID"));
+
+    let subtree = service
+        .html_export(
+            user_id,
+            library_id,
+            &HtmlExportRequest {
+                root_node_id: work_id,
+                mode: BookmarkTransferMode::MergeExport,
+                exclude_node_ids: Vec::new(),
+                exclude_paths: Vec::new(),
+                exclude_titles: vec!["drop title".to_owned()],
+            },
+        )
+        .await
+        .expect("subtree export succeeds");
+    let parsed = parse_netscape_bookmarks(&subtree.html).expect("export parses");
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].title, "Keep");
+    assert_eq!(parsed[0].url.as_deref(), Some("https://keep.example"));
+}
+
 async fn bookmark_service() -> (StartedPostgres, DatabaseService, BookmarkService) {
     let postgres = start_amagi_postgres().await;
     let config: DatabaseConfig = serde_json::from_value(json!({
@@ -429,6 +953,28 @@ async fn insert_user(database: &DatabaseService, user_id: Uuid) {
     .await
     .expect("user inserts");
     txn.commit().await.expect("user transaction commits");
+}
+
+async fn expire_html_import_preview(database: &DatabaseService, user_id: Uuid, preview_id: Uuid) {
+    let txn = database
+        .runtime()
+        .expect("database runtime is available")
+        .connection()
+        .begin()
+        .await
+        .expect("preview transaction starts");
+    set_current_user_id(&txn, CurrentUserId::new(user_id))
+        .await
+        .expect("current user id sets");
+    html_import_previews::ActiveModel {
+        id: Set(preview_id),
+        expires_at: Set((Utc::now() - ChronoDuration::minutes(1)).fixed_offset()),
+        ..Default::default()
+    }
+    .update(&txn)
+    .await
+    .expect("preview expires");
+    txn.commit().await.expect("preview transaction commits");
 }
 
 fn parse_uuid(value: &str) -> Uuid {

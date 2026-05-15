@@ -2,6 +2,11 @@ import {
 	BookmarkManager,
 	type BookmarkNodeType,
 	type BookmarkTreeViewModel,
+	type HtmlExportInput,
+	type HtmlExportViewModel,
+	type HtmlImportApplyViewModel,
+	type HtmlImportPreviewInput,
+	type HtmlImportPreviewViewModel,
 } from "@ethaxon/amagi-bookmark-ui";
 import { useEffect, useState } from "react";
 import { browser } from "wxt/browser";
@@ -113,6 +118,9 @@ export function OptionsApp() {
 				readOnly
 				onRefresh={() => void refreshBookmarks(config)}
 				onSelectNode={setSelectedBookmarkNodeId}
+				onPreviewHtmlImport={(input) => previewHtmlImport(input)}
+				onApplyHtmlImport={(previewId) => applyHtmlImport(previewId)}
+				onExportHtml={(input) => exportHtml(input)}
 			/>
 			<form
 				onSubmit={(event) => {
@@ -255,6 +263,76 @@ export function OptionsApp() {
 			);
 		}
 	}
+
+	async function previewHtmlImport(
+		input: HtmlImportPreviewInput,
+	): Promise<HtmlImportPreviewViewModel> {
+		const authorizationHeader = await resolveExtensionAuthorizationHeader(
+			browser,
+			config,
+		);
+		if (!authorizationHeader || !bookmarkTree) {
+			throw new Error("Load a dashboard library before importing HTML.");
+		}
+		return requestDashboard<HtmlImportPreviewViewModel>(
+			config,
+			authorizationHeader,
+			`/api/v1/dashboard/libraries/${bookmarkTree.library.id}/imports/html/preview`,
+			fetch,
+			{
+				method: "POST",
+				body: JSON.stringify(input),
+			},
+		);
+	}
+
+	async function applyHtmlImport(
+		previewId: string,
+	): Promise<HtmlImportApplyViewModel> {
+		const authorizationHeader = await resolveExtensionAuthorizationHeader(
+			browser,
+			config,
+		);
+		if (!authorizationHeader || !bookmarkTree) {
+			throw new Error("Load a dashboard library before applying HTML import.");
+		}
+		const applied = await requestDashboard<HtmlImportApplyViewModel>(
+			config,
+			authorizationHeader,
+			`/api/v1/dashboard/libraries/${bookmarkTree.library.id}/imports/html/apply`,
+			fetch,
+			{
+				method: "POST",
+				body: JSON.stringify({ previewId, confirm: true }),
+			},
+		);
+		setBookmarkTree(applied);
+		setSelectedBookmarkNodeId(applied.nodes[0]?.id ?? null);
+		setBookmarkState(applied.nodes.length === 0 ? "empty" : "ready");
+		return applied;
+	}
+
+	async function exportHtml(
+		input: HtmlExportInput,
+	): Promise<HtmlExportViewModel> {
+		const authorizationHeader = await resolveExtensionAuthorizationHeader(
+			browser,
+			config,
+		);
+		if (!authorizationHeader || !bookmarkTree) {
+			throw new Error("Load a dashboard library before exporting HTML.");
+		}
+		return requestDashboard<HtmlExportViewModel>(
+			config,
+			authorizationHeader,
+			`/api/v1/dashboard/libraries/${bookmarkTree.library.id}/exports/html`,
+			fetch,
+			{
+				method: "POST",
+				body: JSON.stringify(input),
+			},
+		);
+	}
 }
 
 interface DashboardLibraryView {
@@ -308,19 +386,25 @@ export async function loadExtensionBookmarkTree(
 	);
 }
 
-async function requestDashboard<T>(
+export async function requestDashboard<T>(
 	config: ExtensionConfig,
 	authorizationHeader: string,
 	path: string,
 	fetchImpl: typeof fetch,
+	init: RequestInit = { method: "GET" },
 ): Promise<T> {
 	const response = await fetchImpl(
 		new URL(path, normalizeBaseUrl(config.apiBaseUrl)),
 		{
+			...init,
 			headers: {
 				accept: "application/json",
 				authorization: authorizationHeader,
 				"x-amagi-oidc-source": config.oidcSource,
+				...(init.method === "POST"
+					? { "content-type": "application/json" }
+					: {}),
+				...(init.headers ?? {}),
 			},
 		},
 	);

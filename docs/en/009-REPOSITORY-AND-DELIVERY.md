@@ -276,7 +276,7 @@ Deliverables:
 - amagi auth facade and SecurityDept product-side runtime boundary baseline
 - SeaORM migration crate and initial core table migration
 
-The first migration targets core tables: `users`, `auth_users`, `oidc_account_bindings`, `devices`, `browser_clients`, `libraries`, `bookmark_nodes`, `bookmark_meta`, `library_heads`, `node_revisions`, `sync_cursors`, `node_client_mappings`, `sync_previews`, `sync_conflicts`, `sync_profiles`, `sync_profile_targets`, `sync_profile_rules`, `vault_unlock_sessions`, `audit_events`.
+The first migration targets core tables: `users`, `auth_users`, `oidc_account_bindings`, `devices`, `browser_clients`, `libraries`, `bookmark_nodes`, `bookmark_meta`, `library_heads`, `node_revisions`, `sync_cursors`, `node_client_mappings`, `sync_previews`, `html_import_previews`, `sync_conflicts`, `sync_profiles`, `sync_profile_targets`, `sync_profile_rules`, `vault_unlock_sessions`, `audit_events`.
 
 The following tables and capabilities remain for subsequent migrations or phases: `webauthn_credentials`, `vault_keys`, archive assets, FTS generated columns / indexes, closure table, team sharing / ACL.
 
@@ -716,7 +716,7 @@ Additional constraints:
 Additional constraints:
 
 - Dashboard Web provides browse/create/edit/move/delete/restore flows for normal libraries, folders, bookmarks, and separators.
-- Extension Web reuses the shared UI inside popup/options/side-panel containers, at minimum supporting amagi target tree viewing, source/target selection, and manual operation triggers.
+- Extension Web reuses the shared UI inside popup/options/side-panel containers; options supports amagi target-tree viewing and HTML import/export, while popup remains a lightweight entrypoint and status surface.
 - API clients / DTOs should not remain scattered inside app packages; reusable requests, errors, and view models should move into shared packages.
 
 ### T17 Implement targeted subtree manual sync modes
@@ -736,7 +736,7 @@ Additional constraints:
 Additional constraints:
 
 - Dashboard and extension both support importing Netscape bookmark HTML into a specific amagi location, and exporting a specific amagi location to HTML.
-- HTML import/export supports excluding specific subtrees for external backup/restore.
+- HTML import uses a two-phase `preview -> apply` flow. Preview persists to `html_import_previews`; apply must verify owner/library/head clock/expiry/confirm. HTML import/export supports excluding specific subtrees for external backup/restore.
 - Safari first-stage bidirectional sync uses HTML import/export as a degraded bridge; full native Safari bookmark tree read/write is not promised.
 
 ### T19 Implement vault library + unlock session + WebAuthn

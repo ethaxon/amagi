@@ -72,7 +72,7 @@ packages/amagi-db-migration/
 
 当前实现中，`schema.rs` 负责 UUIDv7 PK、JSONB / array default、索引 helper；`rls.rs` 负责 owner predicate 的 SeaQuery builder、predicate 渲染和 PostgreSQL RLS DDL 外壳。首条 migration 只保留核心表结构和 policy 组合，不再内嵌通用 helper。
 
-首条迁移 `m20260504_000001_create_core_tables` 的目标覆盖本文第 3-8 节核心表，包括 `users`、`auth_users`、`oidc_account_bindings`、`devices`、`browser_clients`、`libraries`、`bookmark_nodes`、`bookmark_meta`、`library_heads`、`node_revisions`、`sync_cursors`、`node_client_mappings`、`sync_previews`、`sync_conflicts`、`sync_profiles`、`sync_profile_targets`、`sync_profile_rules`、`vault_unlock_sessions`、`audit_events`。
+首条迁移 `m20260504_000001_create_core_tables` 的目标覆盖本文第 3-8 节核心表，包括 `users`、`auth_users`、`oidc_account_bindings`、`devices`、`browser_clients`、`libraries`、`bookmark_nodes`、`bookmark_meta`、`library_heads`、`node_revisions`、`sync_cursors`、`node_client_mappings`、`sync_previews`、`html_import_previews`、`sync_conflicts`、`sync_profiles`、`sync_profile_targets`、`sync_profile_rules`、`vault_unlock_sessions`、`audit_events`。
 
 本轮没有建立以下后续对象：
 
@@ -138,11 +138,11 @@ owner-scoped 表必须从初始迁移开始启用 PostgreSQL RLS。应用查询�
 - auth binding repository 的普通 CRUD 通过 SeaORM Entity / ActiveModel 执行；raw SQL 只保留在 `set_config/current_setting` helper、`SELECT 1` ping、`to_regclass(...)` readiness check 与 migration / policy DDL 这些 ORM 无法直接承载的边界。
 - helper 只是数据库侧隔离契约；repository/query 仍必须显式附带 owner filter。
 
-RLS 至少覆盖 owner-scoped 核心表：`users`、`auth_users`、`oidc_account_bindings`、`devices`、`browser_clients`、`libraries`、`bookmark_nodes`、`bookmark_meta`、`library_heads`、`node_revisions`、`sync_cursors`、`node_client_mappings`、`sync_previews`、`sync_conflicts`、`sync_profiles`、`sync_profile_targets`、`sync_profile_rules`、`vault_unlock_sessions`、`audit_events`。
+RLS 至少覆盖 owner-scoped 核心表：`users`、`auth_users`、`oidc_account_bindings`、`devices`、`browser_clients`、`libraries`、`bookmark_nodes`、`bookmark_meta`、`library_heads`、`node_revisions`、`sync_cursors`、`node_client_mappings`、`sync_previews`、`html_import_previews`、`sync_conflicts`、`sync_profiles`、`sync_profile_targets`、`sync_profile_rules`、`vault_unlock_sessions`、`audit_events`。
 
 RLS policy predicate 应尽量用 SeaQuery query / expression builder 生成，例如 owner column comparison、`EXISTS` 子查询和 join owner 推导。`ALTER TABLE ... ENABLE ROW LEVEL SECURITY`、`FORCE ROW LEVEL SECURITY`、`CREATE POLICY` 这类 PostgreSQL policy DDL 若必须使用 raw SQL，应只保留最小 DDL 外壳，避免把 predicate 本身写成脆弱的字符串拼接。
 
-当前实现通过 SeaQuery 生成 owner comparison 和多层 `EXISTS` 子查询 predicate，再由 `rls.rs` 把渲染结果嵌入 PostgreSQL policy DDL；真实 PostgreSQL 18-alpine 验证结果要求保持：18 条 policy 创建成功、18 张 owner-scoped 表同时开启 `relrowsecurity` 与 `relforcerowsecurity`。
+当前实现通过 SeaQuery 生成 owner comparison 和多层 `EXISTS` 子查询 predicate，再由 `rls.rs` 把渲染结果嵌入 PostgreSQL policy DDL；真实 PostgreSQL 18-alpine 验证结果要求保持：19 条 policy 创建成功、19 张 owner-scoped 表同时开启 `relrowsecurity` 与 `relforcerowsecurity`。
 
 ---
 
@@ -469,7 +469,36 @@ RLS policy predicate 应尽量用 SeaQuery query / expression builder 生成，�
 - `summary_json` 还会在 apply 成功后嵌入幂等回放所需的 `applyResult`。
 - 预览默认有效期 10 分钟；过期后 apply 返回 `preview_expired`。
 
-### 5.6 `sync_conflicts`
+### 5.6 `html_import_previews`
+
+HTML bookmark import 的两阶段状态表。preview 只解析 Netscape HTML 并持久化计划；apply 必须消费该 preview，校验 owner、library、base head clock、expiry 与 `confirm=true` 后才写 `bookmark_nodes` / `node_revisions`。
+
+字段：
+
+- `id uuid primary key default uuidv7()`
+- `owner_user_id uuid not null references users(id)`
+- `library_id uuid not null references libraries(id)`
+- `target_parent_id uuid not null references bookmark_nodes(id)`
+- `mode text not null`
+- `status text not null`
+- `base_head_clock bigint not null`
+- `summary_json jsonb not null default '{}'::jsonb`
+- `payload_json jsonb not null default '{}'::jsonb`
+- `expires_at timestamptz not null`
+- `created_at timestamptz not null`
+- `updated_at timestamptz not null`
+- `applied_at timestamptz null`
+
+约束与索引：
+
+- `mode in ('merge_import', 'overwrite_import')`
+- `status in ('pending', 'applied', 'expired')`
+- index on `(owner_user_id, created_at desc)`
+- index on `(library_id, status, expires_at)`
+- owner-scoped RLS：`owner_user_id = current_user_id`
+- `updated_at` 由共享 PostgreSQL auto-update trigger 维护
+
+### 5.7 `sync_conflicts`
 
 建议字段：
 
@@ -667,12 +696,13 @@ RLS policy predicate 应尽量用 SeaQuery query / expression builder 生成，�
 11. sync_cursors
 12. node_client_mappings
 13. sync_previews
-14. sync_conflicts
-15. sync_profiles
-16. sync_profile_targets
-17. sync_profile_rules
-18. vault_unlock_sessions
-19. audit_events
+14. html_import_previews
+15. sync_conflicts
+16. sync_profiles
+17. sync_profile_targets
+18. sync_profile_rules
+19. vault_unlock_sessions
+20. audit_events
 
 目标实现中，以上表由 `packages/amagi-db-migration/src/m20260504_000001_create_core_tables.rs` 的 `up` 创建，并由 `down` 按依赖反序回滚。执行方式：
 

@@ -118,6 +118,67 @@ export interface DeleteNodeInput {
 	recursive?: boolean;
 }
 
+export interface HtmlImportSummaryView {
+	foldersCreated: number;
+	bookmarksCreated: number;
+	nodesUpdated: number;
+	nodesDeleted: number;
+	nodesSkipped: number;
+	duplicatesMerged: number;
+	excludedSubtrees: number;
+	warnings: string[];
+}
+
+export interface HtmlImportPreviewInput {
+	targetParentId: string;
+	mode: "merge_import" | "overwrite_import";
+	html: string;
+	filename?: string;
+	excludeNodeIds: string[];
+	excludePaths: string[];
+	excludeTitles: string[];
+}
+
+export interface HtmlImportPreviewView {
+	previewId: string;
+	libraryId: string;
+	targetParentId: string;
+	mode: "merge_import" | "overwrite_import";
+	expiresAt: string;
+	summary: HtmlImportSummaryView;
+}
+
+export interface HtmlImportApplyInput {
+	previewId: string;
+	confirm: boolean;
+}
+
+export interface HtmlImportApplyView {
+	library: LibraryView;
+	nodes: BookmarkNodeView[];
+	summary: HtmlImportSummaryView;
+}
+
+export interface HtmlExportInput {
+	rootNodeId: string;
+	mode: "merge_export" | "overwrite_export";
+	excludeNodeIds: string[];
+	excludePaths: string[];
+	excludeTitles: string[];
+}
+
+export interface HtmlExportView {
+	filename: string;
+	contentType: string;
+	html: string;
+	summary: {
+		foldersExported: number;
+		bookmarksExported: number;
+		separatorsExported: number;
+		excludedSubtrees: number;
+	};
+}
+
 export interface CreateSyncProfileInput {
 	name: string;
 	mode: SyncProfileMode;
@@ -247,6 +308,39 @@ export function createDashboardApiClient(options: DashboardApiClientOptions) {
 				{
 					method: "POST",
 					body: JSON.stringify({}),
+				},
+			);
+		},
+		previewHtmlImport(options: {
+			libraryId: string;
+			input: HtmlImportPreviewInput;
+		}) {
+			return request<HtmlImportPreviewView>(
+				`/api/v1/dashboard/libraries/${options.libraryId}/imports/html/preview`,
+				{
+					method: "POST",
+					body: JSON.stringify(options.input),
+				},
+			);
+		},
+		applyHtmlImport(options: {
+			libraryId: string;
+			input: HtmlImportApplyInput;
+		}) {
+			return request<HtmlImportApplyView>(
+				`/api/v1/dashboard/libraries/${options.libraryId}/imports/html/apply`,
+				{
+					method: "POST",
+					body: JSON.stringify(options.input),
+				},
+			);
+		},
+		exportHtml(options: { libraryId: string; input: HtmlExportInput }) {
+			return request<HtmlExportView>(
+				`/api/v1/dashboard/libraries/${options.libraryId}/exports/html`,
+				{
+					method: "POST",
+					body: JSON.stringify(options.input),
 				},
 			);
 		},

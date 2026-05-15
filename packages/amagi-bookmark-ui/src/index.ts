@@ -2,9 +2,12 @@ export {
 	BookmarkManager,
 	buildCreateNodeDraft,
 	buildDeleteRequest,
+	buildHtmlExportInput,
+	buildHtmlImportPreviewInput,
 	buildMoveNodeDraft,
 	buildUpdateNodeDraft,
 	toBookmarkTreeItems,
+	toTransferErrorMessage,
 } from "./BookmarkManager";
 export { Button, Card, cn, Field, Input, Select } from "./primitives";
 export type {
@@ -16,7 +19,15 @@ export type {
 	BookmarkMoveNodeInput,
 	BookmarkNodeType,
 	BookmarkNodeViewModel,
+	BookmarkTransferMode,
 	BookmarkTreeItem,
 	BookmarkTreeViewModel,
 	BookmarkUpdateNodeInput,
+	HtmlExportInput,
+	HtmlExportSummaryViewModel,
+	HtmlExportViewModel,
+	HtmlImportApplyViewModel,
+	HtmlImportPreviewInput,
+	HtmlImportPreviewViewModel,
+	HtmlImportSummaryViewModel,
 } from "./types";

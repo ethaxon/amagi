@@ -276,7 +276,7 @@ WXT 支持 Safari 构建不等于 amagi 承诺 Safari 原生书签树完整双�
 - amagi auth facade 与 SecurityDept 产品面的运行时边界 baseline
 - SeaORM migration crate 与首条核心表迁移
 
-当前首条迁移的目标覆盖核心表：`users`、`auth_users`、`oidc_account_bindings`、`devices`、`browser_clients`、`libraries`、`bookmark_nodes`、`bookmark_meta`、`library_heads`、`node_revisions`、`sync_cursors`、`node_client_mappings`、`sync_previews`、`sync_conflicts`、`sync_profiles`、`sync_profile_targets`、`sync_profile_rules`、`vault_unlock_sessions`、`audit_events`。
+当前首条迁移的目标覆盖核心表：`users`、`auth_users`、`oidc_account_bindings`、`devices`、`browser_clients`、`libraries`、`bookmark_nodes`、`bookmark_meta`、`library_heads`、`node_revisions`、`sync_cursors`、`node_client_mappings`、`sync_previews`、`html_import_previews`、`sync_conflicts`、`sync_profiles`、`sync_profile_targets`、`sync_profile_rules`、`vault_unlock_sessions`、`audit_events`。
 
 以下表和能力仍属于后续迁移或后续阶段：`webauthn_credentials`、`vault_keys`、archive assets、FTS generated columns / indexes、closure table、team sharing / ACL。
 
@@ -716,7 +716,7 @@ implementation iteration 文档统一命名：Guide 使用 `temp/IMPL_ITERn_GUID
 补充约束：
 
 - Dashboard Web 提供 normal library / folder / bookmark / separator 的浏览、创建、编辑、移动、删除、恢复入口。
-- Extension Web 在 popup/options/side panel 容器中复用共享 UI，至少支持查看 amagi 目标树、选择同步源/目标位置、触发手动操作。
+- Extension Web 在 popup/options/side panel 容器中复用共享 UI；options 支持查看 amagi 目标树和 HTML import/export，popup 仍保持轻量入口与状态展示。
 - API client / DTO 不应继续散落在 app 内；可复用请求、错误与 view model 应下沉到共享 package。
 
 ### T17 实现指定子树手动同步模式
@@ -736,7 +736,7 @@ implementation iteration 文档统一命名：Guide 使用 `temp/IMPL_ITERn_GUID
 补充约束：
 
 - Dashboard 与 extension 都支持从 Netscape bookmark HTML 手动导入到 amagi 指定位置，也支持从 amagi 指定位置导出 HTML。
-- HTML import/export 支持排除指定子树，用于外部备份/恢复。
+- HTML import 使用 `preview -> apply` 两阶段，preview 持久化到 `html_import_previews`，apply 必须校验 owner/library/head clock/expiry/confirm；HTML import/export 支持排除指定子树，用于外部备份/恢复。
 - Safari 首阶段通过 HTML import/export 形成变通的双向同步；不承诺 Safari 原生书签树完整读写。
 
 ### T19 实现 vault library + unlock session + WebAuthn

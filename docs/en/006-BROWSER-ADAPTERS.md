@@ -124,7 +124,8 @@ After Iter15, the adapter main line adds these requirements:
 - Select sync source and target subtrees by native browser folder id / path; do not default to whole-tree sync.
 - Special Chromium / Firefox roots such as bookmarks toolbar, other bookmarks, and mobile bookmarks must be normalized by the adapter layer into stable selectors, while UI displays friendly localized names.
 - The extension side supports overwrite import, overwrite export, merge import, and merge export manual modes, while same-level dedupe, excluded subtrees, and preview/apply state are handled by shared sync-client semantics.
-- Extension and Dashboard both support bookmark HTML import/export; Safari first-stage support only promises an HTML file bridge, not full native bookmark tree read/write.
+- Extension options and Dashboard both support bookmark HTML import/export; the popup does not handle HTML file I/O. Safari first-stage support only promises an HTML file bridge, not full native bookmark tree read/write.
+- `packages/amagi-sync-client` owns the unified transfer mode and selector/exclusion types; future native-tree extension modes should reuse those types.
 - `apps/extension-web` may host popup/options/side-panel containers, but sync modes, dedupe, and HTML tree parse/serialize logic must move down into shared packages.
 - Conflict resolution UI
 - Real extension OIDC / token-set login loop

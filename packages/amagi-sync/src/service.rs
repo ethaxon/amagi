@@ -1143,6 +1143,17 @@ fn map_bookmark_error(error: amagi_bookmarks::BookmarkError) -> SyncError {
         },
         amagi_bookmarks::BookmarkError::Unauthenticated => SyncError::Unauthenticated,
         amagi_bookmarks::BookmarkError::Forbidden => SyncError::BrowserClientNotFound,
+        error @ (amagi_bookmarks::BookmarkError::HtmlImportParseFailed
+        | amagi_bookmarks::BookmarkError::HtmlImportPreviewNotFound
+        | amagi_bookmarks::BookmarkError::HtmlImportPreviewExpired
+        | amagi_bookmarks::BookmarkError::HtmlImportPreviewStale
+        | amagi_bookmarks::BookmarkError::HtmlImportConfirmRequired
+        | amagi_bookmarks::BookmarkError::HtmlExportRootNotFound
+        | amagi_bookmarks::BookmarkError::HtmlTransferInvalidMode
+        | amagi_bookmarks::BookmarkError::HtmlTransferInvalidTarget) => SyncError::InvalidRequest {
+            code: error.code(),
+            message: error.to_string(),
+        },
     }
 }
 

@@ -229,6 +229,24 @@ pub enum SyncPreviews {
 }
 
 #[derive(DeriveIden, Clone, Copy)]
+pub enum HtmlImportPreviews {
+    Table,
+    Id,
+    OwnerUserId,
+    LibraryId,
+    TargetParentId,
+    Mode,
+    Status,
+    BaseHeadClock,
+    SummaryJson,
+    PayloadJson,
+    ExpiresAt,
+    CreatedAt,
+    UpdatedAt,
+    AppliedAt,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
 pub enum VaultUnlockSessions {
     Table,
     Id,

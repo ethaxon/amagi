@@ -2,10 +2,10 @@ use sea_orm_migration::{prelude::*, schema::*, sea_query::Expr};
 
 use crate::{
     defs::{
-        AuditEvents, AuthUsers, BookmarkMeta, BookmarkNodes, BrowserClients, Devices, Libraries,
-        LibraryHeads, NodeClientMappings, NodeRevisions, OidcAccountBindings, SyncConflicts,
-        SyncCursors, SyncPreviews, SyncProfileRules, SyncProfileTargets, SyncProfiles, Users,
-        VaultUnlockSessions,
+        AuditEvents, AuthUsers, BookmarkMeta, BookmarkNodes, BrowserClients, Devices,
+        HtmlImportPreviews, Libraries, LibraryHeads, NodeClientMappings, NodeRevisions,
+        OidcAccountBindings, SyncConflicts, SyncCursors, SyncPreviews, SyncProfileRules,
+        SyncProfileTargets, SyncProfiles, Users, VaultUnlockSessions,
     },
     rls::{
         apply_rls_sql, audit_events_owner_condition, bookmark_meta_owner_condition,
@@ -63,6 +63,7 @@ impl MigrationTrait for Migration {
             SyncProfileTargets::Table.into_iden(),
             SyncProfiles::Table.into_iden(),
             SyncConflicts::Table.into_iden(),
+            HtmlImportPreviews::Table.into_iden(),
             SyncPreviews::Table.into_iden(),
             NodeClientMappings::Table.into_iden(),
             SyncCursors::Table.into_iden(),
@@ -106,7 +107,7 @@ async fn drop_auto_update_triggers(manager: &SchemaManager<'_>) -> Result<(), Db
     Ok(())
 }
 
-fn updated_at_tables() -> [&'static str; 14] {
+fn updated_at_tables() -> [&'static str; 15] {
     [
         "users",
         "auth_users",
@@ -122,6 +123,7 @@ fn updated_at_tables() -> [&'static str; 14] {
         "sync_profiles",
         "sync_profile_rules",
         "sync_previews",
+        "html_import_previews",
     ]
 }
 
@@ -144,6 +146,7 @@ fn core_tables() -> Vec<TableCreateStatement> {
         sync_profile_targets_table(),
         sync_profile_rules_table(),
         sync_previews_table(),
+        html_import_previews_table(),
         vault_unlock_sessions_table(),
         audit_events_table(),
     ]
@@ -295,6 +298,21 @@ fn core_indexes() -> Vec<IndexCreateStatement> {
                 SyncPreviews::BrowserClientId,
                 SyncPreviews::LibraryId,
                 SyncPreviews::Status,
+            ],
+        ),
+        desc_index(
+            "idx_html_import_previews_owner_created_at",
+            HtmlImportPreviews::Table,
+            HtmlImportPreviews::OwnerUserId,
+            HtmlImportPreviews::CreatedAt,
+        ),
+        index(
+            "idx_html_import_previews_library_status",
+            HtmlImportPreviews::Table,
+            &[
+                HtmlImportPreviews::LibraryId,
+                HtmlImportPreviews::Status,
+                HtmlImportPreviews::ExpiresAt,
             ],
         ),
         index(
@@ -827,6 +845,55 @@ fn sync_previews_table() -> TableCreateStatement {
         .to_owned()
 }
 
+fn html_import_previews_table() -> TableCreateStatement {
+    Table::create()
+        .table(HtmlImportPreviews::Table)
+        .if_not_exists()
+        .col(pk_uuid_v7(HtmlImportPreviews::Id))
+        .col(uuid(HtmlImportPreviews::OwnerUserId))
+        .col(uuid(HtmlImportPreviews::LibraryId))
+        .col(uuid(HtmlImportPreviews::TargetParentId))
+        .col(text(HtmlImportPreviews::Mode))
+        .col(text(HtmlImportPreviews::Status))
+        .col(big_integer(HtmlImportPreviews::BaseHeadClock))
+        .col(jsonb_default_object(HtmlImportPreviews::SummaryJson))
+        .col(jsonb_default_object(HtmlImportPreviews::PayloadJson))
+        .col(timestamptz(HtmlImportPreviews::ExpiresAt))
+        .col(timestamptz(HtmlImportPreviews::CreatedAt))
+        .col(timestamptz(HtmlImportPreviews::UpdatedAt))
+        .col(timestamptz_null(HtmlImportPreviews::AppliedAt))
+        .check((
+            "ck_html_import_previews_mode",
+            Expr::col(HtmlImportPreviews::Mode).is_in(["merge_import", "overwrite_import"]),
+        ))
+        .check((
+            "ck_html_import_previews_status",
+            Expr::col(HtmlImportPreviews::Status).is_in(["pending", "applied", "expired"]),
+        ))
+        .foreign_key(fk!(
+            "fk_html_import_previews_owner",
+            HtmlImportPreviews::Table,
+            HtmlImportPreviews::OwnerUserId,
+            Users::Table,
+            Users::Id,
+        ))
+        .foreign_key(fk!(
+            "fk_html_import_previews_library",
+            HtmlImportPreviews::Table,
+            HtmlImportPreviews::LibraryId,
+            Libraries::Table,
+            Libraries::Id,
+        ))
+        .foreign_key(fk!(
+            "fk_html_import_previews_target_parent",
+            HtmlImportPreviews::Table,
+            HtmlImportPreviews::TargetParentId,
+            BookmarkNodes::Table,
+            BookmarkNodes::Id,
+        ))
+        .to_owned()
+}
+
 fn vault_unlock_sessions_table() -> TableCreateStatement {
     Table::create()
         .table(VaultUnlockSessions::Table)
@@ -1021,6 +1088,11 @@ fn rls_statements() -> Vec<String> {
             owner_match_condition(SyncPreviews::Table, SyncPreviews::UserId),
         ),
         owner_scoped_policy_sql(
+            HtmlImportPreviews::Table,
+            "html_import_previews_owner_isolation",
+            owner_match_condition(HtmlImportPreviews::Table, HtmlImportPreviews::OwnerUserId),
+        ),
+        owner_scoped_policy_sql(
             VaultUnlockSessions::Table,
             "vault_unlock_sessions_owner_isolation",
             Condition::all()
@@ -1126,6 +1198,7 @@ mod tests {
         assert!(updated_at_tables().contains(&"bookmark_nodes"));
         assert!(updated_at_tables().contains(&"sync_profile_rules"));
         assert!(updated_at_tables().contains(&"sync_previews"));
+        assert!(updated_at_tables().contains(&"html_import_previews"));
     }
 
     #[test]
@@ -1135,5 +1208,16 @@ mod tests {
         assert!(sql.contains("sync_previews"));
         assert!(sql.contains("ck_sync_previews_status"));
         assert!(sql.contains("'[]'::jsonb"));
+    }
+
+    #[test]
+    fn html_import_previews_table_uses_two_phase_checks_and_owner_scope() {
+        let sql = html_import_previews_table().to_string(PostgresQueryBuilder);
+
+        assert!(sql.contains("html_import_previews"));
+        assert!(sql.contains("ck_html_import_previews_mode"));
+        assert!(sql.contains("ck_html_import_previews_status"));
+        assert!(sql.contains("owner_user_id"));
+        assert!(sql.contains("base_head_clock"));
     }
 }

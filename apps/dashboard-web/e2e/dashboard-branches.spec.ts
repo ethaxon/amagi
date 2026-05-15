@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+
 import { expect, type Page, type Route, test } from "@playwright/test";
 
 const dashboardConnectionStorageKey = "amagi.dashboard.dev.connection";
@@ -199,6 +201,156 @@ test("route-mocked sync management UI covers profile target and rule edits", asy
 	await expect(page.getByText("Rules: 0")).toBeVisible();
 });
 
+test("route-mocked bookmark HTML import apply and export flow works", async ({
+	page,
+}) => {
+	await installDevBearerFallback(page);
+
+	const library = {
+		id: "library-1",
+		kind: "normal",
+		name: "Default",
+		currentRevisionClock: 1,
+		createdAt: "2026-05-19T00:00:00Z",
+		updatedAt: "2026-05-19T00:00:00Z",
+	};
+	const root = {
+		id: "root",
+		libraryId: "library-1",
+		parentId: null,
+		nodeType: "folder",
+		title: "Default",
+		sortKey: "root",
+		url: null,
+		urlNormalized: null,
+		isDeleted: false,
+		createdAt: "2026-05-19T00:00:00Z",
+		updatedAt: "2026-05-19T00:00:00Z",
+	};
+	let tree = { library, nodes: [root] };
+
+	await page.route("**/api/v1/dashboard/libraries", async (route) => {
+		if (route.request().method() === "GET") {
+			await fulfillJson(route, [tree.library]);
+			return;
+		}
+		await route.fallback();
+	});
+	await page.route(
+		"**/api/v1/dashboard/libraries/library-1/tree",
+		async (route) => {
+			await fulfillJson(route, tree);
+		},
+	);
+	await page.route(
+		"**/api/v1/dashboard/libraries/library-1/imports/html/preview",
+		async (route) => {
+			const body = JSON.parse(route.request().postData() ?? "{}");
+			expect(body).toMatchObject({
+				targetParentId: "root",
+				mode: "merge_import",
+				filename: "bookmarks.html",
+			});
+			expect(body.html).toContain("https://imported.example");
+			await fulfillJson(route, {
+				previewId: "preview-1",
+				libraryId: "library-1",
+				targetParentId: "root",
+				mode: "merge_import",
+				expiresAt: "2026-05-19T00:15:00Z",
+				summary: emptyImportSummary(),
+			});
+		},
+	);
+	await page.route(
+		"**/api/v1/dashboard/libraries/library-1/imports/html/apply",
+		async (route) => {
+			expect(JSON.parse(route.request().postData() ?? "{}")).toEqual({
+				previewId: "preview-1",
+				confirm: true,
+			});
+			tree = {
+				library: { ...library, currentRevisionClock: 2 },
+				nodes: [
+					root,
+					{
+						id: "imported",
+						libraryId: "library-1",
+						parentId: "root",
+						nodeType: "bookmark",
+						title: "Imported Example",
+						sortKey: "html-000000",
+						url: "https://imported.example",
+						urlNormalized: "https://imported.example",
+						isDeleted: false,
+						createdAt: "2026-05-19T00:01:00Z",
+						updatedAt: "2026-05-19T00:01:00Z",
+					},
+				],
+			};
+			await fulfillJson(route, { ...tree, summary: emptyImportSummary() });
+		},
+	);
+	await page.route(
+		"**/api/v1/dashboard/libraries/library-1/exports/html",
+		async (route) => {
+			expect(JSON.parse(route.request().postData() ?? "{}")).toMatchObject({
+				rootNodeId: "root",
+				mode: "merge_export",
+			});
+			await fulfillJson(route, {
+				filename: "amagi-bookmarks.html",
+				contentType: "text/html; charset=utf-8",
+				html: '<DL><p><DT><A HREF="https://imported.example">Imported Example</A></DL><p>',
+				summary: {
+					foldersExported: 0,
+					bookmarksExported: 1,
+					separatorsExported: 0,
+					excludedSubtrees: 0,
+				},
+			});
+		},
+	);
+
+	await page.goto("/");
+	await page.getByRole("button", { name: "Load Libraries" }).click();
+	await expect(page.getByText("Loaded 1 bookmark library(s).")).toBeVisible();
+
+	await page.locator('input[type="file"]').setInputFiles({
+		name: "bookmarks.html",
+		mimeType: "text/html",
+		buffer: Buffer.from(
+			'<DL><p><DT><A HREF="https://imported.example">Imported Example</A></DL><p>',
+		),
+	});
+	await page.getByRole("button", { name: "Preview import" }).click();
+	await expect(
+		page.getByText("Import preview is ready.", { exact: true }),
+	).toBeVisible();
+	await page.getByRole("button", { name: "Apply import" }).click();
+	await expect(
+		page.getByText("Import applied.", { exact: true }),
+	).toBeVisible();
+	await expect(
+		page.getByRole("button", { name: /Imported Example/u }),
+	).toBeVisible();
+
+	const downloadPromise = page.waitForEvent("download");
+	await page.getByRole("button", { name: "Export HTML" }).click();
+	const download = await downloadPromise;
+	expect(download.suggestedFilename()).toBe("amagi-bookmarks.html");
+	const downloadPath = await download.path();
+	if (!downloadPath) {
+		throw new Error("download path missing");
+	}
+	await expect(
+		page.getByText("Exported 0 folders and 1 bookmarks."),
+	).toBeVisible();
+	await expect(readFile(downloadPath, "utf8")).resolves.toContain(
+		"Imported Example",
+	);
+});
+
 async function installDevBearerFallback(page: Page) {
 	await page.addInitScript(
 		({ key }) => {
@@ -238,5 +390,18 @@ function createProfileView(options: {
 		enabled: true,
 		targets: options.targets,
 		rules: options.rules,
+	};
+}
+
+function emptyImportSummary() {
+	return {
+		foldersCreated: 0,
+		bookmarksCreated: 1,
+		nodesUpdated: 0,
+		nodesDeleted: 0,
+		nodesSkipped: 0,
+		duplicatesMerged: 0,
+		excludedSubtrees: 0,
+		warnings: [],
 	};
 }

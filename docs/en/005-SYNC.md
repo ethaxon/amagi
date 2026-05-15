@@ -325,6 +325,13 @@ Manual operation modes:
 - `overwrite_export`: an amagi subtree overwrites a browser / HTML target. For browser targets, the extension adapter deletes or replaces the previous target subtree.
 - `merge_export`: an amagi subtree merges into a browser / HTML target. Non-conflicting target content is retained, and same-level duplicate bookmarks are deduplicated.
 
+Unified selector / exclusion fields:
+
+- amagi / HTML flows use `libraryId`, `rootNodeId`, and `targetParentId`.
+- Exclusions use `excludeNodeIds`, `excludePaths`, and `excludeTitles`; paths/titles are trimmed and lowercased before comparison.
+- Native browser tree fields are reserved as `browserRootKind`, `browserFolderId`, and `browserFolderPath`; adapters map platform-local roots/folders into stable selectors.
+- The current HTML import path has a two-phase `preview -> apply` implementation: preview only parses and persists the plan, while apply must consume the preview id and verify owner/library/head clock/expiry/confirm before writing bookmark mutations.
+
 Same-level deduplication is only promised for extension native-tree sync:
 
 - bookmarks use normalized URL as the primary key; duplicate URLs under the same parent keep the earlier/existing node by default, and title/meta merging must be explainable.

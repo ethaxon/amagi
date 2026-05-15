@@ -2,7 +2,10 @@ import { BookmarkManager } from "@ethaxon/amagi-bookmark-ui";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { loadExtensionBookmarkTree } from "../../src/ui/options";
+import {
+	loadExtensionBookmarkTree,
+	requestDashboard,
+} from "../../src/ui/options";
 
 describe("extension bookmark UI shell", () => {
 	it("renders the shared bookmark tree in extension-panel read-only layout", () => {
@@ -97,6 +100,63 @@ describe("extension bookmark UI shell", () => {
 			{
 				url: "http://127.0.0.1:7800/api/v1/dashboard/libraries/library/tree",
 				authorization: "Bearer test-token",
+			},
+		]);
+	});
+
+	it("sends HTML export request payloads from options helpers", async () => {
+		const calls: Array<{ url: string; method?: string; body?: unknown }> = [];
+		const fetchImpl: typeof fetch = async (input, init) => {
+			calls.push({
+				url: String(input),
+				method: init?.method,
+				body: init?.body ? JSON.parse(String(init.body)) : undefined,
+			});
+			return jsonResponse({
+				filename: "amagi-bookmarks.html",
+				contentType: "text/html; charset=utf-8",
+				html: "<DL><p></DL><p>",
+				summary: {
+					foldersExported: 0,
+					bookmarksExported: 0,
+					separatorsExported: 0,
+					excludedSubtrees: 0,
+				},
+			});
+		};
+
+		await requestDashboard(
+			{
+				apiBaseUrl: "http://127.0.0.1:7800",
+				oidcSource: "default",
+				devBearerToken: "",
+			},
+			"Bearer test-token",
+			"/api/v1/dashboard/libraries/library/exports/html",
+			fetchImpl,
+			{
+				method: "POST",
+				body: JSON.stringify({
+					rootNodeId: "root",
+					mode: "merge_export",
+					excludeNodeIds: [],
+					excludePaths: ["Archive"],
+					excludeTitles: ["Skip"],
+				}),
+			},
+		);
+
+		expect(calls).toEqual([
+			{
+				url: "http://127.0.0.1:7800/api/v1/dashboard/libraries/library/exports/html",
+				method: "POST",
+				body: {
+					rootNodeId: "root",
+					mode: "merge_export",
+					excludeNodeIds: [],
+					excludePaths: ["Archive"],
+					excludeTitles: ["Skip"],
+				},
 			},
 		]);
 	});

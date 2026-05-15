@@ -1,17 +1,32 @@
-use std::collections::HashSet;
+use std::{
+    collections::{HashMap, HashSet},
+    future::Future,
+    pin::Pin,
+};
 
-use amagi_db::entities::{bookmark_meta, bookmark_nodes, libraries, library_heads, node_revisions};
+use amagi_db::entities::{
+    bookmark_meta, bookmark_nodes, html_import_previews, libraries, library_heads, node_revisions,
+};
+use chrono::{Duration, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect, Set, Statement,
+    IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, Set, Statement,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::{
-    BookmarkError, BookmarkNodeDetailView, BookmarkNodeView, BookmarkResult, CreateLibraryRequest,
-    CreateNodeRequest, DeleteNodeRequest, LibraryKind, LibraryTreeView, LibraryView,
-    MoveNodeRequest, NodeType, RevisionFeedView, RevisionView, UpdateNodeRequest,
+    BookmarkError, BookmarkNodeDetailView, BookmarkNodeView, BookmarkResult, BookmarkTransferMode,
+    CreateLibraryRequest, CreateNodeRequest, DeleteNodeRequest, HtmlExportRequest,
+    HtmlExportSummaryView, HtmlExportView, HtmlImportApplyRequest, HtmlImportApplyView,
+    HtmlImportPreviewRequest, HtmlImportPreviewView, HtmlImportSummaryView, LibraryKind,
+    LibraryTreeView, LibraryView, MoveNodeRequest, NodeType, RevisionFeedView, RevisionView,
+    UpdateNodeRequest,
+    html_io::{HtmlBookmarkNode, parse_netscape_bookmarks, serialize_netscape_bookmarks},
+    transfer::{
+        HtmlImportPreviewPayload, TransferExclusions, import_payload, normalize_title,
+        prepare_import_nodes, validate_export_mode, validate_import_mode,
+    },
 };
 
 const ROOT_SORT_KEY: &str = "root";
@@ -403,6 +418,436 @@ impl BookmarkRepository {
         })
     }
 
+    pub async fn html_import_preview(
+        txn: &DatabaseTransaction,
+        owner_user_id: Uuid,
+        library_id: Uuid,
+        request: &HtmlImportPreviewRequest,
+    ) -> BookmarkResult<HtmlImportPreviewView> {
+        validate_import_mode(request.mode)?;
+        let library = Self::owned_library(txn, owner_user_id, library_id).await?;
+        if library.kind != LibraryKind::Normal.as_str() {
+            return Err(BookmarkError::HtmlTransferInvalidTarget);
+        }
+        Self::folder_parent(txn, library_id, request.target_parent_id).await?;
+
+        let parsed = parse_netscape_bookmarks(&request.html)?;
+        let mut summary = HtmlImportSummaryView::default();
+        let exclusions = TransferExclusions::new(
+            &request.exclude_node_ids,
+            &request.exclude_paths,
+            &request.exclude_titles,
+        );
+        let nodes = prepare_import_nodes(parsed, &exclusions, &mut summary);
+        let live_nodes = Self::live_library_nodes(txn, library_id).await?;
+        let by_parent = nodes_by_parent(&live_nodes);
+        preview_import_group(
+            &nodes,
+            &by_parent,
+            request.target_parent_id,
+            request.mode.is_overwrite(),
+            &mut summary,
+        );
+
+        let head = Self::library_head(txn, library_id).await?;
+        let preview_id = Uuid::now_v7();
+        let expires_at = (Utc::now() + Duration::minutes(15)).fixed_offset();
+        let payload = import_payload(request, nodes);
+        html_import_previews::ActiveModel {
+            id: Set(preview_id),
+            owner_user_id: Set(owner_user_id),
+            library_id: Set(library_id),
+            target_parent_id: Set(request.target_parent_id),
+            mode: Set(request.mode.as_str().to_owned()),
+            status: Set("pending".to_owned()),
+            base_head_clock: Set(head.current_revision_clock),
+            summary_json: Set(to_json(&summary, "serialize html import preview summary")?),
+            payload_json: Set(to_json(&payload, "serialize html import preview payload")?),
+            expires_at: Set(expires_at),
+            ..Default::default()
+        }
+        .insert(txn)
+        .await
+        .map_err(|_| BookmarkError::DatabaseQuery {
+            action: "insert html import preview",
+        })?;
+
+        Ok(HtmlImportPreviewView {
+            preview_id: preview_id.to_string(),
+            library_id: library_id.to_string(),
+            target_parent_id: request.target_parent_id.to_string(),
+            mode: request.mode,
+            expires_at: expires_at.to_rfc3339(),
+            summary,
+        })
+    }
+
+    pub async fn html_import_apply(
+        txn: &DatabaseTransaction,
+        owner_user_id: Uuid,
+        library_id: Uuid,
+        request: &HtmlImportApplyRequest,
+    ) -> BookmarkResult<HtmlImportApplyView> {
+        if !request.confirm {
+            return Err(BookmarkError::HtmlImportConfirmRequired);
+        }
+
+        let preview = html_import_previews::Entity::find_by_id(request.preview_id)
+            .filter(html_import_previews::Column::OwnerUserId.eq(owner_user_id))
+            .filter(html_import_previews::Column::LibraryId.eq(library_id))
+            .one(txn)
+            .await
+            .map_err(|_| BookmarkError::DatabaseQuery {
+                action: "load html import preview",
+            })?
+            .ok_or(BookmarkError::HtmlImportPreviewNotFound)?;
+        if preview.status != "pending" {
+            return Err(BookmarkError::HtmlImportPreviewNotFound);
+        }
+        if preview.expires_at <= Utc::now().fixed_offset() {
+            let mut active = preview.clone().into_active_model();
+            active.status = Set("expired".to_owned());
+            active
+                .update(txn)
+                .await
+                .map_err(|_| BookmarkError::DatabaseQuery {
+                    action: "expire html import preview",
+                })?;
+            return Err(BookmarkError::HtmlImportPreviewExpired);
+        }
+
+        let mode = import_mode_from_db(&preview.mode)?;
+        let head = Self::library_head(txn, library_id).await?;
+        if head.current_revision_clock != preview.base_head_clock {
+            return Err(BookmarkError::HtmlImportPreviewStale);
+        }
+        Self::folder_parent(txn, library_id, preview.target_parent_id).await?;
+
+        let payload: HtmlImportPreviewPayload = from_json(
+            preview.payload_json.clone(),
+            "deserialize html import preview payload",
+        )?;
+        let mut summary = HtmlImportSummaryView::default();
+        let kept_ids = Self::apply_import_group(
+            txn,
+            owner_user_id,
+            library_id,
+            preview.target_parent_id,
+            &payload.nodes,
+            mode.is_overwrite(),
+            &mut summary,
+        )
+        .await?;
+
+        if mode.is_overwrite() {
+            let children =
+                Self::live_child_nodes(txn, library_id, preview.target_parent_id).await?;
+            for child in children {
+                if !kept_ids.contains(&child.id) {
+                    summary.nodes_deleted +=
+                        1 + Self::descendant_live_count(txn, library_id, child.id).await?;
+                    Self::delete_node(
+                        txn,
+                        owner_user_id,
+                        child.id,
+                        &DeleteNodeRequest { recursive: true },
+                    )
+                    .await?;
+                }
+            }
+        }
+
+        let mut active = preview.into_active_model();
+        active.status = Set("applied".to_owned());
+        active.applied_at = Set(Some(Utc::now().fixed_offset()));
+        active
+            .update(txn)
+            .await
+            .map_err(|_| BookmarkError::DatabaseQuery {
+                action: "mark html import preview applied",
+            })?;
+
+        let tree = Self::tree(txn, owner_user_id, library_id).await?;
+        Ok(HtmlImportApplyView {
+            library: tree.library,
+            nodes: tree.nodes,
+            summary,
+        })
+    }
+
+    pub async fn html_export(
+        txn: &DatabaseTransaction,
+        owner_user_id: Uuid,
+        library_id: Uuid,
+        request: &HtmlExportRequest,
+    ) -> BookmarkResult<HtmlExportView> {
+        validate_export_mode(request.mode)?;
+        let library = Self::owned_library(txn, owner_user_id, library_id).await?;
+        if library.kind != LibraryKind::Normal.as_str() {
+            return Err(BookmarkError::HtmlTransferInvalidTarget);
+        }
+        let root = Self::owned_live_node(txn, owner_user_id, request.root_node_id)
+            .await
+            .map_err(|error| match error {
+                BookmarkError::NodeNotFound => BookmarkError::HtmlExportRootNotFound,
+                error => error,
+            })?;
+        if root.library_id != library_id {
+            return Err(BookmarkError::HtmlExportRootNotFound);
+        }
+
+        let live_nodes = Self::live_library_nodes(txn, library_id).await?;
+        let by_parent = nodes_by_parent(&live_nodes);
+        let exclusions = TransferExclusions::new(
+            &request.exclude_node_ids,
+            &request.exclude_paths,
+            &request.exclude_titles,
+        );
+        let mut summary = HtmlExportSummaryView::default();
+        let export_nodes = if root.node_type == NodeType::Folder.as_str() {
+            export_children(&by_parent, root.id, "", &exclusions, &mut summary)
+        } else {
+            export_one(&root, "", &by_parent, &exclusions, &mut summary)
+                .into_iter()
+                .collect()
+        };
+        let html = serialize_netscape_bookmarks(&export_nodes);
+        Ok(HtmlExportView {
+            filename: "amagi-bookmarks.html".to_owned(),
+            content_type: "text/html; charset=utf-8".to_owned(),
+            html,
+            summary,
+        })
+    }
+
+    fn apply_import_group<'a>(
+        txn: &'a DatabaseTransaction,
+        owner_user_id: Uuid,
+        library_id: Uuid,
+        parent_id: Uuid,
+        nodes: &'a [HtmlBookmarkNode],
+        overwrite: bool,
+        summary: &'a mut HtmlImportSummaryView,
+    ) -> Pin<Box<dyn Future<Output = BookmarkResult<HashSet<Uuid>>> + Send + 'a>> {
+        Box::pin(async move {
+            let mut kept_ids = HashSet::new();
+            let mut used_existing = HashSet::new();
+            let existing_children = Self::live_child_nodes(txn, library_id, parent_id).await?;
+
+            for (index, node) in nodes.iter().enumerate() {
+                let sort_key = Some(format!("html-{index:06}"));
+                match node.node_type {
+                    NodeType::Folder => {
+                        let existing = existing_children.iter().find(|candidate| {
+                            !used_existing.contains(&candidate.id)
+                                && candidate.node_type == NodeType::Folder.as_str()
+                                && normalize_title(&candidate.title) == normalize_title(&node.title)
+                        });
+                        let folder_id = if let Some(existing) = existing {
+                            used_existing.insert(existing.id);
+                            kept_ids.insert(existing.id);
+                            if existing.title != node.title
+                                || existing.sort_key != sort_key.as_deref().unwrap()
+                            {
+                                Self::update_node(
+                                    txn,
+                                    owner_user_id,
+                                    existing.id,
+                                    &UpdateNodeRequest {
+                                        title: Some(node.title.clone()),
+                                        url: None,
+                                        sort_key: sort_key.clone(),
+                                    },
+                                )
+                                .await?;
+                                summary.nodes_updated += 1;
+                            }
+                            existing.id
+                        } else {
+                            let created = Self::create_node(
+                                txn,
+                                owner_user_id,
+                                library_id,
+                                &CreateNodeRequest {
+                                    node_type: NodeType::Folder,
+                                    parent_id: Some(parent_id),
+                                    title: node.title.clone(),
+                                    url: None,
+                                    sort_key: sort_key.clone(),
+                                },
+                            )
+                            .await?;
+                            summary.folders_created += 1;
+                            parse_node_view_id(&created)?
+                        };
+                        kept_ids.insert(folder_id);
+                        let child_kept = Self::apply_import_group(
+                            txn,
+                            owner_user_id,
+                            library_id,
+                            folder_id,
+                            &node.children,
+                            overwrite,
+                            summary,
+                        )
+                        .await?;
+                        if overwrite {
+                            let children =
+                                Self::live_child_nodes(txn, library_id, folder_id).await?;
+                            for child in children {
+                                if !child_kept.contains(&child.id) {
+                                    summary.nodes_deleted +=
+                                        1 + Self::descendant_live_count(txn, library_id, child.id)
+                                            .await?;
+                                    Self::delete_node(
+                                        txn,
+                                        owner_user_id,
+                                        child.id,
+                                        &DeleteNodeRequest { recursive: true },
+                                    )
+                                    .await?;
+                                }
+                            }
+                        }
+                    }
+                    NodeType::Bookmark => {
+                        let normalized_url =
+                            NodeType::Bookmark.normalized_url(node.url.as_deref())?;
+                        let existing = existing_children.iter().find(|candidate| {
+                            !used_existing.contains(&candidate.id)
+                                && candidate.node_type == NodeType::Bookmark.as_str()
+                                && candidate.url_normalized == normalized_url
+                        });
+                        let node_id = if let Some(existing) = existing {
+                            used_existing.insert(existing.id);
+                            if existing.title != node.title
+                                || existing.sort_key != sort_key.as_deref().unwrap()
+                            {
+                                Self::update_node(
+                                    txn,
+                                    owner_user_id,
+                                    existing.id,
+                                    &UpdateNodeRequest {
+                                        title: Some(node.title.clone()),
+                                        url: node.url.clone(),
+                                        sort_key: sort_key.clone(),
+                                    },
+                                )
+                                .await?;
+                                summary.nodes_updated += 1;
+                            }
+                            existing.id
+                        } else {
+                            let created = Self::create_node(
+                                txn,
+                                owner_user_id,
+                                library_id,
+                                &CreateNodeRequest {
+                                    node_type: NodeType::Bookmark,
+                                    parent_id: Some(parent_id),
+                                    title: node.title.clone(),
+                                    url: node.url.clone(),
+                                    sort_key: sort_key.clone(),
+                                },
+                            )
+                            .await?;
+                            summary.bookmarks_created += 1;
+                            parse_node_view_id(&created)?
+                        };
+                        kept_ids.insert(node_id);
+                    }
+                    NodeType::Separator => {
+                        let existing = existing_children.iter().find(|candidate| {
+                            !used_existing.contains(&candidate.id)
+                                && candidate.node_type == NodeType::Separator.as_str()
+                        });
+                        let node_id = if let Some(existing) = existing {
+                            used_existing.insert(existing.id);
+                            if existing.sort_key != sort_key.as_deref().unwrap() {
+                                Self::update_node(
+                                    txn,
+                                    owner_user_id,
+                                    existing.id,
+                                    &UpdateNodeRequest {
+                                        title: Some(existing.title.clone()),
+                                        url: None,
+                                        sort_key: sort_key.clone(),
+                                    },
+                                )
+                                .await?;
+                                summary.nodes_updated += 1;
+                            }
+                            existing.id
+                        } else {
+                            let created = Self::create_node(
+                                txn,
+                                owner_user_id,
+                                library_id,
+                                &CreateNodeRequest {
+                                    node_type: NodeType::Separator,
+                                    parent_id: Some(parent_id),
+                                    title: String::new(),
+                                    url: None,
+                                    sort_key: sort_key.clone(),
+                                },
+                            )
+                            .await?;
+                            parse_node_view_id(&created)?
+                        };
+                        kept_ids.insert(node_id);
+                    }
+                }
+            }
+
+            Ok(kept_ids)
+        })
+    }
+
+    async fn live_library_nodes(
+        txn: &DatabaseTransaction,
+        library_id: Uuid,
+    ) -> BookmarkResult<Vec<bookmark_nodes::Model>> {
+        bookmark_nodes::Entity::find()
+            .filter(bookmark_nodes::Column::LibraryId.eq(library_id))
+            .filter(bookmark_nodes::Column::IsDeleted.eq(false))
+            .order_by_asc(bookmark_nodes::Column::ParentId)
+            .order_by_asc(bookmark_nodes::Column::SortKey)
+            .all(txn)
+            .await
+            .map_err(|_| BookmarkError::DatabaseQuery {
+                action: "load live bookmark nodes",
+            })
+    }
+
+    async fn live_child_nodes(
+        txn: &DatabaseTransaction,
+        library_id: Uuid,
+        parent_id: Uuid,
+    ) -> BookmarkResult<Vec<bookmark_nodes::Model>> {
+        bookmark_nodes::Entity::find()
+            .filter(bookmark_nodes::Column::LibraryId.eq(library_id))
+            .filter(bookmark_nodes::Column::ParentId.eq(Some(parent_id)))
+            .filter(bookmark_nodes::Column::IsDeleted.eq(false))
+            .order_by_asc(bookmark_nodes::Column::SortKey)
+            .all(txn)
+            .await
+            .map_err(|_| BookmarkError::DatabaseQuery {
+                action: "load live bookmark children",
+            })
+    }
+
+    async fn descendant_live_count(
+        txn: &DatabaseTransaction,
+        library_id: Uuid,
+        ancestor_id: Uuid,
+    ) -> BookmarkResult<u64> {
+        Ok(Self::descendant_nodes(txn, library_id, ancestor_id)
+            .await?
+            .into_iter()
+            .filter(|node| !node.is_deleted)
+            .count() as u64)
+    }
+
     async fn update_deleted_state(
         txn: &DatabaseTransaction,
         node: &bookmark_nodes::Model,
@@ -703,4 +1148,191 @@ fn node_payload(node: &bookmark_nodes::Model) -> serde_json::Value {
         "urlNormalized": node.url_normalized,
         "isDeleted": node.is_deleted,
     })
+}
+
+fn parse_node_view_id(view: &BookmarkNodeView) -> BookmarkResult<Uuid> {
+    Uuid::parse_str(&view.id).map_err(|_| BookmarkError::DatabaseQuery {
+        action: "parse created bookmark node id",
+    })
+}
+
+fn to_json<T: serde::Serialize>(value: &T, action: &'static str) -> BookmarkResult<Value> {
+    serde_json::to_value(value).map_err(|_| BookmarkError::DatabaseQuery { action })
+}
+
+fn from_json<T: serde::de::DeserializeOwned>(
+    value: Value,
+    action: &'static str,
+) -> BookmarkResult<T> {
+    serde_json::from_value(value).map_err(|_| BookmarkError::DatabaseQuery { action })
+}
+
+fn import_mode_from_db(value: &str) -> BookmarkResult<BookmarkTransferMode> {
+    match value {
+        "merge_import" => Ok(BookmarkTransferMode::MergeImport),
+        "overwrite_import" => Ok(BookmarkTransferMode::OverwriteImport),
+        _ => Err(BookmarkError::HtmlTransferInvalidMode),
+    }
+}
+
+fn nodes_by_parent(
+    nodes: &[bookmark_nodes::Model],
+) -> HashMap<Option<Uuid>, Vec<bookmark_nodes::Model>> {
+    let mut by_parent = HashMap::<Option<Uuid>, Vec<bookmark_nodes::Model>>::new();
+    for node in nodes {
+        by_parent
+            .entry(node.parent_id)
+            .or_default()
+            .push(node.clone());
+    }
+    by_parent
+}
+
+fn preview_import_group(
+    nodes: &[HtmlBookmarkNode],
+    by_parent: &HashMap<Option<Uuid>, Vec<bookmark_nodes::Model>>,
+    parent_id: Uuid,
+    overwrite: bool,
+    summary: &mut HtmlImportSummaryView,
+) {
+    let existing = by_parent.get(&Some(parent_id)).cloned().unwrap_or_default();
+    let mut matched = HashSet::new();
+    for node in nodes {
+        match node.node_type {
+            NodeType::Folder => {
+                let existing_folder = existing.iter().find(|candidate| {
+                    !matched.contains(&candidate.id)
+                        && candidate.node_type == NodeType::Folder.as_str()
+                        && normalize_title(&candidate.title) == normalize_title(&node.title)
+                });
+                if let Some(existing_folder) = existing_folder {
+                    matched.insert(existing_folder.id);
+                    summary.nodes_updated += 1;
+                    preview_import_group(
+                        &node.children,
+                        by_parent,
+                        existing_folder.id,
+                        overwrite,
+                        summary,
+                    );
+                } else {
+                    summary.folders_created += 1;
+                    count_new_import_nodes(&node.children, summary);
+                }
+            }
+            NodeType::Bookmark => {
+                let normalized_url = NodeType::Bookmark
+                    .normalized_url(node.url.as_deref())
+                    .unwrap_or(None);
+                let existing_bookmark = existing.iter().find(|candidate| {
+                    !matched.contains(&candidate.id)
+                        && candidate.node_type == NodeType::Bookmark.as_str()
+                        && candidate.url_normalized == normalized_url
+                });
+                if let Some(existing_bookmark) = existing_bookmark {
+                    matched.insert(existing_bookmark.id);
+                    summary.nodes_updated += 1;
+                } else {
+                    summary.bookmarks_created += 1;
+                }
+            }
+            NodeType::Separator => {
+                let existing_separator = existing.iter().find(|candidate| {
+                    !matched.contains(&candidate.id)
+                        && candidate.node_type == NodeType::Separator.as_str()
+                });
+                if let Some(existing_separator) = existing_separator {
+                    matched.insert(existing_separator.id);
+                    summary.nodes_updated += 1;
+                }
+            }
+        }
+    }
+
+    if overwrite {
+        summary.nodes_deleted += existing
+            .iter()
+            .filter(|node| !matched.contains(&node.id))
+            .count() as u64;
+    }
+}
+
+fn count_new_import_nodes(nodes: &[HtmlBookmarkNode], summary: &mut HtmlImportSummaryView) {
+    for node in nodes {
+        match node.node_type {
+            NodeType::Folder => {
+                summary.folders_created += 1;
+                count_new_import_nodes(&node.children, summary);
+            }
+            NodeType::Bookmark => summary.bookmarks_created += 1,
+            NodeType::Separator => {}
+        }
+    }
+}
+
+fn export_children(
+    by_parent: &HashMap<Option<Uuid>, Vec<bookmark_nodes::Model>>,
+    parent_id: Uuid,
+    parent_path: &str,
+    exclusions: &TransferExclusions,
+    summary: &mut HtmlExportSummaryView,
+) -> Vec<HtmlBookmarkNode> {
+    by_parent
+        .get(&Some(parent_id))
+        .into_iter()
+        .flatten()
+        .filter_map(|node| export_one(node, parent_path, by_parent, exclusions, summary))
+        .collect()
+}
+
+fn export_one(
+    node: &bookmark_nodes::Model,
+    parent_path: &str,
+    by_parent: &HashMap<Option<Uuid>, Vec<bookmark_nodes::Model>>,
+    exclusions: &TransferExclusions,
+    summary: &mut HtmlExportSummaryView,
+) -> Option<HtmlBookmarkNode> {
+    if exclusions.excludes_node_id(node.id) {
+        summary.excluded_subtrees += 1;
+        return None;
+    }
+    let path = if parent_path.is_empty() {
+        node.title.clone()
+    } else {
+        format!("{parent_path}/{}", node.title)
+    };
+    if exclusions.excludes_title_or_path(&node.title, &path) {
+        summary.excluded_subtrees += 1;
+        return None;
+    }
+
+    match NodeType::from_db(&node.node_type).ok()? {
+        NodeType::Folder => {
+            summary.folders_exported += 1;
+            Some(HtmlBookmarkNode {
+                node_type: NodeType::Folder,
+                title: node.title.clone(),
+                url: None,
+                children: export_children(by_parent, node.id, &path, exclusions, summary),
+            })
+        }
+        NodeType::Bookmark => {
+            summary.bookmarks_exported += 1;
+            Some(HtmlBookmarkNode {
+                node_type: NodeType::Bookmark,
+                title: node.title.clone(),
+                url: node.url.clone(),
+                children: Vec::new(),
+            })
+        }
+        NodeType::Separator => {
+            summary.separators_exported += 1;
+            Some(HtmlBookmarkNode {
+                node_type: NodeType::Separator,
+                title: String::new(),
+                url: None,
+                children: Vec::new(),
+            })
+        }
+    }
 }

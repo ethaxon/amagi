@@ -43,7 +43,7 @@ dynamic_redirect_target_enabled = true
 type = "strict"
 
 [oidc_sources.default.backend_oidc.post_auth_redirect.allowed_redirect_targets.value]
-value = "http://localhost:4174/auth/token-set/oidc/source/default/callback"
+value = "http://127.0.0.1:4174/auth/token-set/oidc/source/default/callback"
 
 [[oidc_sources.default.backend_oidc.post_auth_redirect.allowed_redirect_targets]]
 type = "strict"

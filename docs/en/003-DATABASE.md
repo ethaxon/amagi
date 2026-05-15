@@ -72,7 +72,7 @@ Migration implementation baseline:
 
 In the current implementation, `schema.rs` handles UUIDv7 PK, JSONB / array default, and index helpers; `rls.rs` handles SeaQuery builder for owner predicates, predicate rendering, and PostgreSQL RLS DDL shell. The first migration only keeps core table structures and policy combinations, and no longer embeds general-purpose helpers.
 
-The first migration `m20260504_000001_create_core_tables` targets the core tables in sections 3-8 of this document, including `users`, `auth_users`, `oidc_account_bindings`, `devices`, `browser_clients`, `libraries`, `bookmark_nodes`, `bookmark_meta`, `library_heads`, `node_revisions`, `sync_cursors`, `node_client_mappings`, `sync_previews`, `sync_conflicts`, `sync_profiles`, `sync_profile_targets`, `sync_profile_rules`, `vault_unlock_sessions`, `audit_events`.
+The first migration `m20260504_000001_create_core_tables` targets the core tables in sections 3-8 of this document, including `users`, `auth_users`, `oidc_account_bindings`, `devices`, `browser_clients`, `libraries`, `bookmark_nodes`, `bookmark_meta`, `library_heads`, `node_revisions`, `sync_cursors`, `node_client_mappings`, `sync_previews`, `html_import_previews`, `sync_conflicts`, `sync_profiles`, `sync_profile_targets`, `sync_profile_rules`, `vault_unlock_sessions`, `audit_events`.
 
 The following subsequent objects are not established in this round:
 
@@ -138,11 +138,11 @@ Current runtime helpers are located in `packages/amagi-db/src/rls.rs`:
 - The auth binding repository's normal CRUD executes through SeaORM Entity / ActiveModel; raw SQL is retained only in `set_config/current_setting` helpers, `SELECT 1` ping, `to_regclass(...)` readiness check, and migration / policy DDL boundaries that ORM cannot directly handle.
 - Helpers are only the database-side isolation contract; repository/query must still explicitly include owner filters.
 
-RLS covers at minimum the owner-scoped core tables: `users`, `auth_users`, `oidc_account_bindings`, `devices`, `browser_clients`, `libraries`, `bookmark_nodes`, `bookmark_meta`, `library_heads`, `node_revisions`, `sync_cursors`, `node_client_mappings`, `sync_previews`, `sync_conflicts`, `sync_profiles`, `sync_profile_targets`, `sync_profile_rules`, `vault_unlock_sessions`, `audit_events`.
+RLS covers at minimum the owner-scoped core tables: `users`, `auth_users`, `oidc_account_bindings`, `devices`, `browser_clients`, `libraries`, `bookmark_nodes`, `bookmark_meta`, `library_heads`, `node_revisions`, `sync_cursors`, `node_client_mappings`, `sync_previews`, `html_import_previews`, `sync_conflicts`, `sync_profiles`, `sync_profile_targets`, `sync_profile_rules`, `vault_unlock_sessions`, `audit_events`.
 
 RLS policy predicates should ideally be generated using SeaQuery query / expression builders, such as owner column comparison, `EXISTS` subqueries, and join owner derivation. `ALTER TABLE ... ENABLE ROW LEVEL SECURITY`, `FORCE ROW LEVEL SECURITY`, `CREATE POLICY` and similar PostgreSQL policy DDL, if raw SQL is necessary, should keep only the minimal DDL shell and avoid writing predicates as fragile string concatenation.
 
-The current implementation generates owner comparison and multi-layer `EXISTS` subquery predicates via SeaQuery, then embeds the rendered result into PostgreSQL policy DDL via `rls.rs`; real PostgreSQL 18-alpine verification requires: 18 policies created successfully, all 18 owner-scoped tables having both `relrowsecurity` and `relforcerowsecurity` enabled.
+The current implementation generates owner comparison and multi-layer `EXISTS` subquery predicates via SeaQuery, then embeds the rendered result into PostgreSQL policy DDL via `rls.rs`; real PostgreSQL 18-alpine verification requires: 19 policies created successfully, all 19 owner-scoped tables having both `relrowsecurity` and `relforcerowsecurity` enabled.
 
 ---
 
@@ -469,7 +469,36 @@ Notes:
 - `summary_json` also embeds the `applyResult` needed for idempotent replay after a successful apply.
 - Preview default validity is 10 minutes; apply returns `preview_expired` after expiry.
 
-### 5.6 `sync_conflicts`
+### 5.6 `html_import_previews`
+
+Two-phase state table for HTML bookmark imports. Preview only parses Netscape HTML and persists the plan; apply must consume that preview and verify owner, library, base head clock, expiry, and `confirm=true` before writing `bookmark_nodes` / `node_revisions`.
+
+Fields:
+
+- `id uuid primary key default uuidv7()`
+- `owner_user_id uuid not null references users(id)`
+- `library_id uuid not null references libraries(id)`
+- `target_parent_id uuid not null references bookmark_nodes(id)`
+- `mode text not null`
+- `status text not null`
+- `base_head_clock bigint not null`
+- `summary_json jsonb not null default '{}'::jsonb`
+- `payload_json jsonb not null default '{}'::jsonb`
+- `expires_at timestamptz not null`
+- `created_at timestamptz not null`
+- `updated_at timestamptz not null`
+- `applied_at timestamptz null`
+
+Constraints and indexes:
+
+- `mode in ('merge_import', 'overwrite_import')`
+- `status in ('pending', 'applied', 'expired')`
+- index on `(owner_user_id, created_at desc)`
+- index on `(library_id, status, expires_at)`
+- owner-scoped RLS: `owner_user_id = current_user_id`
+- `updated_at` is maintained by a shared PostgreSQL auto-update trigger
+
+### 5.7 `sync_conflicts`
 
 Recommended fields:
 
@@ -667,12 +696,13 @@ Recommended order for the first batch of migrations:
 11. sync_cursors
 12. node_client_mappings
 13. sync_previews
-14. sync_conflicts
-15. sync_profiles
-16. sync_profile_targets
-17. sync_profile_rules
-18. vault_unlock_sessions
-19. audit_events
+14. html_import_previews
+15. sync_conflicts
+16. sync_profiles
+17. sync_profile_targets
+18. sync_profile_rules
+19. vault_unlock_sessions
+20. audit_events
 
 In the target implementation, the above tables are created by `packages/amagi-db-migration/src/m20260504_000001_create_core_tables.rs`'s `up`, and rolled back in reverse dependency order by `down`. Execution method:
 

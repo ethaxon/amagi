@@ -29,20 +29,22 @@
 	"devDependencies": {
 		"@biomejs/biome": "2.4.14",
 		"@j178/prek": "^0.4.0",
+		"@playwright/cli": "^0.1.13",
+		"@playwright/test": "^1.60.0",
 		"@tailwindcss/vite": "^4.2.4",
+		"@types/jsdom": "^28.0.3",
 		"@types/node": "^25.6.0",
 		"@types/react": "^19.2.14",
 		"@types/react-dom": "^19.2.3",
 		"@vitejs/plugin-react": "^6.0.1",
+		"jsdom": "^29.1.1",
+		"playwright": "^1.60.0",
 		"react": "^19.2.5",
 		"react-dom": "^19.2.5",
 		"shx": "^0.4.0",
 		"tsdown": "^0.22.0",
 		"typescript": "^6.0.3",
 		"vite": "^8.0.10",
-		"vitest": "^4.1.5",
-		"@playwright/cli": "^0.1.13",
-		"@playwright/test": "^1.60.0",
-		"playwright": "^1.60.0"
+		"vitest": "^4.1.5"
 	}
 }

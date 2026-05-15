@@ -17,6 +17,28 @@ export const LocalMutationOp = {
 export type LocalMutationOp =
 	(typeof LocalMutationOp)[keyof typeof LocalMutationOp];
 
+export const BookmarkTransferMode = {
+	MergeImport: "merge_import",
+	OverwriteImport: "overwrite_import",
+	MergeExport: "merge_export",
+	OverwriteExport: "overwrite_export",
+} as const;
+
+export type BookmarkTransferMode =
+	(typeof BookmarkTransferMode)[keyof typeof BookmarkTransferMode];
+
+export interface BookmarkTransferSelector {
+	libraryId?: string | null;
+	rootNodeId?: string | null;
+	targetParentId?: string | null;
+	excludeNodeIds: string[];
+	excludePaths: string[];
+	excludeTitles: string[];
+	browserRootKind?: string | null;
+	browserFolderId?: string | null;
+	browserFolderPath?: string | null;
+}
+
 export const ManualSyncStatus = {
 	Synced: "synced",
 	NeedsUserResolution: "needs-user-resolution",

@@ -164,6 +164,131 @@ describe("dashboard api client", () => {
 		});
 	});
 
+	it("calls HTML import preview, apply, and export endpoints with typed payloads", async () => {
+		const calls: Array<{ url: string; method?: string; body?: unknown }> = [];
+		const fetchImpl = vi.fn(
+			async (input: URL | RequestInfo, init?: RequestInit) => {
+				calls.push({
+					url: String(input),
+					method: init?.method,
+					body: init?.body ? JSON.parse(String(init.body)) : undefined,
+				});
+				if (String(input).endsWith("/imports/html/preview")) {
+					return new Response(
+						JSON.stringify({
+							previewId: "preview-1",
+							libraryId: "library-1",
+							targetParentId: "root",
+							mode: "merge_import",
+							expiresAt: "2026-05-19T00:15:00Z",
+							summary: emptyImportSummary(),
+						}),
+						{ status: 200 },
+					);
+				}
+				if (String(input).endsWith("/imports/html/apply")) {
+					return new Response(
+						JSON.stringify({
+							library: {
+								id: "library-1",
+								kind: "normal",
+								name: "Default",
+								currentRevisionClock: 2,
+								createdAt: "2026-05-19T00:00:00Z",
+								updatedAt: "2026-05-19T00:00:00Z",
+							},
+							nodes: [],
+							summary: emptyImportSummary(),
+						}),
+						{ status: 200 },
+					);
+				}
+				return new Response(
+					JSON.stringify({
+						filename: "amagi-bookmarks.html",
+						contentType: "text/html; charset=utf-8",
+						html: "<DL><p></DL><p>",
+						summary: {
+							foldersExported: 0,
+							bookmarksExported: 0,
+							separatorsExported: 0,
+							excludedSubtrees: 0,
+						},
+					}),
+					{ status: 200 },
+				);
+			},
+		);
+
+		const client = createDashboardApiClient({
+			connection: {
+				apiBaseUrl: "http://127.0.0.1:7800",
+				oidcSource: "default",
+				devBearerToken: "dev-token",
+			},
+			fetchImpl: fetchImpl as typeof fetch,
+		});
+
+		await client.previewHtmlImport({
+			libraryId: "library-1",
+			input: {
+				targetParentId: "root",
+				mode: "merge_import",
+				html: "<DL><p></DL><p>",
+				filename: "bookmarks.html",
+				excludeNodeIds: [],
+				excludePaths: ["Archive"],
+				excludeTitles: ["Skip"],
+			},
+		});
+		await client.applyHtmlImport({
+			libraryId: "library-1",
+			input: { previewId: "preview-1", confirm: true },
+		});
+		await client.exportHtml({
+			libraryId: "library-1",
+			input: {
+				rootNodeId: "root",
+				mode: "merge_export",
+				excludeNodeIds: ["node-1"],
+				excludePaths: [],
+				excludeTitles: [],
+			},
+		});
+
+		expect(calls).toEqual([
+			{
+				url: "http://127.0.0.1:7800/api/v1/dashboard/libraries/library-1/imports/html/preview",
+				method: "POST",
+				body: {
+					targetParentId: "root",
+					mode: "merge_import",
+					html: "<DL><p></DL><p>",
+					filename: "bookmarks.html",
+					excludeNodeIds: [],
+					excludePaths: ["Archive"],
+					excludeTitles: ["Skip"],
+				},
+			},
+			{
+				url: "http://127.0.0.1:7800/api/v1/dashboard/libraries/library-1/imports/html/apply",
+				method: "POST",
+				body: { previewId: "preview-1", confirm: true },
+			},
+			{
+				url: "http://127.0.0.1:7800/api/v1/dashboard/libraries/library-1/exports/html",
+				method: "POST",
+				body: {
+					rootNodeId: "root",
+					mode: "merge_export",
+					excludeNodeIds: ["node-1"],
+					excludePaths: [],
+					excludeTitles: [],
+				},
+			},
+		]);
+	});
+
 	it("rejects invalid API base URL before sending requests", async () => {
 		const fetchImpl = vi.fn();
 
@@ -182,3 +307,16 @@ describe("dashboard api client", () => {
 		expect(fetchImpl).not.toHaveBeenCalled();
 	});
 });
+
+function emptyImportSummary() {
+	return {
+		foldersCreated: 0,
+		bookmarksCreated: 0,
+		nodesUpdated: 0,
+		nodesDeleted: 0,
+		nodesSkipped: 0,
+		duplicatesMerged: 0,
+		excludedSubtrees: 0,
+		warnings: [],
+	};
+}

@@ -4,6 +4,7 @@ pub mod bookmark_meta;
 pub mod bookmark_nodes;
 pub mod browser_clients;
 pub mod devices;
+pub mod html_import_previews;
 pub mod libraries;
 pub mod library_heads;
 pub mod node_client_mappings;

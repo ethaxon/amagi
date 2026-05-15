@@ -26,8 +26,10 @@ chrono = { version = "0.4", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 axum = { version = "0.8", features = ["macros"] }
 serde_json = "1"
+html-escape = "0.2.13"
 rovo = { version = "0.4.8", features = ["swagger"] }
 schemars = { version = "1", features = ["preserve_order"] }
+scraper = "0.27.0"
 figment = { version = "0.10", features = ["env", "toml"] }
 snafu = "0.9"
 tokio = { version = "1", features = ["full"] }
@@ -62,4 +64,5 @@ sea-orm-migration = { version = "2.0.0-rc.38", features = [
     "with-uuid",
 ] }
 sha2 = "0.10"
+url = "2"
 uuid = { version = "1", features = ["serde", "v7"] }

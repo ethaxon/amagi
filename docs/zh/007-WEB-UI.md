@@ -123,8 +123,8 @@ Dashboard 不是简单列表页，而是：
 Iter15 起 Dashboard / Extension 需要共享正式 bookmark 管理 UI：
 
 - 新增 `packages/amagi-bookmark-ui` 或等价包，基于 shadcn + Tailwind CSS，不再用 Dashboard 内 demo form 拼装书签管理体验。
-- 当前共享包基础提供可复用的 bookmark tree、node editor、create actions、move target picker、delete/restore 操作入口，以及 loading / empty / error / populated 状态。
-- HTML import/export panel 与 manual sync source/target picker 仍是后续迭代能力，不应在当前 UI 包中伪造未实现的业务功能。
+- 当前共享包基础提供可复用的 bookmark tree、node editor、create actions、move target picker、delete/restore 操作入口、HTML import/export panel，以及 loading / empty / error / populated 状态。
+- HTML import/export panel 由容器传入 typed callbacks；共享 UI 负责文件读取、模式选择、target/root selector、exclude paths/titles、preview summary、apply confirmation 与 export download，不直接拥有 auth、API base URL 或业务 client。
 - UI 必须响应式适配：
   - PC Dashboard 宽屏
   - mobile Web / PWA 窄屏

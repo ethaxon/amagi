@@ -325,6 +325,13 @@ Iter15 之后的 sync 主线先补普通书签同步，不接入加密 vault。
 - `overwrite_export`：amagi subtree 覆盖写入 browser / HTML target。浏览器原 target 原有子树由 extension adapter 删除或替换。
 - `merge_export`：amagi subtree 合并写入 browser / HTML target。保留 target 中未冲突内容，对同层级重复 bookmark 做去重。
 
+统一 selector / exclusion 字段：
+
+- amagi / HTML 侧使用 `libraryId`、`rootNodeId`、`targetParentId`。
+- 排除规则使用 `excludeNodeIds`、`excludePaths`、`excludeTitles`，path/title 比较前需要 trim + lowercase normalization。
+- 浏览器原生树字段预留为 `browserRootKind`、`browserFolderId`、`browserFolderPath`，由 adapter 负责把平台本地 root/folder 映射成稳定 selector。
+- 当前 HTML import 已落地两阶段 `preview -> apply`：preview 只解析和持久化计划，apply 必须消费 preview id、校验 owner/library/head clock/expiry/confirm 后再写 bookmark mutation。
+
 同层级去重规则只承诺在 extension 原生树同步中执行：
 
 - bookmark 以 normalized URL 为主键，同 parent 下重复 URL 默认保留较早/已有节点，合并 title/meta 时必须可解释。
