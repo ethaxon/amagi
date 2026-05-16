@@ -156,11 +156,15 @@ Recommended:
 ```
 src/
   app/
+    router.tsx
+    providers.tsx
   routes/
   features/
-  components/
   lib/
+  styles/
 ```
+
+Dashboard Web must evolve into a formal SPA rather than continue expanding a single-screen demo. The default stack is React 19+, TanStack Router, TanStack Query, TanStack DB, TanStack Form, TanStack Table, Jotai, RxJS, shadcn/ui, and Tailwind CSS. The shadcn visual baseline is applied with `pnpm dlx shadcn@latest apply --preset bJMSkfGi`. Server data is managed by Query / DB, forms by Form, and complex asynchronous event streams by RxJS; do not hand-write data synchronization with large amounts of component-local `useEffect` + `useState`.
 
 ### 4.2 `apps/extension-web`
 
@@ -173,8 +177,11 @@ entrypoints/
   options/
   sidepanel/
 src/
-  adapter/
-  shared/
+  app/
+  routes/
+  features/
+  extension/
+  lib/
 wxt.config.ts
 ```
 
@@ -188,6 +195,8 @@ WXT is recommended as the extension shell for this application:
 
 Shared logic should not be piled directly into extension entrypoints; it should be moved down to `packages/`.
 `apps/extension-web` should not become the layer where sync core implementation lives.
+
+Popup, options, and side panel must reuse the same SPA router, providers, feature modules, and shared UI. The popup is the compact primary operation surface and should support most amagi extension capabilities; options mainly carries connection settings, permissions, debugging, long forms, and advanced configuration, and must not be the only entrypoint for ordinary bookmark CRUD / search / sync / import/export flows.
 
 ---
 
@@ -388,7 +397,9 @@ Must complete:
 - Normal library CRUD
 - Bookmark node CRUD API / UI, no longer only a demo library action
 - OpenAPI documentation generated through Rovo
-- A shared bookmark UI package based on shadcn + Tailwind CSS, usable by Dashboard, extension popup/options/side panel, desktop, and mobile responsive layouts
+- A shared bookmark UI package based on shadcn + Tailwind CSS, first applying the project preset with `pnpm dlx shadcn@latest apply --preset bJMSkfGi`, usable by Dashboard, extension popup/options/side panel, desktop, and mobile responsive layouts, without raw browser-native styling or inline draft UI
+- Dashboard Web and Extension Web adopt the formal React 19+ + TanStack Router / Query / DB / Form / Table + Jotai + RxJS SPA architecture
+- The extension popup is the compact form of the full amagi extension SPA, with entrypoints for cloud bookmark CRUD, search, sync preview/apply, HTML import/export, and native transfer
 - Revisions + cursors
 - Manual preview/apply sync
 - Targeted subtree overwrite import, overwrite export, merge import, and merge export
@@ -434,6 +445,7 @@ The test system should cover the backend, shared frontend packages, Dashboard We
 - Dashboard Playwright E2E: at least unauthenticated state, SecurityDept token-set / Dex login callback, normal demo library creation, and the business API bearer-header main path
 - The Playwright browser harness should support non-Debian Linux hosts: prefer detected system browsers / Playwright-managed browsers, expose available / blocked / unavailable state, and never treat silent skips as coverage
 - The Dashboard baseline test set needs to cover auth state, API error/empty/loading states, profile/rule/target CRUD UI, normal-library creation error handling, and browser harness detection branches for available / blocked / unavailable / unknown requested browsers
+- Dashboard / Extension frontend refactors must include component tests and Playwright / Chrome MV3 E2E coverage for app shell navigation, responsive layout, loading/empty/error states, CRUD main paths, and destructive confirmation; tests must not only assert that text exists.
 - Vault unlock flow enters E2E once the vault iteration starts
 
 ### 8.3 Extension Must Cover at Minimum
@@ -442,6 +454,7 @@ The test system should cover the backend, shared frontend packages, Dashboard We
 - Register, load tree, diff/scan, apply ops, mapping reconcile, and ack
 - Popup/options/background messaging, auth state restore, advanced dev fallback, and typed error CTA
 - The extension baseline test set needs to cover options save/validation, popup button states, background message lifecycle, capability detection, bookmark adapter apply ops, storage persistence, manual sync preview/apply success path, typed error paths, and extension E2E popup/options/status main paths
+- Once popup becomes the full extension SPA, E2E must cover at least popup cloud bookmark CRUD entrypoints, search or tree navigation, sync/import/export entrypoints, and context-preserving handoff to options/side panel when needed.
 - Chrome MV3 E2E uses Playwright bundled Chromium with a persistent context to load the WXT `chrome-mv3` build output; parse the extension id from the service worker URL, then open `chrome-extension://<id>/popup.html` / `options.html` to validate UI
 - Extension E2E prefers `channel: "chromium"` and loads `.output/chrome-mv3` with `--disable-extensions-except` / `--load-extension`; do not treat Chrome / Edge side-loading as the baseline
 - Firefox / Safari remain covered by build / manifest / adapter-layer checks unless a stable harness is explicitly adopted; they are not first-stage extension E2E pass criteria
@@ -659,9 +672,9 @@ Additional constraints:
 
 Additional constraints:
 
-- In Iter11, `apps/dashboard-web` may first ship as a single-screen sync-management baseline instead of a full multi-page app
+- The Iter11 single-screen sync-management baseline was only a historical transition and must not keep expanding as the long-term implementation
 - The dev bearer token + localStorage flow is only a development entry point, not a production login UX
-- TanStack Router / Query or similar infrastructure should be introduced only when real multi-page routing and shared async state needs appear
+- Current `just dev` experience proves that multi-page routing, shared async state, forms, and responsive layout needs are now real; future frontend iterations should adopt TanStack Router / Query / DB / Form / Table, Jotai, RxJS, shadcn/ui, and Tailwind CSS, using `pnpm dlx shadcn@latest apply --preset bJMSkfGi` as the visual starting point, instead of continuing with local React state and raw controls
 
 ### T12 Complete the local SecurityDept token-set login and manual sync happy path
 
@@ -716,7 +729,7 @@ Additional constraints:
 Additional constraints:
 
 - Dashboard Web provides browse/create/edit/move/delete/restore flows for normal libraries, folders, bookmarks, and separators.
-- Extension Web reuses the shared UI inside popup/options/side-panel containers; options supports amagi target-tree viewing and HTML import/export, while popup remains a lightweight entrypoint and status surface.
+- Extension Web reuses the shared UI inside popup/options/side-panel containers; popup is the compact SPA and should complete cloud bookmark CRUD, search, sync/import/export entrypoints, and primary state management; options is no longer the only surface for ordinary functionality.
 - API clients / DTOs should not remain scattered inside app packages; reusable requests, errors, and view models should move into shared packages.
 
 ### T17 Implement targeted subtree manual sync modes
@@ -732,7 +745,19 @@ Additional constraints:
 - Same-level bookmark deduplication is only promised for extension native-tree sync; Dashboard must not fake native browser tree capabilities.
 - Operations must explicitly preview before user-confirmed apply; no silent background sync by default.
 
-### T18 Implement bookmark HTML import/export and Safari degraded bridge
+### T18 Converge frontend UX, SPA architecture, and extension popup primary surface
+
+Additional constraints:
+
+- This round prioritizes the UI/UX and frontend architecture debt exposed by `just dev`; it does not expand vault or automatic background sync.
+- Dashboard Web, Extension popup, and Extension options/side panel move to the React 19+ SPA architecture: TanStack Router / Query / DB / Form / Table, Jotai, RxJS, shadcn/ui, and Tailwind CSS.
+- The UI visual baseline comes from the project shadcn preset: `pnpm dlx shadcn@latest apply --preset bJMSkfGi`. AI mockups are only information-architecture and flow references, not color, component, or theme authority.
+- `packages/amagi-bookmark-ui` or a new shared frontend layer must provide the formal app shell, navigation, layout primitives, CRUD surface, tree/list/table, forms, dialogs, alerts, toasts, menus, command/search, and responsive variants.
+- The extension popup is no longer a lite entrypoint; it is the compact primary operation surface for the full amagi extension. Secondary flows constrained by layout may hand off to options/side panel, but must preserve route/context.
+- Remove or isolate raw browser-native styling, inline-style drafts, and feature-component API/effect orchestration.
+- Acceptance must include visual/interaction verification across Dashboard wide screen, mobile narrow screen, extension popup, and extension options/side panel.
+
+### T19 Implement bookmark HTML import/export and Safari degraded bridge
 
 Additional constraints:
 
@@ -740,7 +765,7 @@ Additional constraints:
 - HTML import uses a two-phase `preview -> apply` flow. Preview persists to `html_import_previews`; apply must verify owner/library/head clock/expiry/confirm. HTML import/export supports excluding specific subtrees for external backup/restore.
 - Safari first-stage bidirectional sync uses HTML import/export as a degraded bridge; full native Safari bookmark tree read/write is not promised.
 
-### T19 Implement vault library + unlock session + WebAuthn
+### T20 Implement vault library + unlock session + WebAuthn
 
 ---
 

@@ -5,8 +5,17 @@
 	"dependencies": {
 		"@ethaxon/amagi-auth-client": "workspace:*",
 		"@ethaxon/amagi-bookmark-ui": "workspace:*",
+		"@tailwindcss/vite": "^4.2.4",
+		"@tanstack/react-db": "^0.1.83",
+		"@tanstack/react-form": "^1.32.0",
+		"@tanstack/react-query": "^5.100.10",
+		"@tanstack/react-router": "^1.170.4",
+		"@tanstack/react-table": "^8.21.3",
+		"jotai": "^2.20.0",
 		"react": "^19.2.5",
-		"react-dom": "^19.2.5"
+		"react-dom": "^19.2.5",
+		"rxjs": "^7.8.2",
+		"tailwindcss": "^4.3.0"
 	},
 	"scripts": {
 		"build": "vite build",

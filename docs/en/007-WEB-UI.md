@@ -2,16 +2,26 @@
 
 ## 1. Document Purpose
 
-This document defines the information architecture, key pages, frontend data flow, and recommended directory structure for the amagi Dashboard Web UI.
+This document defines the information architecture, key pages, frontend data flow, UI component standard, and recommended directory structure for amagi Dashboard Web and Extension Web.
 
-The current Iter11 Dashboard Web baseline is implemented with:
+Initial `just dev` hands-on use has shown that the current frontend is still an engineering draft: many components use raw browser-native styles, features are piled into a single screen, menu/routing hierarchy is weak, the extension popup is only a lightweight entrypoint instead of a complete extension app, and React code uses local hooks to manually simulate data synchronization. The frontend main line must pay down this architecture and UX debt before expanding product scope further.
+
+The frontend baseline is now:
 
 - Vite
-- React
-- a lightweight typed API client
-- local CSS and React state
+- React 19+, preferring Suspense / concurrent-friendly data boundaries
+- shadcn/ui + Tailwind CSS as the default component and styling system; the project applies its shadcn preset with `pnpm dlx shadcn@latest apply --preset bJMSkfGi` by default
+- TanStack Router for Dashboard Web and Extension Web SPA routing
+- TanStack Query for server data fetching, caching, invalidation, and synchronization
+- TanStack DB to enhance Query with reactive, client-first API data storage
+- TanStack Form for form editing, validation, and submit state
+- TanStack Table for table/list presentation
+- Jotai for cross-component local UI state or complex client state
+- RxJS for complex asynchronous event streams such as extension runtime messages, browser capability state, and sync progress streams
 
-TanStack Router / Query / Table / Virtual or other UI infrastructure should be introduced later when route count, async caching, and table complexity actually justify them; this round does not add them just to satisfy a checklist.
+Formal user paths must no longer be implemented as raw `<button>` / `<select>` / inline style / demo-form UI. Native elements are acceptable only inside shadcn wrappers or unavoidable boundaries such as file inputs.
+
+When a shadcn preset already exists, AI-generated UI mockups are not visual authority. Google Stitch / Figma drafts are useful only for information architecture, page hierarchy, and state coverage exploration; final visual tokens, component shapes, and interaction baselines come from the project preset, Tailwind theme, and actual code.
 
 Current development-time calling convention:
 
@@ -55,6 +65,18 @@ Top-level navigation includes:
 - Vault
 - Conflicts
 - Settings
+
+Dashboard Web and Extension Web should share the same functional information architecture, adjusting priority only by container width and browser capability. Dashboard is the wide control console; the extension popup is the compact SPA; side panel / options are wider or more configuration-oriented presentations of the same app shell. Core bookmark CRUD, search, sync preview/apply, and HTML import/export must not live only in the options page, and the popup must not remain a long-term lite entrypoint.
+
+The app shell needs at minimum:
+
+- top-level navigation or compact menu
+- route-aware page title / breadcrumbs
+- current library / folder context
+- primary action area
+- loading / empty / error / stale data states
+- destructive operation confirmation
+- keyboard-friendly command / search entry
 
 ---
 
@@ -122,10 +144,11 @@ The current Iter11 baseline only implements the first sync profile management sc
 
 Starting in Iter15, Dashboard / Extension need a shared formal bookmark management UI:
 
-- Add `packages/amagi-bookmark-ui` or an equivalent package based on shadcn + Tailwind CSS; bookmark management should no longer be assembled from demo forms inside Dashboard.
-- The current shared package foundation provides a reusable bookmark tree, node editor, create actions, move target picker, delete/restore action entrypoints, an HTML import/export panel, and loading / empty / error / populated states.
+- Add or refactor `packages/amagi-bookmark-ui` / the shared frontend layer based on shadcn + Tailwind CSS; bookmark management should no longer be assembled from demo forms or raw native controls inside Dashboard / Extension.
+- The current shared package foundation must evolve into reusable bookmark tree, node editor, create actions, move target picker, delete/restore action entrypoints, HTML import/export panel, native transfer panel, command/search entry, responsive layout primitives, and loading / empty / error / populated / stale states.
 - The HTML import/export panel receives typed callbacks from the container; the shared UI owns file reading, mode selection, target/root selectors, excluded paths/titles, preview summary, apply confirmation, and export download, but not auth, API base URLs, or business clients.
-- Extension options is the UI surface for native browser bookmark transfer: it shows Browser -> amagi and Amagi -> browser selector, mode, exclude, preview, and apply controls, and renders native bookmarks API loading/error/success states. The popup remains a status and options-entry surface and does not perform native tree mutation.
+- The extension popup is the compact form of the full amagi extension SPA. It should carry the main entrypoints for cloud bookmark CRUD, search, sync preview/apply, HTML import/export, and native browser tree transfer. Because width is constrained, the popup can reprioritize hierarchy through navigation menus, tabs, drill-down views, command palette, and bottom actions, but core functionality must not be moved permanently to options-only workflows.
+- Extension options / side panel reuse the same routes, feature components, and data layer. Options mainly carries connection settings, permissions, debugging, long forms, and advanced configuration; side panel provides a wider layout for sustained management. An action may be options-only only when browser capability or file-selection constraints explicitly require it.
 - UI must be responsive for:
   - desktop Dashboard wide screens
   - mobile Web / PWA narrow screens
@@ -133,6 +156,8 @@ Starting in Iter15, Dashboard / Extension need a shared formal bookmark manageme
   - browser extension side panel / options page
 - The shared UI package does not own auth or API base URL; Dashboard Web / Extension Web pass in the API client, authorization header, feature flags, and container-level navigation.
 - Generated shadcn components, Tailwind tokens, and design constraints should live in the shared package or a reusable theme layer, so Dashboard and Extension do not fork separate button, table, and tree-node styles.
+- Apply the shadcn preset with `pnpm dlx shadcn@latest apply --preset bJMSkfGi`. Workers should apply this preset first, then build product-specific components and layouts around it, instead of creating a separate visual style from external AI mockups.
+- Feature components should not keep API fetches, auth-header assembly, URL construction, browser API mocks, or multi-layer `useEffect` data orchestration long-term; that logic belongs in route loaders, Query hooks, client packages, Jotai atoms, or RxJS stream boundaries.
 
 ### 4.5 Vault Page
 
@@ -169,7 +194,7 @@ Displays:
 
 ### 5.1 Server State
 
-The current Iter11 baseline still uses lightweight React state for this single-screen workflow; once Dashboard expands into multiple pages and shared caches, TanStack Query is the recommended next step. Future Query-owned state should include:
+Server state belongs in TanStack Query by default, with TanStack DB added when reactive, client-first collection / local mutation behavior is needed on top of Query. Query-owned state includes:
 
 - current user
 - libraries
@@ -180,9 +205,11 @@ The current Iter11 baseline still uses lightweight React state for this single-s
 - conflicts
 - unlock state
 
+Do not use component-local `useEffect` + `useState` as the primary data fetching and caching strategy. Components may consume Query / DB results or trigger mutations; invalidation, optimistic updates, retry, background refresh, and error states should be expressed at the Query / DB boundary.
+
 ### 5.2 Route State
 
-The current Iter11 baseline is a single sync-management screen and does not yet use a router. In a later multi-page stage, TanStack Router + URL should own:
+Dashboard Web and Extension Web SPA routing defaults to TanStack Router + URL. Router-owned state includes:
 
 - selected library
 - selected folder
@@ -191,7 +218,21 @@ The current Iter11 baseline is a single sync-management screen and does not yet 
 - pagination
 - active tab
 
-### 5.3 Local UI State
+Route loaders can cooperate with Query preload / Suspense to avoid hand-written loading waterfalls on initial page entry.
+
+### 5.3 Form State
+
+Create, edit, move, import/export, sync profile/rule, and connection settings forms default to TanStack Form. The form layer owns:
+
+- field-level validation
+- submit lifecycle
+- dirty / touched state
+- disabled / pending state
+- server error mapping
+
+Do not split complex forms into scattered `useState` and ad-hoc `onChange` combinations.
+
+### 5.4 Local UI State
 
 Only retains short-lived interaction state, such as:
 
@@ -200,6 +241,19 @@ Only retains short-lived interaction state, such as:
 - selected rows
 - right panel collapse
 - inline form draft
+
+Cross-component local UI state uses Jotai, for example selected rows, command palette, panel layout, and active transfer drafts. Server data, API response caches, and the bookmark tree source of truth do not belong in Jotai.
+
+### 5.5 Asynchronous Event Streams
+
+Complex streaming or multi-source events use RxJS, for example:
+
+- extension background / popup / options runtime messages
+- browser capability detection state
+- sync progress / pending preview recovery
+- debounced command/search input with cancellation
+
+Ordinary CRUD requests and single preview/apply requests do not need RxJS; they remain Query mutations.
 
 ---
 
@@ -362,19 +416,7 @@ At minimum support:
 
 ## 10. Recommended Frontend Directory Structure
 
-The current Iter11 baseline may stay lightweight, for example:
-
-```
-src/
-  App.tsx
-  api.ts
-  constants.ts
-  state.ts
-  main.tsx
-  styles.css
-```
-
-As Dashboard evolves into a real multi-page app, it can gradually move toward:
+Dashboard Web, Extension Web, and the shared UI package should move to a multi-page SPA structure. Do not continue expanding the draft mode of a single `App.tsx`, local `api.ts`, and local CSS.
 
 ```
 src/
@@ -412,6 +454,23 @@ src/
   styles/
 ```
 
+Extension Web should keep only host assembly in WXT entrypoints:
+
+```
+entrypoints/
+  popup/
+  options/
+  sidepanel/
+src/
+  app/
+  routes/
+  features/
+  extension/
+  lib/
+```
+
+`popup`, `options`, and `sidepanel` should reuse the same router, providers, feature modules, and shared UI. Differences are handled through layout mode, route defaults, capability flags, and container size, not through three forked feature implementations.
+
 ---
 
 ## 11. API Client Recommendations
@@ -433,6 +492,41 @@ Do not write all requests inside components.
 ---
 
 ## 12. UI Style Recommendations
+
+### 12.0 Formal Component Standard
+
+Formal UI must use shadcn/ui + Tailwind CSS as its foundation. Buttons, inputs, selects, menus, tabs, dialogs, popovers, toasts, tables, badges, alerts, tooltips, and command palettes must not remain long-term browser-native default controls.
+
+Requirements:
+
+- Apply the project shadcn preset first: `pnpm dlx shadcn@latest apply --preset bJMSkfGi`.
+- Tailwind tokens / theme are the primary styling entrypoint; avoid large inline style blocks in feature components.
+- Do not treat Stitch / Figma generated drafts as final color or component authority; they are IA / flow references only.
+- Layout uses explicit app shell, navigation, content area, inspector, toolbar, and responsive breakpoints.
+- Feature grouping uses routes, tabs, menus, dialogs, and progressive disclosure instead of piling every operation into one page.
+- Destructive actions must have readable confirmation and impact summary.
+- Loading, empty, error, unauthenticated, permission-denied, and capability-missing states must be explicit.
+- Wide screen, mobile, extension popup, and side panel / options require visual verification paths.
+
+### 12.0.1 shadcn Preset / Preview Principles
+
+Reference the official preset create and preview pages:
+
+- `https://ui.shadcn.com/create?preset=bJMSkfGi`
+- `https://ui.shadcn.com/create?preset=bJMSkfGi&item=preview`
+
+This preset is not a purple marketing visual style. It is a low-saturation tool UI built around Nova + Stone + Inter + Lucide. The official examples combine theme tokens, icons, forms, charts, lists, tabs, button groups, badges, dialogs, and empty states in one neutral system, using hierarchy, spacing, and component structure to express state instead of gradients or heavy decoration.
+
+Implementation requirements:
+
+- Use one app shell and a clear content grid; do not nest the old sidebar/main shell inside a route main and create a squeezed three-column layout.
+- Use cards for independent information blocks or tools; avoid card-in-card. Card internals should follow a structured rhythm like `CardHeader` / `CardContent` / `CardFooter`, not scattered `.panel` blocks and arbitrary margins.
+- Theme tokens only provide the baseline; real page quality comes from component composition. Forms, lists, tables, charts, state prompts, and actions should be grouped by task into scannable modules.
+- Default spacing should stay close to Tailwind/shadcn rhythms such as `gap-4`, `gap-6`, `p-4`, and `p-6`; compact mode may reduce density but must preserve labels, line-height, touch targets, and section spacing.
+- Multi-column forms and tables need responsive breakpoints, horizontal overflow, or grouped disclosure; do not force fixed four-column or six-column layouts into narrow content.
+- shadcn `Button` default height fits single-line actions; multiline list items, navigation items, and profile rows need a dedicated item/card/list primitive or explicit fixed-height removal with stable padding.
+- Forms must use real label / aria relationships; a visual label cannot be just an adjacent `span`.
+- The preview page is a component-composition reference, not business content to copy. Amagi should reuse its theme, spacing, component rhythm, and hierarchy methods, then map them to bookmark, sync, import/export, and settings tasks.
 
 ### 12.1 Normal vs Vault
 

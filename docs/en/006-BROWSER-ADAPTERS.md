@@ -124,7 +124,7 @@ After Iter15, the adapter main line adds these requirements:
 - Select sync source and target subtrees by native browser folder id / path; do not default to whole-tree sync.
 - Special Chromium / Firefox roots such as bookmarks toolbar, other bookmarks, and mobile bookmarks must be normalized by the adapter layer into stable selectors, while UI displays friendly localized names.
 - The extension side supports overwrite import, overwrite export, merge import, and merge export manual modes, while same-level dedupe, excluded subtrees, and preview/apply state are handled by shared sync-client semantics.
-- Extension options and Dashboard both support bookmark HTML import/export; the popup does not handle HTML file I/O. Safari first-stage support only promises an HTML file bridge, not full native bookmark tree read/write.
+- Extension popup / options / side panel and Dashboard should all expose user entrypoints for bookmark HTML import/export; the popup is a compact SPA, not a lite entrypoint. If browser file selection, permissions, or space constraints prevent a flow from completing inside the popup, the popup must hand off to options or side panel with the same route/context instead of hiding the feature permanently in options.
 - `packages/amagi-sync-client` owns the unified transfer mode and selector/exclusion types; future native-tree extension modes should reuse those types.
 - `apps/extension-web` may host popup/options/side-panel containers, but sync modes, dedupe, and HTML tree parse/serialize logic must move down into shared packages.
 - Starting in Iter17, `packages/amagi-webext` exposes native root/folder discovery, selected subtree load, and browser target preview/apply; Chrome / Firefox toolbar, other/unfiled, mobile, root, and ordinary folders are normalized into `BrowserBookmarkTargetView`. Missing `browser.bookmarks` API or unwritable root targets return typed errors.
@@ -175,7 +175,7 @@ Should at minimum include:
 - Do not add `<all_urls>` to the manifest
 - First-stage host permissions stay limited to `http://localhost/*` and `http://127.0.0.1/*`
 - Validate `apiBaseUrl` and `oidcSource` before both options save and background sync
-- The popup exposes Login / Clear Auth / Preview Manual Sync / Apply Manual Sync; the options page is the primary extension auth entrypoint and shows token-set status
+- The popup is the extension's primary operation surface. It exposes login / clear auth, cloud bookmark CRUD, search, manual sync preview/apply, HTML import/export, and native browser tree transfer entrypoints; options mainly carries connection settings, permissions, debugging, long forms, and advanced configuration, while reusing the same routes and feature components as popup / side panel
 - Background manual sync reads the authorization header from the shared auth helper first; `devBearerToken` remains only as an advanced fallback
 - Production self-hosted HTTPS hosts and optional permissions remain future work
 - WXT dev runner should keep persistent browser profiles under `temp/chrome-user-data` and `temp/firefox-user-data` so local extension options and test bookmark trees survive `just dev` restarts. These directories are local-only and ignored by git.
@@ -319,6 +319,8 @@ Iter9 completes the migration from `packages/browser-adapter-chromium` to `packa
 - Background/popup/options/side panel hosting and assembly
 - Build, packaging, cross-browser output
 - Injecting shared UI shell and calling shared packages
+
+Popup, options, and side panel are not three separate products. They should reuse the same Router / Query / DB / Form / Table / Jotai / RxJS providers and feature modules, changing default route, navigation, and layout density only by container width, permissions, and browser capability. The popup must complete most amagi extension user paths; options is not the only surface for ordinary functionality.
 
 Do not deposit the following in this layer:
 

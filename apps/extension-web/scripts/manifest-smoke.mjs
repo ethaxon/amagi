@@ -4,7 +4,7 @@ import path from "node:path";
 const target = process.argv[2];
 const TARGET_OUTPUT_DIRECTORIES = {
 	chrome: "chrome-mv3",
-	firefox: "firefox-mv2",
+	firefox: "firefox-mv3",
 	safari: "safari-mv2",
 };
 

@@ -319,9 +319,11 @@ Rationale:
 ### Frontend
 
 - Vite (rolldown)
-- React
-- TanStack Router / Query / Table / Virtual (use TanStack solutions where available in the family)
-- shadcn/ui
+- React 19+, preferring Suspense / concurrent-friendly data boundaries rather than large amounts of `useEffect` to simulate data fetching and app-state synchronization
+- TanStack Router / Query / Form / Table / DB / Virtual (use TanStack solutions where available in the family)
+- Jotai for cross-component local UI state and complex client state; server data caches do not belong in Jotai
+- RxJS for complex asynchronous event streams such as extension runtime messages, browser capability streams, and sync progress streams; ordinary request flows should not be over-wrapped in RxJS
+- shadcn/ui, applying the project preset with `pnpm dlx shadcn@latest apply --preset bJMSkfGi` by default
 - Tailwind CSS
 - pnpm (do not use npm)
 - biomejs

@@ -156,11 +156,15 @@ API server 当前在启动阶段组装 `AppState` 时调用 `DatabaseService::in
 ```
 src/
   app/
+    router.tsx
+    providers.tsx
   routes/
   features/
-  components/
   lib/
+  styles/
 ```
+
+Dashboard Web 必须演进为正式 SPA，而不是继续扩张单屏 demo。默认技术栈为 React 19+、TanStack Router、TanStack Query、TanStack DB、TanStack Form、TanStack Table、Jotai、RxJS、shadcn/ui 与 Tailwind CSS。shadcn 视觉基线通过 `pnpm dlx shadcn@latest apply --preset bJMSkfGi` 应用。服务端数据通过 Query / DB 管理，表单通过 Form 管理，复杂异步事件流通过 RxJS 管理；不要用大量组件内 `useEffect` + `useState` 手写数据同步。
 
 ### 4.2 `apps/extension-web`
 
@@ -173,8 +177,11 @@ entrypoints/
   options/
   sidepanel/
 src/
-  adapter/
-  shared/
+  app/
+  routes/
+  features/
+  extension/
+  lib/
 wxt.config.ts
 ```
 
@@ -188,6 +195,8 @@ wxt.config.ts
 
 共享逻辑不要直接堆在扩展入口中，应下沉到 `packages/`。
 `apps/extension-web` 不应变成同步核心实现所在层。
+
+popup、options、side panel 必须复用同一套 SPA router、providers、feature modules 与共享 UI。popup 是紧凑主操作面，应具备绝大多数 amagi extension 功能；options 主要承载连接设置、权限、调试、长表单和高级配置，不应成为普通书签 CRUD / 搜索 / sync / import/export 的唯一入口。
 
 ---
 
@@ -388,7 +397,9 @@ WXT 支持 Safari 构建不等于 amagi 承诺 Safari 原生书签树完整双�
 - normal library CRUD
 - bookmark node CRUD API / UI，不再停留在 demo library action
 - Rovo 生成的 OpenAPI 文档
-- 共享 bookmark UI 包，基于 shadcn + Tailwind CSS，支持 Dashboard、extension popup/options/side panel、PC 与 mobile 响应式布局
+- 共享 bookmark UI 包，基于 shadcn + Tailwind CSS，先应用 `pnpm dlx shadcn@latest apply --preset bJMSkfGi` 项目 preset，支持 Dashboard、extension popup/options/side panel、PC 与 mobile 响应式布局，不再裸写浏览器原生样式或 inline 草稿 UI
+- Dashboard Web 与 Extension Web 采用 React 19+ + TanStack Router / Query / DB / Form / Table + Jotai + RxJS 的正式 SPA 架构
+- extension popup 作为完整 amagi extension SPA 的紧凑形态，具备云端书签 CRUD、搜索、sync preview/apply、HTML import/export 与 native transfer 入口
 - revisions + cursors
 - manual preview/apply sync
 - 指定子树的覆盖导入、覆盖导出、合并导入、合并导出
@@ -434,6 +445,7 @@ WXT 支持 Safari 构建不等于 amagi 承诺 Safari 原生书签树完整双�
 - Dashboard Playwright E2E：至少覆盖 unauthenticated 状态、SecurityDept token-set / Dex 登录回跳、创建 normal demo library、业务 API bearer header 主路径
 - Playwright browser harness 应支持 Linux 非 Debian host：优先探测可用 system browser / Playwright-managed browser，明确 available / blocked / unavailable 状态，不允许 silent skip 冒充覆盖
 - Dashboard 基础测试集合需要覆盖 auth state、API error/empty/loading 状态、profile/rule/target CRUD UI、normal library 创建错误处理，以及 browser harness detection 的 available / blocked / unavailable / unknown request 分支
+- Dashboard / Extension 前端改造必须有组件测试和 Playwright / Chrome MV3 E2E 覆盖 app shell navigation、responsive layout、loading/empty/error 状态、CRUD 主路径和 destructive confirmation；不能只断言文本存在。
 - vault unlock flow 在 vault 迭代开始后纳入 E2E
 
 ### 8.3 扩展至少覆盖
@@ -442,6 +454,7 @@ WXT 支持 Safari 构建不等于 amagi 承诺 Safari 原生书签树完整双�
 - register、load tree、diff/scan、apply ops、mapping reconcile、ack
 - popup/options/background messaging、auth state restore、advanced dev fallback、typed error CTA
 - 扩展基础测试集合需要覆盖 options 保存/校验、popup 按钮状态、background message lifecycle、capability detection、bookmark adapter apply op、storage persistence、manual sync preview/apply success path、typed error path 与 extension E2E 的 popup/options/status 主路径
+- popup 作为完整 extension SPA 后，E2E 必须至少覆盖 popup 内云端书签 CRUD 入口、搜索或 tree navigation、sync/import/export 入口、以及需要跳转到 options/side panel 的流程是否保留上下文。
 - Chrome MV3 E2E 使用 Playwright bundled Chromium 的 persistent context 加载 WXT `chrome-mv3` 构建产物；从 service worker URL 解析 extension id 后打开 `chrome-extension://<id>/popup.html` / `options.html` 验证 UI
 - 扩展 E2E 首选 `channel: "chromium"`，并用 `--disable-extensions-except` / `--load-extension` 加载 `.output/chrome-mv3`；不要把 Chrome / Edge side-load 能力当作 baseline
 - Firefox / Safari 保持 build / manifest / adapter 层验证；除非有明确稳定 harness，不作为首阶段扩展 E2E 的通过条件
@@ -659,9 +672,9 @@ implementation iteration 文档统一命名：Guide 使用 `temp/IMPL_ITERn_GUID
 
 补充约束：
 
-- `apps/dashboard-web` 在 Iter11 可以先实现单屏 sync management baseline，不要求一次到位成多页面 app
+- `apps/dashboard-web` 的单屏 sync management baseline 只是历史过渡，不应继续扩张为长期实现
 - dev bearer token + localStorage 只是开发入口，不是正式登录 UX
-- 只有在真实出现多页面路由与共享异步状态需求时，再引入 TanStack Router / Query 等基础设施
+- 当前 `just dev` 体验已经证明真实出现多页面路由、共享异步状态、表单和响应式布局需求；后续前端迭代应引入 TanStack Router / Query / DB / Form / Table、Jotai、RxJS、shadcn/ui 与 Tailwind CSS，并使用 `pnpm dlx shadcn@latest apply --preset bJMSkfGi` 作为视觉起点，而不是继续堆本地 React state 与裸控件
 
 ### T12 打通本地 SecurityDept token-set 登录与手动同步 happy path
 
@@ -716,7 +729,7 @@ implementation iteration 文档统一命名：Guide 使用 `temp/IMPL_ITERn_GUID
 补充约束：
 
 - Dashboard Web 提供 normal library / folder / bookmark / separator 的浏览、创建、编辑、移动、删除、恢复入口。
-- Extension Web 在 popup/options/side panel 容器中复用共享 UI；options 支持查看 amagi 目标树和 HTML import/export，popup 仍保持轻量入口与状态展示。
+- Extension Web 在 popup/options/side panel 容器中复用共享 UI；popup 是紧凑 SPA，应能完成云端书签 CRUD、搜索、sync/import/export 入口与主要状态管理；options 不再作为普通功能唯一入口。
 - API client / DTO 不应继续散落在 app 内；可复用请求、错误与 view model 应下沉到共享 package。
 
 ### T17 实现指定子树手动同步模式
@@ -732,7 +745,19 @@ implementation iteration 文档统一命名：Guide 使用 `temp/IMPL_ITERn_GUID
 - 同层级书签去重仅作为 extension 原生树同步能力承诺；Dashboard 不伪造浏览器原生树能力。
 - 操作必须显式 preview，再由用户确认 apply；不默认静默后台同步。
 
-### T18 实现 bookmark HTML import/export 与 Safari 降级桥接
+### T18 收敛前端 UX、SPA 架构与扩展 popup 主操作面
+
+补充约束：
+
+- 本轮优先修复 `just dev` 暴露的 UI/UX 与前端架构债务，不继续扩张 vault 或后台自动同步。
+- Dashboard Web、Extension popup、Extension options/side panel 统一进入 React 19+ SPA 架构：TanStack Router / Query / DB / Form / Table、Jotai、RxJS、shadcn/ui、Tailwind CSS。
+- UI 视觉基线来自项目 shadcn preset：`pnpm dlx shadcn@latest apply --preset bJMSkfGi`。AI 设计稿只作为信息架构与流程参考，不作为颜色、组件或 theme authority。
+- `packages/amagi-bookmark-ui` 或新的共享 frontend layer 必须提供正式 app shell、navigation、layout primitives、CRUD surface、tree/list/table、forms、dialogs、alerts、toasts、menus、command/search 与 responsive variants。
+- extension popup 不再是 lite 入口；它是完整 amagi extension 的紧凑主操作面。受布局影响的次级流程可 hand off 到 options/side panel，但必须保留 route/context。
+- 移除或隔离裸浏览器原生样式、inline style 草稿和 feature component 内手写 API/effect 数据编排。
+- 验收必须包含视觉/交互验证：Dashboard 宽屏、mobile 窄屏、extension popup、extension options/side panel。
+
+### T19 实现 bookmark HTML import/export 与 Safari 降级桥接
 
 补充约束：
 
@@ -740,7 +765,7 @@ implementation iteration 文档统一命名：Guide 使用 `temp/IMPL_ITERn_GUID
 - HTML import 使用 `preview -> apply` 两阶段，preview 持久化到 `html_import_previews`，apply 必须校验 owner/library/head clock/expiry/confirm；HTML import/export 支持排除指定子树，用于外部备份/恢复。
 - Safari 首阶段通过 HTML import/export 形成变通的双向同步；不承诺 Safari 原生书签树完整读写。
 
-### T19 实现 vault library + unlock session + WebAuthn
+### T20 实现 vault library + unlock session + WebAuthn
 
 ---
 

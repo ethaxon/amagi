@@ -2,16 +2,26 @@
 
 ## 1. 本文档目的
 
-本文档定义 amagi Dashboard Web UI 的信息架构、关键页面、前端数据流与推荐目录结构。
+本文档定义 amagi Dashboard Web 与 Extension Web 的信息架构、关键页面、前端数据流、UI 组件标准与推荐目录结构。
 
-当前 Iter11 已落地的 Dashboard Web baseline 使用：
+`just dev` 初步体验已经暴露出当前前端仍停留在工程草稿状态：组件大量裸写浏览器原生样式，功能堆在单屏，缺乏菜单/路由/层级组织，extension popup 只是轻量入口而不是完整扩展应用，React 代码也用大量局部 hook 手动模拟数据同步。后续前端主线必须先偿还这部分架构与 UX 债务，再继续扩张功能。
+
+当前前端基线调整为：
 
 - Vite
-- React
-- 轻量 typed API client
-- 本地 CSS 与 React state
+- React 19+，优先使用 Suspense / concurrent-friendly 数据边界
+- shadcn/ui + Tailwind CSS 作为默认组件与样式系统；项目默认通过 `pnpm dlx shadcn@latest apply --preset bJMSkfGi` 应用 shadcn preset
+- TanStack Router 用于 Dashboard Web 与 Extension Web SPA 路由
+- TanStack Query 用于服务端数据获取、缓存、失效与同步
+- TanStack DB 用于在 Query 基础上增强响应式、客户端优先 API 数据存储
+- TanStack Form 用于表单填写、校验与提交状态
+- TanStack Table 用于表格/列表展示
+- Jotai 用于跨组件局部共享 UI 状态或复杂客户端状态
+- RxJS 用于复杂异步事件流，例如 extension runtime messages、browser capability state 与 sync progress stream
 
-后续当页面数量、路由和异步缓存复杂度真实出现后，再引入 TanStack Router / Query / Table / Virtual 或其他 UI 基础设施；本轮不为了满足清单而提前堆依赖。
+不再接受把正式用户路径实现成裸 `<button>` / `<select>` / inline style / demo form 的草稿 UI。少量原生元素只能存在于 shadcn 封装内部或不可替代的文件输入等边界。
+
+若已有 shadcn preset，可不再把 AI 设计稿作为视觉权威。Google Stitch / Figma 草图只用于探索信息架构、页面层级和状态覆盖；最终视觉 tokens、组件形态和交互基线以项目 preset、Tailwind theme 与实际代码为准。
 
 当前开发期调用约定：
 
@@ -55,6 +65,18 @@ Dashboard 不是简单列表页，而是：
 - Vault
 - Conflicts
 - Settings
+
+Dashboard Web 与 Extension Web 应共享同一套功能信息架构，只按容器宽度和浏览器能力调整主次层级。Dashboard 是宽屏控制台；extension popup 是紧凑 SPA；side panel / options 是同一应用 shell 的更宽或更偏配置的呈现方式。不要把核心书签 CRUD、搜索、sync preview/apply、HTML import/export 只放在 options 页面，popup 不能长期只是 lite 入口。
+
+应用 shell 至少需要：
+
+- 顶层 navigation 或 compact menu
+- route-aware page title / breadcrumbs
+- 当前 library / folder 上下文
+- primary action 区
+- loading / empty / error / stale data 状态
+- destructive operation confirmation
+- keyboard-friendly command / search 入口
 
 ---
 
@@ -122,10 +144,11 @@ Dashboard 不是简单列表页，而是：
 
 Iter15 起 Dashboard / Extension 需要共享正式 bookmark 管理 UI：
 
-- 新增 `packages/amagi-bookmark-ui` 或等价包，基于 shadcn + Tailwind CSS，不再用 Dashboard 内 demo form 拼装书签管理体验。
-- 当前共享包基础提供可复用的 bookmark tree、node editor、create actions、move target picker、delete/restore 操作入口、HTML import/export panel，以及 loading / empty / error / populated 状态。
+- 新增或重构 `packages/amagi-bookmark-ui` / 前端共享层，基于 shadcn + Tailwind CSS，不再用 Dashboard / Extension 内 demo form 或裸原生控件拼装书签管理体验。
+- 当前共享包基础必须演进为可复用的 bookmark tree、node editor、create actions、move target picker、delete/restore 操作入口、HTML import/export panel、native transfer panel、command/search entry、responsive layout primitive，以及 loading / empty / error / populated / stale 状态。
 - HTML import/export panel 由容器传入 typed callbacks；共享 UI 负责文件读取、模式选择、target/root selector、exclude paths/titles、preview summary、apply confirmation 与 export download，不直接拥有 auth、API base URL 或业务 client。
-- Extension options 是原生浏览器书签 transfer 的 UI 承载面：它显示 Browser -> amagi 与 Amagi -> browser 两个方向的 selector、mode、exclude、preview 与 apply 控制，并展示 native bookmarks API loading/error/success 状态。Popup 只保留状态与打开 options 的入口，不承载 native tree mutation。
+- Extension popup 是完整 amagi extension SPA 的紧凑形态，应承载云端 bookmark CRUD、搜索、sync preview/apply、HTML import/export、native browser tree transfer 的主要入口；由于宽度受限，popup 可以用 navigation menu、tabs、drill-down、command palette 与 bottom actions 重排层级，但不能把核心功能长期转移到 options 才能操作。
+- Extension options / side panel 复用同一套 routes、feature components 与数据层。Options 主要承载连接设置、权限、调试、长表单和高级配置；side panel 提供更适合持续管理的宽布局。只有浏览器能力或文件选择限制明确要求时，某个动作才可以在 options 中作为唯一入口。
 - UI 必须响应式适配：
   - PC Dashboard 宽屏
   - mobile Web / PWA 窄屏
@@ -133,6 +156,8 @@ Iter15 起 Dashboard / Extension 需要共享正式 bookmark 管理 UI：
   - browser extension side panel / options page
 - 共享 UI 包不直接拥有 auth 或 API base URL；Dashboard Web / Extension Web 负责传入 API client、authorization header、feature flags 与容器级 navigation。
 - shadcn component 生成物、Tailwind tokens 与设计约束应放在共享包或可复用 theme 层，避免 Dashboard 与 Extension 各自 fork 一套按钮、表格、树节点样式。
+- shadcn preset 的应用命令为 `pnpm dlx shadcn@latest apply --preset bJMSkfGi`。worker 应优先应用该 preset，再围绕产品信息架构补组件和布局，不应根据外部 AI mockup 另起一套视觉风格。
+- feature components 不应长期持有 API fetch、auth header 拼装、URL 拼接、browser API mock 或多层 `useEffect` 数据编排；这些逻辑应下沉到 route loaders、Query hooks、client packages、Jotai atoms 或 RxJS stream 边界。
 
 ### 4.5 Vault 页面
 
@@ -169,7 +194,7 @@ Iter15 起 Dashboard / Extension 需要共享正式 bookmark 管理 UI：
 
 ### 5.1 服务端状态
 
-当前 Iter11 baseline 仍使用轻量 React state 驱动单屏交互；当 Dashboard 扩展到多页面和共享缓存后，再迁移到 TanStack Query。未来建议交给 Query 的内容包括：
+服务端状态默认交给 TanStack Query，必要时由 TanStack DB 提供响应式、客户端优先的 collection / local mutation layer。Query-owned state 包括：
 
 - current user
 - libraries
@@ -180,9 +205,11 @@ Iter15 起 Dashboard / Extension 需要共享正式 bookmark 管理 UI：
 - conflicts
 - unlock state
 
+禁止用组件内 `useEffect` + `useState` 作为主要数据获取与缓存策略。组件可以消费 Query / DB 结果，或触发 mutation；数据失效、乐观更新、重试、后台刷新和错误状态应由 Query / DB 边界表达。
+
 ### 5.2 路由状态
 
-当前 Iter11 只有单屏 sync management baseline，尚未引入 Router。未来多页面阶段建议交给 TanStack Router + URL：
+Dashboard Web 与 Extension Web 的 SPA 路由默认使用 TanStack Router + URL。Router-owned state 包括：
 
 - selected library
 - selected folder
@@ -191,7 +218,21 @@ Iter15 起 Dashboard / Extension 需要共享正式 bookmark 管理 UI：
 - pagination
 - active tab
 
-### 5.3 本地 UI 状态
+route loaders 可以与 Query preload / Suspense 协作，避免页面初次进入时出现手写 loading waterfall。
+
+### 5.3 表单状态
+
+新增、编辑、移动、import/export、sync profile/rule、连接设置等表单默认使用 TanStack Form。表单层负责：
+
+- field-level validation
+- submit lifecycle
+- dirty / touched state
+- disabled / pending state
+- server error mapping
+
+不要把复杂表单拆成分散的 `useState` 与 ad-hoc `onChange` 组合。
+
+### 5.4 本地 UI 状态
 
 只保留短期交互状态，例如：
 
@@ -200,6 +241,19 @@ Iter15 起 Dashboard / Extension 需要共享正式 bookmark 管理 UI：
 - selected rows
 - right panel collapse
 - inline form draft
+
+跨组件共享的局部 UI 状态使用 Jotai，例如 selected rows、command palette、panel layout、active transfer draft。服务端数据、API response cache 与 bookmark tree source of truth 不放入 Jotai。
+
+### 5.5 异步事件流
+
+复杂流式或多源事件使用 RxJS，例如：
+
+- extension background / popup / options runtime messages
+- browser capability detection state
+- sync progress / pending preview recovery
+- debounced command/search input 与取消
+
+普通 CRUD 请求、单次 preview/apply 请求不需要 RxJS，仍走 Query mutation。
 
 ---
 
@@ -362,19 +416,7 @@ vault 不应像普通 folder 一样混在 normal tree 中。建议在导航层�
 
 ## 10. 推荐前端目录结构
 
-当前 Iter11 baseline 允许保持轻量目录，例如：
-
-```
-src/
-  App.tsx
-  api.ts
-  constants.ts
-  state.ts
-  main.tsx
-  styles.css
-```
-
-当 Dashboard 扩展为多页面应用后，再逐步演进到：
+Dashboard Web、Extension Web 与共享 UI 包应进入多页面 SPA 结构，不再继续扩张单文件 `App.tsx`、本地 `api.ts`、局部 CSS 的草稿模式。
 
 ```
 src/
@@ -412,6 +454,23 @@ src/
   styles/
 ```
 
+Extension Web 应在 WXT entrypoints 下只保留宿主装配：
+
+```
+entrypoints/
+  popup/
+  options/
+  sidepanel/
+src/
+  app/
+  routes/
+  features/
+  extension/
+  lib/
+```
+
+`popup`、`options`、`sidepanel` 应复用同一个 router、providers、feature modules 和共享 UI。差异通过 layout mode、route defaults、capability flags 与容器尺寸处理，而不是 fork 三套功能实现。
+
 ---
 
 ## 11. API 客户端建议
@@ -433,6 +492,41 @@ src/
 ---
 
 ## 12. UI 风格建议
+
+### 12.0 正式组件标准
+
+正式 UI 必须使用 shadcn/ui + Tailwind CSS 作为基础。按钮、输入框、选择器、菜单、tabs、dialog、popover、toast、table、badge、alert、tooltip、command palette 等不能长期停留在浏览器原生默认样式。
+
+要求：
+
+- 先应用项目 shadcn preset：`pnpm dlx shadcn@latest apply --preset bJMSkfGi`。
+- Tailwind tokens / theme 是主要样式入口，避免 feature component 内大段 inline style。
+- 不以 Stitch / Figma 生成稿作为最终配色或组件 authority；生成稿只能作为 IA / flow reference。
+- layout 使用明确的 app shell、navigation、content area、inspector、toolbar、responsive breakpoint。
+- 功能分组使用 routes、tabs、menus、dialogs 和 progressive disclosure，不把所有操作堆到一个页面。
+- destructive actions 必须有可读的 confirmation 与影响摘要。
+- loading、empty、error、unauthenticated、permission denied、capability missing 都必须有明确状态。
+- 宽屏、mobile、extension popup、side panel / options 必须有视觉验证路径。
+
+### 12.0.1 shadcn preset / preview 使用原则
+
+参考官方 preset 创建页与 preview 页：
+
+- `https://ui.shadcn.com/create?preset=bJMSkfGi`
+- `https://ui.shadcn.com/create?preset=bJMSkfGi&item=preview`
+
+该 preset 的视觉原则不是紫色 marketing 风格，而是 Nova + Stone + Inter + Lucide 的低饱和、工具型界面。官方示例把主题 token、图标、表单、图表、列表、tabs、button group、badge、dialog、empty state 组合在同一套中性色系统里，靠层级、留白和组件结构表达状态，而不是靠大面积渐变或强装饰。
+
+实现要求：
+
+- 页面使用单一 app shell 和清晰 content grid；不要在一个 route main 里再嵌套旧 sidebar/main shell，避免三列挤压。
+- 卡片用于独立信息块或工具面板；不要 card-in-card。卡片内部应使用类似 `CardHeader` / `CardContent` / `CardFooter` 的结构化节奏，而不是散落的 `.panel` 和任意 margin。
+- 主题 token 只定义基线；真实页面质量来自组件组合。表单、列表、表格、图表、状态提示、操作按钮应按任务聚合成可扫描的模块。
+- 默认留白应接近 Tailwind/shadcn 的 `gap-4`、`gap-6`、`p-4`、`p-6` 节奏；紧凑模式可以降低密度，但不能牺牲 label、行高、触控目标和 section 间距。
+- 多列表单和表格必须有响应式断点、横向 overflow 或分组折叠；不能固定四列/六列挤压。
+- shadcn `Button` 默认高度适合单行 action；多行列表项、导航项和 profile row 应使用专门的 item/card/list primitive，或显式取消固定高度并设置稳定 padding。
+- 表单必须使用真实 label / aria 关系；视觉 label 不能只是相邻 `span`。
+- preview 页可以作为组件组合参考，但不能把示例业务卡片逐字复制到产品。Amagi 应复用其主题、spacing、component rhythm 和层级方法，再映射到书签、同步、导入导出、设置等真实任务。
 
 ### 12.1 normal vs vault
 

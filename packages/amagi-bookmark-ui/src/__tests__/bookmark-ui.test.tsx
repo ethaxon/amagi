@@ -3,7 +3,8 @@ import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-
+import type { AmagiAppShellRoute } from "../AppShell";
+import { AmagiAppShell } from "../AppShell";
 import {
 	BookmarkManager,
 	buildCreateNodeDraft,
@@ -56,6 +57,20 @@ const tree: BookmarkTreeViewModel = {
 	],
 };
 
+const shellRoutes: AmagiAppShellRoute[] = [
+	{
+		id: "libraries",
+		label: "Libraries",
+		icon: "libraries",
+		description: "Bookmark tree",
+	},
+	{
+		id: "settings",
+		label: "Settings",
+		icon: "settings",
+	},
+];
+
 let mountedRoot: Root | null = null;
 let dom: JSDOM | null = null;
 
@@ -70,6 +85,35 @@ afterEach(() => {
 });
 
 describe("BookmarkManager", () => {
+	it("renders the shared app shell in wide and compact modes", () => {
+		const wideMarkup = renderToStaticMarkup(
+			<AmagiAppShell
+				activeRouteId="libraries"
+				routes={shellRoutes}
+				title="Dashboard"
+				variant="wide"
+			>
+				<section>Library content</section>
+			</AmagiAppShell>,
+		);
+		expect(wideMarkup).toContain("amagi-app-shell--wide");
+		expect(wideMarkup).toContain("Libraries");
+		expect(wideMarkup).toContain("Library content");
+
+		const compactMarkup = renderToStaticMarkup(
+			<AmagiAppShell
+				activeRouteId="settings"
+				routes={shellRoutes}
+				title="Popup"
+				variant="compact"
+			>
+				<section>Settings content</section>
+			</AmagiAppShell>,
+		);
+		expect(compactMarkup).toContain("amagi-app-shell--compact");
+		expect(compactMarkup).toContain("Settings content");
+	});
+
 	it("renders loading, empty, error, and populated states", () => {
 		expect(renderToStaticMarkup(<BookmarkManager state="loading" />)).toContain(
 			"Loading bookmarks",

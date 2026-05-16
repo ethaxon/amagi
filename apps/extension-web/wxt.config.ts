@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { platform } from "node:os";
 import path from "node:path";
+import tailwindcss from "@tailwindcss/vite";
 import type { AutoIconsOptions } from "@wxt-dev/auto-icons";
 import { defineConfig, type UserConfig } from "wxt";
 
@@ -9,6 +10,9 @@ const platformName = platform();
 
 export default defineConfig({
 	modules: ["@wxt-dev/module-react", "@wxt-dev/auto-icons"],
+	vite: () => ({
+		plugins: [tailwindcss()],
+	}),
 	alias: {
 		"@ethaxon/amagi-auth-client/webext": path.resolve(
 			repositoryRoot,

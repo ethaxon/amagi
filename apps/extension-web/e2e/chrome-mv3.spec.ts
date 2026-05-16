@@ -10,11 +10,27 @@ test("loads the MV3 service worker, popup, options, and background status path",
 	const popupPage = await context.newPage();
 	await popupPage.goto(`chrome-extension://${extensionId}/popup.html`);
 	await expect(popupPage.getByRole("heading", { name: "Amagi" })).toBeVisible();
-	await expect(popupPage.getByText("Auth: unauthenticated")).toBeVisible();
+	await expect(
+		popupPage.getByText("Auth: unauthenticated · Status: idle"),
+	).toBeVisible();
 	await expect(
 		popupPage.getByText(
 			"No token-set session is active. Log in from this extension to enable manual sync.",
 		),
+	).toBeVisible();
+	await expect(
+		popupPage.getByRole("button", { name: /Libraries/u }),
+	).toBeVisible();
+	await expect(popupPage.getByRole("button", { name: /Sync/u })).toBeVisible();
+	await expect(
+		popupPage.getByRole("button", { name: /Native/u }),
+	).toBeVisible();
+	await popupPage.getByRole("button", { name: /Sync/u }).click();
+	await expect(
+		popupPage.getByRole("button", { exact: true, name: "Preview" }),
+	).toBeVisible();
+	await expect(
+		popupPage.getByRole("button", { exact: true, name: "Apply" }),
 	).toBeVisible();
 
 	const optionsPage = await context.newPage();
@@ -28,10 +44,40 @@ test("loads the MV3 service worker, popup, options, and background status path",
 	await expect(optionsPage.getByText("API Base URL")).toBeVisible();
 	await expect(optionsPage.getByText("OIDC Source")).toBeVisible();
 	await expect(
+		optionsPage.getByRole("button", { name: /Settings/u }),
+	).toHaveAttribute("aria-current", "page");
+	await expect(
+		optionsPage.getByRole("heading", { name: "Native bookmark transfer" }),
+	).not.toBeVisible();
+	await optionsPage.getByRole("button", { name: /Native/u }).click();
+	await expect(
+		optionsPage.getByRole("button", { name: /Native/u }),
+	).toHaveAttribute("aria-current", "page");
+	await expect(
+		optionsPage.getByRole("button", { name: /Settings/u }),
+	).not.toHaveAttribute("aria-current", "page");
+	await expect(
 		optionsPage.getByRole("heading", { name: "Native bookmark transfer" }),
 	).toBeVisible();
 	await expect(optionsPage.getByText("Browser -> amagi")).toBeVisible();
 	await expect(optionsPage.getByText("Amagi -> browser")).toBeVisible();
+	await optionsPage.getByRole("button", { name: /Libraries/u }).click();
+	await expect(
+		optionsPage.getByRole("button", { name: /Libraries/u }),
+	).toHaveAttribute("aria-current", "page");
+	await expect(
+		optionsPage.getByRole("button", { name: /Native/u }),
+	).not.toHaveAttribute("aria-current", "page");
+	await expect(
+		optionsPage.getByRole("heading", { name: "Bookmarks" }),
+	).toBeVisible();
+	await expect(
+		optionsPage.getByRole("heading", { name: "Native bookmark transfer" }),
+	).not.toBeVisible();
+	await optionsPage.getByRole("button", { name: /Settings/u }).click();
+	await expect(
+		optionsPage.getByRole("button", { name: /Settings/u }),
+	).toHaveAttribute("aria-current", "page");
 	await optionsPage.getByRole("button", { name: "Save Options" }).click();
 	await expect(
 		optionsPage.getByText("Saved local extension config."),
@@ -58,4 +104,13 @@ test("loads the MV3 service worker, popup, options, and background status path",
 		message: "manual sync is idle",
 		previewSummary: null,
 	});
+	await expect
+		.poll(() =>
+			optionsPage.evaluate(() => globalThis.chrome.runtime.getManifest()),
+		)
+		.toMatchObject({
+			side_panel: {
+				default_path: "sidepanel.html",
+			},
+		});
 });

@@ -1,12 +1,28 @@
 import {
+	AmagiAppShell,
+	Badge,
+	type BookmarkCreateNodeInput,
 	BookmarkManager,
+	type BookmarkMoveNodeInput,
 	type BookmarkNodeType,
 	type BookmarkTreeViewModel,
+	type BookmarkUpdateNodeInput,
+	Button,
+	Card,
+	Field,
 	type HtmlExportInput,
 	type HtmlExportViewModel,
 	type HtmlImportApplyViewModel,
 	type HtmlImportPreviewInput,
 	type HtmlImportPreviewViewModel,
+	Input,
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+	StateBlock,
+	Textarea,
 } from "@ethaxon/amagi-bookmark-ui";
 import {
 	BookmarkTransferMode,
@@ -20,17 +36,15 @@ import {
 } from "@ethaxon/amagi-sync-client";
 import {
 	applyBrowserTransfer,
-	discoverBrowserBookmarkTargets,
 	loadBrowserBookmarkSubtree,
 	previewBrowserTransfer,
 } from "@ethaxon/amagi-webext";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { browser } from "wxt/browser";
 
 import {
 	clearExtensionAuth,
-	loadBrowserExtensionConfig,
-	loadExtensionAuthState,
 	resolveExtensionAuthorizationHeader,
 	saveBrowserExtensionConfig,
 	startExtensionLogin,
@@ -39,8 +53,16 @@ import {
 	defaultExtensionConfig,
 	type ExtensionAuthState,
 	type ExtensionConfig,
-	validateExtensionConfig,
 } from "../extension/state";
+import {
+	type ExtensionBookmarkTreeQueryData,
+	extensionAuthQueryOptions,
+	extensionBookmarkTreeQueryOptions,
+	extensionConfigQueryOptions,
+	extensionNativeTargetsQueryOptions,
+	extensionQueryKeys,
+} from "./query-options";
+import { type ExtensionRouteId, extensionShellRoutes } from "./routes";
 
 const defaultAuthState: ExtensionAuthState = {
 	status: "unauthenticated",
@@ -50,104 +72,245 @@ const defaultAuthState: ExtensionAuthState = {
 	usesDevBearerFallback: false,
 };
 
-export function OptionsApp() {
+function SelectControl({
+	disabled,
+	onValueChange,
+	options,
+	placeholder = "Select an option",
+	value,
+}: {
+	disabled?: boolean;
+	onValueChange: (value: string) => void;
+	options: readonly { value: string; label: string }[];
+	placeholder?: string;
+	value?: string;
+}) {
+	return (
+		<Select
+			disabled={disabled}
+			value={value ?? ""}
+			onValueChange={onValueChange}
+		>
+			<SelectTrigger>
+				<SelectValue placeholder={placeholder} />
+			</SelectTrigger>
+			<SelectContent>
+				{options.map((option) => (
+					<SelectItem key={option.value} value={option.value}>
+						{option.label}
+					</SelectItem>
+				))}
+			</SelectContent>
+		</Select>
+	);
+}
+
+export function OptionsApp({
+	activeRouteId,
+	onNavigate,
+}: {
+	activeRouteId: ExtensionRouteId;
+	onNavigate: (routeId: ExtensionRouteId) => void;
+}) {
+	const queryClient = useQueryClient();
+	const configQuery = useQuery(extensionConfigQueryOptions(browser));
 	const [config, setConfig] = useState<ExtensionConfig>(defaultExtensionConfig);
-	const [authState, setAuthState] =
-		useState<ExtensionAuthState>(defaultAuthState);
 	const [status, setStatus] = useState("Loading options...");
-	const [bookmarkState, setBookmarkState] = useState<
-		"loading" | "empty" | "error" | "ready"
-	>("loading");
-	const [bookmarkTree, setBookmarkTree] =
-		useState<BookmarkTreeViewModel | null>(null);
 	const [selectedBookmarkNodeId, setSelectedBookmarkNodeId] = useState<
 		string | null
 	>(null);
-	const [bookmarkMessage, setBookmarkMessage] = useState(
-		"Loading amagi bookmarks...",
+	const authQuery = useQuery(extensionAuthQueryOptions(browser));
+	const bookmarkTreeQuery = useQuery({
+		...extensionBookmarkTreeQueryOptions(browser, config),
+		enabled: configQuery.isSuccess,
+	});
+	const nativeTargetsQuery = useQuery(
+		extensionNativeTargetsQueryOptions(browser),
 	);
-	const [browserTargets, setBrowserTargets] = useState<
-		BrowserBookmarkTargetView[]
-	>([]);
-	const [browserTargetState, setBrowserTargetState] = useState<
-		"loading" | "error" | "ready"
-	>("loading");
-	const [browserTargetMessage, setBrowserTargetMessage] = useState(
-		"Loading native browser bookmark folders...",
-	);
-
-	// biome-ignore lint/correctness/useExhaustiveDependencies: options bootstrap intentionally runs once against extension storage.
-	useEffect(() => {
-		void loadBrowserExtensionConfig(browser)
-			.then(async (nextConfig) => {
-				setConfig(nextConfig);
-				const nextAuthState = await loadExtensionAuthState(browser);
-				setAuthState(nextAuthState);
-				setStatus("Loaded local extension config.");
-				await refreshNativeBookmarkTargets();
-				await refreshBookmarks(nextConfig);
-			})
-			.catch((error: unknown) => {
-				setStatus(error instanceof Error ? error.message : String(error));
-				setBookmarkState("error");
+	const authState = authQuery.data ?? defaultAuthState;
+	const bookmarkMutation = useMutation({
+		mutationFn: (input: BookmarkDashboardMutation) =>
+			requestBookmarkMutation<DashboardBookmarkNodeView>(
+				input.path,
+				input.init,
+			),
+		onSuccess: async () => {
+			await queryClient.invalidateQueries({
+				queryKey: extensionQueryKeys.bookmarkTreeRoot(),
 			});
-	}, []);
+		},
+	});
+	const saveOptionsMutation = useMutation({
+		mutationFn: () => saveBrowserExtensionConfig(browser, config),
+		onSuccess: async () => {
+			queryClient.setQueryData(extensionQueryKeys.config(), config);
+			await queryClient.invalidateQueries({
+				queryKey: extensionQueryKeys.auth(),
+			});
+			await queryClient.invalidateQueries({
+				queryKey: extensionQueryKeys.bookmarkTreeRoot(),
+			});
+			setStatus("Saved local extension config.");
+		},
+		onError: (error: unknown) => {
+			setStatus(error instanceof Error ? error.message : String(error));
+		},
+	});
+	const loginMutation = useMutation({
+		mutationFn: () => startExtensionLogin(browser),
+		onSuccess: () => setStatus("Opened the extension login flow in a new tab."),
+		onError: (error: unknown) => {
+			setStatus(error instanceof Error ? error.message : String(error));
+		},
+	});
+	const clearAuthMutation = useMutation({
+		mutationFn: () => clearExtensionAuth(browser),
+		onSuccess: async () => {
+			await queryClient.invalidateQueries({
+				queryKey: extensionQueryKeys.auth(),
+			});
+			await queryClient.invalidateQueries({
+				queryKey: extensionQueryKeys.bookmarkTreeRoot(),
+			});
+			setSelectedBookmarkNodeId(null);
+			setStatus("Cleared local extension auth state.");
+		},
+		onError: (error: unknown) => {
+			setStatus(error instanceof Error ? error.message : String(error));
+		},
+	});
+	const bookmarkTree = bookmarkTreeQuery.data?.tree ?? null;
+	const bookmarkState = resolveBookmarkState(bookmarkTreeQuery);
+	const bookmarkMessage = resolveBookmarkMessage(bookmarkTreeQuery);
+	const browserTargets = nativeTargetsQuery.data?.targets ?? [];
+	const browserTargetState = nativeTargetsQuery.isLoading
+		? "loading"
+		: nativeTargetsQuery.isError
+			? "error"
+			: "ready";
+	const browserTargetMessage =
+		nativeTargetsQuery.error instanceof Error
+			? nativeTargetsQuery.error.message
+			: nativeTargetsQuery.isLoading
+				? "Loading native browser bookmark folders..."
+				: (nativeTargetsQuery.data?.message ??
+					"No native browser bookmark folders are available.");
+
+	useEffect(() => {
+		if (configQuery.data) {
+			setConfig(configQuery.data);
+			setStatus("Loaded local extension config.");
+		}
+		if (configQuery.error instanceof Error) {
+			setStatus(configQuery.error.message);
+		}
+	}, [configQuery.data, configQuery.error]);
+
+	useEffect(() => {
+		if (!bookmarkTree) {
+			setSelectedBookmarkNodeId(null);
+			return;
+		}
+		if (
+			!selectedBookmarkNodeId ||
+			!bookmarkTree.nodes.some((node) => node.id === selectedBookmarkNodeId)
+		) {
+			setSelectedBookmarkNodeId(bookmarkTree.nodes[0]?.id ?? null);
+		}
+	}, [bookmarkTree, selectedBookmarkNodeId]);
 
 	return (
-		<main
-			style={{
-				fontFamily: "ui-sans-serif, system-ui",
-				padding: 24,
-				maxWidth: 640,
-			}}
+		<AmagiAppShell
+			activeRouteId={activeRouteId}
+			onNavigate={(routeId) => onNavigate(routeId as ExtensionRouteId)}
+			routes={extensionShellRoutes}
+			subtitle="Extension wide workspace for settings, auth, bookmark CRUD, and transfer previews."
+			title="Amagi Extension Options"
+			toolbar={
+				<>
+					<Badge
+						variant={
+							authState.status === "authenticated" ? "default" : "secondary"
+						}
+					>
+						{authState.status}
+					</Badge>
+					<Badge variant={bookmarkState === "ready" ? "secondary" : "outline"}>
+						{bookmarkState}
+					</Badge>
+				</>
+			}
+			variant="wide"
 		>
-			<h1 style={{ marginTop: 0 }}>Amagi Extension Options</h1>
-			<p style={{ color: "#555" }}>
-				This options page is the primary extension auth surface. Use the
-				SecurityDept backend-oidc flow here, and keep the bearer token field as
-				an advanced fallback only.
-			</p>
-			<section
-				style={{
-					border: "1px solid #ddd",
-					borderRadius: 12,
-					padding: 16,
-					marginBottom: 20,
-					background: "#faf8f3",
-				}}
-			>
-				<div style={{ display: "grid", gap: 8 }}>
-					<strong>Auth Status: {authState.status}</strong>
-					<span style={{ color: "#555" }}>{authState.message}</span>
-					{authState.displayName ? <span>{authState.displayName}</span> : null}
-					{authState.subject ? (
-						<code style={{ fontSize: 12 }}>{authState.subject}</code>
-					) : null}
-				</div>
-				<div
-					style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 16 }}
-				>
-					<button onClick={() => void handleLogin()} type="button">
-						Login with Dex
-					</button>
-					<button onClick={() => void handleClearAuth()} type="button">
-						Clear Auth
-					</button>
-				</div>
+			{renderOptionsRoute()}
+		</AmagiAppShell>
+	);
+
+	function renderOptionsRoute() {
+		switch (activeRouteId) {
+			case "libraries":
+				return renderBookmarkWorkspace(false);
+			case "transfers":
+				return renderBookmarkWorkspace(true);
+			case "native-transfer":
+				return renderNativeTransferWorkspace();
+			case "search":
+				return (
+					<StateBlock title="Search">
+						Search will share the loaded bookmark tree after the options feature
+						modules are split from the current route shell.
+					</StateBlock>
+				);
+			case "sync":
+				return (
+					<StateBlock title="Manual sync">
+						Manual preview/apply remains in the popup route while the wider sync
+						workspace is promoted into this options route.
+					</StateBlock>
+				);
+			default:
+				return renderSettingsWorkspace();
+		}
+	}
+
+	function renderBookmarkWorkspace(withTransfers: boolean) {
+		return (
+			<section className="amagi-route-stack">
+				<BookmarkManager
+					layout="extension-panel"
+					state={bookmarkState}
+					selectedNodeId={selectedBookmarkNodeId}
+					tree={bookmarkTree}
+					errorMessage={bookmarkMessage}
+					onRefresh={() => void refreshBookmarks()}
+					onSelectNode={setSelectedBookmarkNodeId}
+					onCreateNode={(input) => void createBookmarkNode(input)}
+					onUpdateNode={(nodeId, input) =>
+						void updateBookmarkNode(nodeId, input)
+					}
+					onMoveNode={(nodeId, input) => void moveBookmarkNode(nodeId, input)}
+					onDeleteNode={(nodeId, recursive) =>
+						void deleteBookmarkNode(nodeId, recursive)
+					}
+					onRestoreNode={(nodeId) => void restoreBookmarkNode(nodeId)}
+					onPreviewHtmlImport={
+						withTransfers ? (input) => previewHtmlImport(input) : undefined
+					}
+					onApplyHtmlImport={
+						withTransfers
+							? (previewId) => applyHtmlImport(previewId)
+							: undefined
+					}
+					onExportHtml={
+						withTransfers ? (input) => exportHtml(input) : undefined
+					}
+				/>
 			</section>
-			<BookmarkManager
-				layout="extension-panel"
-				state={bookmarkState}
-				selectedNodeId={selectedBookmarkNodeId}
-				tree={bookmarkTree}
-				errorMessage={bookmarkMessage}
-				readOnly
-				onRefresh={() => void refreshBookmarks(config)}
-				onSelectNode={setSelectedBookmarkNodeId}
-				onPreviewHtmlImport={(input) => previewHtmlImport(input)}
-				onApplyHtmlImport={(previewId) => applyHtmlImport(previewId)}
-				onExportHtml={(input) => exportHtml(input)}
-			/>
+		);
+	}
+
+	function renderNativeTransferWorkspace() {
+		return (
 			<NativeBookmarkTransferPanel
 				browserTargetMessage={browserTargetMessage}
 				browserTargetState={browserTargetState}
@@ -159,165 +322,195 @@ export function OptionsApp() {
 				onPreviewAmagiToBrowser={(input) => previewAmagiToBrowser(input)}
 				onApplyAmagiToBrowser={(pending) => applyAmagiToBrowser(pending)}
 			/>
-			<form
-				onSubmit={(event) => {
-					event.preventDefault();
-					void saveOptions();
-				}}
-				style={{ display: "grid", gap: 16 }}
-			>
-				<label>
-					<div>API Base URL</div>
-					<input
-						onChange={(event) =>
-							setConfig((current) => ({
-								...current,
-								apiBaseUrl: event.currentTarget.value,
-							}))
-						}
-						style={{ width: "100%" }}
-						value={config.apiBaseUrl}
-					/>
-				</label>
-				<label>
-					<div>OIDC Source</div>
-					<input
-						onChange={(event) =>
-							setConfig((current) => ({
-								...current,
-								oidcSource: event.currentTarget.value,
-							}))
-						}
-						style={{ width: "100%" }}
-						value={config.oidcSource}
-					/>
-				</label>
-				<details>
-					<summary>Advanced Dev Fallback</summary>
-					<div style={{ display: "grid", gap: 12, marginTop: 12 }}>
-						<p style={{ color: "#555", margin: 0 }}>
-							Only use this token field when debugging frontend auth issues. The
-							normal happy path should use Login with Dex.
-						</p>
-						<label>
-							<div>Dev Bearer Token Placeholder</div>
-							<input
+		);
+	}
+
+	function renderSettingsWorkspace() {
+		return (
+			<section className="amagi-route-stack">
+				<Card
+					title="Extension settings"
+					actions={
+						<>
+							<Button onClick={() => void handleLogin()} type="button">
+								Login with Dex
+							</Button>
+							<Button onClick={() => void handleClearAuth()} type="button">
+								Clear Auth
+							</Button>
+						</>
+					}
+				>
+					<div className="grid gap-2">
+						<strong>Auth Status: {authState.status}</strong>
+						<span className="text-sm text-muted-foreground">
+							{authState.message}
+						</span>
+						{authState.displayName ? (
+							<span>{authState.displayName}</span>
+						) : null}
+						{authState.subject ? (
+							<code className="text-xs">{authState.subject}</code>
+						) : null}
+					</div>
+				</Card>
+				<Card title="Connection">
+					<form
+						className="grid gap-4"
+						onSubmit={(event) => {
+							event.preventDefault();
+							void saveOptions();
+						}}
+					>
+						<Field label="API Base URL">
+							<Input
 								onChange={(event) =>
 									setConfig((current) => ({
 										...current,
-										devBearerToken: event.currentTarget.value,
+										apiBaseUrl: event.currentTarget.value,
 									}))
 								}
-								style={{ width: "100%" }}
-								value={config.devBearerToken}
+								value={config.apiBaseUrl}
 							/>
-						</label>
-					</div>
-				</details>
-				<button style={{ width: 180, padding: 10 }} type="submit">
-					Save Options
-				</button>
-			</form>
-			<p style={{ color: "#666", marginTop: 16 }}>{status}</p>
-		</main>
-	);
+						</Field>
+						<Field label="OIDC Source">
+							<Input
+								onChange={(event) =>
+									setConfig((current) => ({
+										...current,
+										oidcSource: event.currentTarget.value,
+									}))
+								}
+								value={config.oidcSource}
+							/>
+						</Field>
+						<details className="advanced-fallback">
+							<summary>Advanced Dev Fallback</summary>
+							<div className="mt-3 grid gap-3">
+								<p className="m-0 text-sm text-muted-foreground">
+									Only use this token field when debugging frontend auth issues.
+									The normal happy path should use Login with Dex.
+								</p>
+								<Field label="Dev Bearer Token Placeholder">
+									<Input
+										onChange={(event) =>
+											setConfig((current) => ({
+												...current,
+												devBearerToken: event.currentTarget.value,
+											}))
+										}
+										value={config.devBearerToken}
+									/>
+								</Field>
+							</div>
+						</details>
+						<div className="flex flex-wrap items-center gap-3">
+							<Button type="submit">Save Options</Button>
+							<span className="text-sm text-muted-foreground">{status}</span>
+						</div>
+					</form>
+				</Card>
+			</section>
+		);
+	}
 
 	async function saveOptions() {
-		try {
-			await saveBrowserExtensionConfig(browser, config);
-			const nextAuthState = await loadExtensionAuthState(browser);
-			setAuthState(nextAuthState);
-			setStatus("Saved local extension config.");
-			await refreshBookmarks(config);
-		} catch (error: unknown) {
-			setStatus(error instanceof Error ? error.message : String(error));
-			setBookmarkState("error");
-		}
+		await saveOptionsMutation.mutateAsync();
 	}
 
 	async function handleLogin() {
-		try {
-			await startExtensionLogin(browser);
-			setStatus("Opened the extension login flow in a new tab.");
-		} catch (error: unknown) {
-			setStatus(error instanceof Error ? error.message : String(error));
-		}
+		await loginMutation.mutateAsync();
 	}
 
 	async function handleClearAuth() {
-		try {
-			await clearExtensionAuth(browser);
-			setAuthState(await loadExtensionAuthState(browser));
-			setStatus("Cleared local extension auth state.");
-			setBookmarkTree(null);
-			setSelectedBookmarkNodeId(null);
-			setBookmarkState("empty");
-		} catch (error: unknown) {
-			setStatus(error instanceof Error ? error.message : String(error));
-		}
+		await clearAuthMutation.mutateAsync();
 	}
 
-	async function refreshBookmarks(nextConfig: ExtensionConfig) {
-		const validatedConfig = validateExtensionConfig(nextConfig);
-		if (!validatedConfig.isValid) {
-			setBookmarkState("error");
-			setBookmarkMessage(validatedConfig.message);
-			return;
-		}
-
-		setBookmarkState("loading");
-		setBookmarkMessage("Loading amagi bookmarks...");
-		try {
-			const authorizationHeader = await resolveExtensionAuthorizationHeader(
-				browser,
-				validatedConfig.config,
-			);
-			if (!authorizationHeader) {
-				setBookmarkTree(null);
-				setSelectedBookmarkNodeId(null);
-				setBookmarkState("empty");
-				setBookmarkMessage(
-					"Log in or configure the advanced dev bearer fallback to load amagi bookmarks.",
-				);
-				return;
-			}
-			const tree = await loadExtensionBookmarkTree(
-				validatedConfig.config,
-				authorizationHeader,
-			);
-			setBookmarkTree(tree);
-			setSelectedBookmarkNodeId(tree?.nodes[0]?.id ?? null);
-			setBookmarkState(tree ? "ready" : "empty");
-			setBookmarkMessage(
-				tree
-					? `Loaded bookmark library ${tree.library.name}.`
-					: "No normal bookmark library is available.",
-			);
-		} catch (error: unknown) {
-			setBookmarkState("error");
-			setBookmarkMessage(
-				error instanceof Error ? error.message : String(error),
-			);
-		}
+	async function refreshBookmarks() {
+		await queryClient.invalidateQueries({
+			queryKey: extensionQueryKeys.bookmarkTreeRoot(),
+		});
 	}
 
 	async function refreshNativeBookmarkTargets() {
-		setBrowserTargetState("loading");
-		setBrowserTargetMessage("Loading native browser bookmark folders...");
-		try {
-			const targets = await discoverBrowserBookmarkTargets(browser);
-			setBrowserTargets(targets);
-			setBrowserTargetState("ready");
-			setBrowserTargetMessage(
-				targets.length > 0
-					? `Loaded ${targets.length} native browser bookmark target(s).`
-					: "No native browser bookmark folders are available.",
-			);
-		} catch (error: unknown) {
-			setBrowserTargets([]);
-			setBrowserTargetState("error");
-			setBrowserTargetMessage(toNativeTransferErrorMessage(error));
+		await queryClient.invalidateQueries({
+			queryKey: extensionQueryKeys.nativeTargets(),
+		});
+	}
+
+	async function createBookmarkNode(input: BookmarkCreateNodeInput) {
+		if (!bookmarkTree) {
+			return;
 		}
+		const node = await bookmarkMutation.mutateAsync({
+			path: `/api/v1/dashboard/libraries/${bookmarkTree.library.id}/nodes`,
+			init: {
+				method: "POST",
+				body: JSON.stringify(input),
+			},
+		});
+		setStatus(`Created bookmark node ${node.title}.`);
+	}
+
+	async function updateBookmarkNode(
+		nodeId: string,
+		input: BookmarkUpdateNodeInput,
+	) {
+		const node = await bookmarkMutation.mutateAsync({
+			path: `/api/v1/dashboard/nodes/${nodeId}`,
+			init: {
+				method: "PATCH",
+				body: JSON.stringify(input),
+			},
+		});
+		setStatus(`Updated bookmark node ${node.title}.`);
+	}
+
+	async function moveBookmarkNode(
+		nodeId: string,
+		input: BookmarkMoveNodeInput,
+	) {
+		const node = await bookmarkMutation.mutateAsync({
+			path: `/api/v1/dashboard/nodes/${nodeId}/move`,
+			init: {
+				method: "POST",
+				body: JSON.stringify(input),
+			},
+		});
+		setStatus(`Moved bookmark node ${node.title}.`);
+	}
+
+	async function deleteBookmarkNode(nodeId: string, recursive: boolean) {
+		const node = await bookmarkMutation.mutateAsync({
+			path: `/api/v1/dashboard/nodes/${nodeId}/delete`,
+			init: {
+				method: "POST",
+				body: JSON.stringify({ recursive }),
+			},
+		});
+		setStatus(`Deleted bookmark node ${node.title}.`);
+	}
+
+	async function restoreBookmarkNode(nodeId: string) {
+		const node = await bookmarkMutation.mutateAsync({
+			path: `/api/v1/dashboard/nodes/${nodeId}/restore`,
+			init: {
+				method: "POST",
+				body: JSON.stringify({}),
+			},
+		});
+		setStatus(`Restored bookmark node ${node.title}.`);
+	}
+
+	async function requestBookmarkMutation<T>(path: string, init: RequestInit) {
+		const authorizationHeader = await resolveExtensionAuthorizationHeader(
+			browser,
+			config,
+		);
+		if (!authorizationHeader || !bookmarkTree) {
+			throw new Error("Load a dashboard library before editing bookmarks.");
+		}
+		return requestDashboard<T>(config, authorizationHeader, path, fetch, init);
 	}
 
 	async function previewHtmlImport(
@@ -362,9 +555,14 @@ export function OptionsApp() {
 				body: JSON.stringify({ previewId, confirm: true }),
 			},
 		);
-		setBookmarkTree(applied);
+		queryClient.setQueryData<ExtensionBookmarkTreeQueryData>(
+			extensionQueryKeys.bookmarkTree(config),
+			{
+				message: `Loaded bookmark library ${applied.library.name}.`,
+				tree: applied,
+			},
+		);
 		setSelectedBookmarkNodeId(applied.nodes[0]?.id ?? null);
-		setBookmarkState(applied.nodes.length === 0 ? "empty" : "ready");
 		return applied;
 	}
 
@@ -514,6 +712,41 @@ interface PendingAmagiToBrowserTransfer {
 	selector: BookmarkTransferSelector;
 	nodes: BookmarkTransferNode[];
 	summary: BookmarkTransferSummary;
+}
+
+interface BookmarkDashboardMutation {
+	init: RequestInit;
+	path: string;
+}
+
+function resolveBookmarkState(query: {
+	data?: { tree: BookmarkTreeViewModel | null };
+	error: Error | null;
+	isError: boolean;
+	isLoading: boolean;
+}): "empty" | "error" | "loading" | "ready" {
+	if (query.isLoading) {
+		return "loading";
+	}
+	if (query.isError) {
+		return "error";
+	}
+	return query.data?.tree ? "ready" : "empty";
+}
+
+function resolveBookmarkMessage(query: {
+	data?: { message: string };
+	error: Error | null;
+	isError: boolean;
+	isLoading: boolean;
+}) {
+	if (query.isLoading) {
+		return "Loading amagi bookmarks...";
+	}
+	if (query.isError) {
+		return query.error?.message ?? "Unable to load amagi bookmarks.";
+	}
+	return query.data?.message ?? "Log in before editing cloud bookmarks.";
 }
 
 export function NativeBookmarkTransferPanel({
@@ -752,11 +985,9 @@ export function NativeBookmarkTransferPanel({
 		<section
 			aria-label="Native browser bookmark transfer"
 			style={{
-				border: "1px solid #d6dde8",
+				border: "1px solid var(--border)",
 				borderRadius: 8,
 				padding: 16,
-				marginTop: 20,
-				marginBottom: 20,
 				display: "grid",
 				gap: 14,
 			}}
@@ -766,84 +997,90 @@ export function NativeBookmarkTransferPanel({
 			>
 				<div>
 					<h2 style={{ fontSize: 18, margin: 0 }}>Native bookmark transfer</h2>
-					<p style={{ color: "#555", margin: "4px 0 0" }}>
+					<p
+						style={{
+							color: "var(--muted-foreground)",
+							margin: "4px 0 0",
+						}}
+					>
 						{browserTargetMessage}
 					</p>
 				</div>
-				<button onClick={onRefreshTargets} type="button">
+				<Button onClick={onRefreshTargets} type="button">
 					Refresh folders
-				</button>
+				</Button>
 			</header>
 			{browserTargetState === "error" ? (
 				<p
 					role="alert"
 					style={{
-						border: "1px solid #f4b4b4",
-						background: "#fff1f1",
-						color: "#8a1f1f",
+						border: "1px solid oklch(0.577 0.245 27.325 / 26%)",
+						background: "oklch(0.577 0.245 27.325 / 8%)",
+						color: "var(--destructive)",
 						padding: 10,
 					}}
 				>
 					{browserTargetMessage}
 				</p>
 			) : null}
-			<div style={{ display: "grid", gap: 12, gridTemplateColumns: "1fr 1fr" }}>
+			<div className="amagi-grid-2" style={{ alignItems: "start" }}>
 				<div
-					style={{ border: "1px solid #e1e5ec", borderRadius: 8, padding: 12 }}
+					style={{
+						border: "1px solid var(--border)",
+						borderRadius: "var(--radius-md)",
+						padding: 12,
+					}}
 				>
 					<h3 style={{ marginTop: 0 }}>Browser -&gt; amagi</h3>
-					<label>
+					<div>
 						<div>Browser source folder</div>
-						<select
-							value={browserSourceId}
-							onChange={(event) =>
-								updateBrowserSourceId(event.currentTarget.value)
-							}
-						>
-							{readableTargets.map((target) => (
-								<option key={target.id} value={target.id}>
-									{target.path} [{target.rootKind}]
-								</option>
-							))}
-						</select>
-					</label>
-					<label>
+						<SelectControl
+							disabled={readableTargets.length === 0 || isBusy}
+							value={browserSourceId || undefined}
+							onValueChange={updateBrowserSourceId}
+							placeholder="No readable folder"
+							options={readableTargets.map((target) => ({
+								value: target.id,
+								label: `${target.path} [${target.rootKind}]`,
+							}))}
+						/>
+					</div>
+					<div>
 						<div>Amagi target folder</div>
-						<select
-							value={amagiTargetId}
-							onChange={(event) =>
-								updateAmagiTargetId(event.currentTarget.value)
-							}
-						>
-							{folders.map((folder) => (
-								<option key={folder.id} value={folder.id}>
-									{folder.title || folder.id}
-								</option>
-							))}
-						</select>
-					</label>
-					<label>
+						<SelectControl
+							disabled={folders.length === 0 || isBusy}
+							value={amagiTargetId || undefined}
+							onValueChange={updateAmagiTargetId}
+							placeholder="No amagi folder"
+							options={folders.map((folder) => ({
+								value: folder.id,
+								label: folder.title || folder.id,
+							}))}
+						/>
+					</div>
+					<div>
 						<div>Mode</div>
-						<select
+						<SelectControl
 							value={browserToAmagiMode}
-							onChange={(event) =>
+							onValueChange={(mode) =>
 								updateBrowserToAmagiMode(
-									event.currentTarget.value as
-										| "merge_import"
-										| "overwrite_import",
+									mode as "merge_import" | "overwrite_import",
 								)
 							}
-						>
-							<option value={BookmarkTransferMode.MergeImport}>
-								merge_import
-							</option>
-							<option value={BookmarkTransferMode.OverwriteImport}>
-								overwrite_import
-							</option>
-						</select>
-					</label>
+							options={[
+								{
+									value: BookmarkTransferMode.MergeImport,
+									label: "merge_import",
+								},
+								{
+									value: BookmarkTransferMode.OverwriteImport,
+									label: "overwrite_import",
+								},
+							]}
+						/>
+					</div>
 					<div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-						<button
+						<Button
 							disabled={!browserSourceId || !amagiTargetId || isBusy}
 							onClick={() => void previewBrowserToAmagi()}
 							type="button"
@@ -851,8 +1088,8 @@ export function NativeBookmarkTransferPanel({
 							{activeTransfer === "browser-preview"
 								? "Previewing transfer..."
 								: "Preview transfer"}
-						</button>
-						<button
+						</Button>
+						<Button
 							disabled={!browserToAmagiPreview || isBusy}
 							onClick={() => void applyBrowserToAmagi()}
 							type="button"
@@ -860,66 +1097,69 @@ export function NativeBookmarkTransferPanel({
 							{activeTransfer === "browser-apply"
 								? "Applying transfer..."
 								: "Apply transfer"}
-						</button>
+						</Button>
 					</div>
 					{browserToAmagiPreview ? (
 						<TransferSummaryView summary={browserToAmagiPreview.summary} />
 					) : null}
 				</div>
 				<div
-					style={{ border: "1px solid #e1e5ec", borderRadius: 8, padding: 12 }}
+					style={{
+						border: "1px solid var(--border)",
+						borderRadius: "var(--radius-md)",
+						padding: 12,
+					}}
 				>
 					<h3 style={{ marginTop: 0 }}>Amagi -&gt; browser</h3>
-					<label>
+					<div>
 						<div>Amagi source root</div>
-						<select
-							value={amagiRootId}
-							onChange={(event) => updateAmagiRootId(event.currentTarget.value)}
-						>
-							{sourceNodes.map((node) => (
-								<option key={node.id} value={node.id}>
-									{node.title || node.id}
-								</option>
-							))}
-						</select>
-					</label>
-					<label>
+						<SelectControl
+							disabled={sourceNodes.length === 0 || isBusy}
+							value={amagiRootId || undefined}
+							onValueChange={updateAmagiRootId}
+							placeholder="No amagi source"
+							options={sourceNodes.map((node) => ({
+								value: node.id,
+								label: node.title || node.id,
+							}))}
+						/>
+					</div>
+					<div>
 						<div>Browser target folder</div>
-						<select
-							value={browserTargetId}
-							onChange={(event) =>
-								updateBrowserTargetId(event.currentTarget.value)
-							}
-						>
-							{writableTargets.map((target) => (
-								<option key={target.id} value={target.id}>
-									{target.path} [{target.rootKind}]
-								</option>
-							))}
-						</select>
-					</label>
-					<label>
+						<SelectControl
+							disabled={writableTargets.length === 0 || isBusy}
+							value={browserTargetId || undefined}
+							onValueChange={updateBrowserTargetId}
+							placeholder="No writable folder"
+							options={writableTargets.map((target) => ({
+								value: target.id,
+								label: `${target.path} [${target.rootKind}]`,
+							}))}
+						/>
+					</div>
+					<div>
 						<div>Mode</div>
-						<select
+						<SelectControl
 							value={amagiToBrowserMode}
-							onChange={(event) =>
+							onValueChange={(mode) =>
 								updateAmagiToBrowserMode(
-									event.currentTarget.value as
-										| "merge_export"
-										| "overwrite_export",
+									mode as "merge_export" | "overwrite_export",
 								)
 							}
-						>
-							<option value={BookmarkTransferMode.MergeExport}>
-								merge_export
-							</option>
-							<option value={BookmarkTransferMode.OverwriteExport}>
-								overwrite_export
-							</option>
-						</select>
-					</label>
+							options={[
+								{
+									value: BookmarkTransferMode.MergeExport,
+									label: "merge_export",
+								},
+								{
+									value: BookmarkTransferMode.OverwriteExport,
+									label: "overwrite_export",
+								},
+							]}
+						/>
+					</div>
 					<div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-						<button
+						<Button
 							disabled={!amagiRootId || !browserTargetId || isBusy}
 							onClick={() => void previewAmagiToBrowser()}
 							type="button"
@@ -927,8 +1167,8 @@ export function NativeBookmarkTransferPanel({
 							{activeTransfer === "amagi-preview"
 								? "Previewing transfer..."
 								: "Preview transfer"}
-						</button>
-						<button
+						</Button>
+						<Button
 							disabled={!amagiToBrowserPreview || isBusy}
 							onClick={() => void applyAmagiToBrowser()}
 							type="button"
@@ -936,7 +1176,7 @@ export function NativeBookmarkTransferPanel({
 							{activeTransfer === "amagi-apply"
 								? "Applying transfer..."
 								: "Apply transfer"}
-						</button>
+						</Button>
 					</div>
 					{amagiToBrowserPreview ? (
 						<TransferSummaryView summary={amagiToBrowserPreview.summary} />
@@ -944,28 +1184,28 @@ export function NativeBookmarkTransferPanel({
 				</div>
 			</div>
 			<div style={{ display: "grid", gap: 8 }}>
-				<label>
+				<div className="field-control">
 					<div>Exclude paths</div>
-					<textarea
+					<Textarea
 						onChange={(event) => updateExcludePaths(event.currentTarget.value)}
 						placeholder="Bookmarks Toolbar/work"
 						value={excludePaths}
 					/>
-				</label>
-				<label>
+				</div>
+				<div className="field-control">
 					<div>Exclude titles</div>
-					<textarea
+					<Textarea
 						onChange={(event) => updateExcludeTitles(event.currentTarget.value)}
 						placeholder="work"
 						value={excludeTitles}
 					/>
-				</label>
+				</div>
 			</div>
 			{message ? (
-				<p style={{ color: "#335c27", margin: 0 }}>{message}</p>
+				<p className="m-0 text-sm text-muted-foreground">{message}</p>
 			) : null}
 			{error ? (
-				<p role="alert" style={{ color: "#8a1f1f", margin: 0 }}>
+				<p role="alert" className="m-0 text-sm text-destructive">
 					{error}
 				</p>
 			) : null}
@@ -1064,6 +1304,54 @@ interface DashboardBookmarkNodeView {
 interface DashboardLibraryTreeView {
 	library: DashboardLibraryView;
 	nodes: DashboardBookmarkNodeView[];
+}
+
+export interface ExtensionBookmarkTreeQueryResult {
+	message: string;
+	state: "loading" | "empty" | "error" | "ready";
+	tree: BookmarkTreeViewModel | null;
+}
+
+export function extensionBookmarkTreeQueryKey(
+	config: ExtensionConfig,
+	authState: ExtensionAuthState,
+) {
+	return [
+		"extension",
+		"bookmark-tree",
+		config.apiBaseUrl,
+		config.oidcSource,
+		config.devBearerToken,
+		authState.status,
+		authState.usesDevBearerFallback,
+	] as const;
+}
+
+export async function loadExtensionBookmarkTreeQuery(
+	config: ExtensionConfig,
+	authorizationHeader: string | null,
+	unauthenticatedMessage: string,
+	fetchImpl: typeof fetch = fetch,
+): Promise<ExtensionBookmarkTreeQueryResult> {
+	if (!authorizationHeader) {
+		return {
+			message: unauthenticatedMessage,
+			state: "empty",
+			tree: null,
+		};
+	}
+	const tree = await loadExtensionBookmarkTree(
+		config,
+		authorizationHeader,
+		fetchImpl,
+	);
+	return {
+		message: tree
+			? `Loaded bookmark library ${tree.library.name}.`
+			: "No normal bookmark library is available.",
+		state: tree ? "ready" : "empty",
+		tree,
+	};
 }
 
 export async function loadExtensionBookmarkTree(

@@ -124,7 +124,7 @@ Iter15 之后的 adapter 主线增加以下要求：
 - 支持按浏览器原生 folder id / path 选择同步源与目标子树，不默认整棵树同步。
 - Chromium / Firefox 的书签工具栏、其他书签、移动设备书签等特殊 root 名称必须通过 adapter 层归一化为稳定 selector，UI 只展示本地化友好名称。
 - extension 侧支持覆盖导入、覆盖导出、合并导入、合并导出四种手动模式，并把同层级去重、排除子树、preview/apply 状态交给共享 sync-client 语义处理。
-- extension options 与 Dashboard 都支持 bookmark HTML import/export；popup 不承载 HTML 文件读写。Safari 首阶段只承诺 HTML 文件桥接，不承诺原生书签树完整读写。
+- extension popup / options / side panel 与 Dashboard 都应支持 bookmark HTML import/export 的用户入口；popup 是紧凑 SPA，不是 lite 入口。若浏览器文件选择、权限或空间限制使某个流程无法在 popup 内完整完成，popup 必须提供同一 route/context 的 options 或 side panel 继续路径，而不是把功能永久藏到 options。
 - `packages/amagi-sync-client` 维护统一 transfer mode 与 selector/exclusion types，extension adapter 后续原生树模式应复用这些类型。
 - `apps/extension-web` 可以承载 popup/options/side panel 容器，但同步模式、dedupe 与 HTML tree 解析/序列化逻辑必须下沉到共享 package。
 - Iter17 起 `packages/amagi-webext` 暴露 native root/folder discovery、selected subtree load、browser target preview/apply；Chrome / Firefox 的 toolbar、other/unfiled、mobile、root 与普通 folder 会归一化为 `BrowserBookmarkTargetView`。缺少 `browser.bookmarks` API 或不可写 root target 时返回 typed error。
@@ -175,7 +175,7 @@ WXT 只用于：
 - manifest 不引入 `<all_urls>`
 - 本轮默认 host permission 只允许 `http://localhost/*` 与 `http://127.0.0.1/*`
 - options 保存与 background sync 前都要校验 `apiBaseUrl` 与 `oidcSource`
-- popup 提供 Login / Clear Auth / Preview Manual Sync / Apply Manual Sync；options 作为 extension auth 主入口并显示 token-set 状态
+- popup 是 extension 的主操作面，提供登录/清理认证、云端书签 CRUD、搜索、manual sync preview/apply、HTML import/export 与 native browser tree transfer 的主要入口；options 主要承载连接设置、权限、调试、长表单和高级配置，并与 popup/side panel 复用同一套 routes 与 feature components
 - background manual sync 优先从 shared auth helper 读取 authorization header；`devBearerToken` 只保留为 advanced fallback
 - 生产自托管 HTTPS host 与 optional permissions 仍留作后续项
 - WXT dev runner 应将浏览器 profile 持久化到 `temp/chrome-user-data` 与 `temp/firefox-user-data`，保证本地 extension options 和测试书签树在 `just dev` 重启后不被清空。这些目录只属于本地开发，已被 git 忽略。
@@ -319,6 +319,8 @@ Iter9 已完成从 `packages/browser-adapter-chromium` 过渡到 `packages/amagi
 - background/popup/options/side panel 的宿主装配
 - 构建、打包、跨浏览器输出
 - 注入共享 UI shell 与调用共享包
+
+popup、options 与 side panel 不是三套产品。它们应复用同一 Router / Query / DB / Form / Table / Jotai / RxJS providers 与 feature modules，只按容器宽度、权限和浏览器 capability 改变默认 route、navigation 与布局密度。popup 必须能完成绝大多数 amagi extension 用户路径；options 不是普通功能的唯一操作面。
 
 不要在这一层直接沉淀：
 

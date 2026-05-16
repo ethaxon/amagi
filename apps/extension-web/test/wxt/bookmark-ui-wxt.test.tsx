@@ -3,7 +3,8 @@ import { JSDOM } from "jsdom";
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fakeBrowser } from "wxt/testing/fake-browser";
 
 import {
 	loadExtensionBookmarkTree,
@@ -11,16 +12,32 @@ import {
 	requestDashboard,
 	toNativeTransferErrorMessage,
 } from "../../src/ui/options";
+import {
+	createPopupCreateBookmarkMutation,
+	createPopupDeleteBookmarkMutation,
+	createPopupMoveBookmarkMutation,
+	createPopupRestoreBookmarkMutation,
+	createPopupUpdateBookmarkMutation,
+} from "../../src/ui/popup";
+import { extensionShellRoutes } from "../../src/ui/routes";
+import { extensionRuntimeEvents$ } from "../../src/ui/runtime-streams";
+import { SidePanelApp } from "../../src/ui/sidepanel";
 
 let mountedRoot: Root | null = null;
 let dom: JSDOM | null = null;
 
 describe("extension bookmark UI shell", () => {
+	beforeEach(() => {
+		fakeBrowser.reset();
+		vi.restoreAllMocks();
+	});
+
 	afterEach(() => {
 		mountedRoot?.unmount();
 		mountedRoot = null;
 		dom?.window.close();
 		dom = null;
+		vi.restoreAllMocks();
 	});
 
 	it("renders the shared bookmark tree in extension-panel read-only layout", () => {
@@ -54,6 +71,42 @@ describe("extension bookmark UI shell", () => {
 		expect(markup).toContain("amagi-bookmark-ui--extension-panel");
 		expect(markup).toContain("Extension");
 		expect(markup).not.toContain("Review delete");
+	});
+
+	it("keeps popup and options surfaces in the shared extension route model", () => {
+		expect(extensionShellRoutes.map((route) => route.id)).toEqual([
+			"libraries",
+			"search",
+			"sync",
+			"transfers",
+			"native-transfer",
+			"settings",
+		]);
+		expect(
+			extensionShellRoutes.find((route) => route.id === "native-transfer"),
+		).toMatchObject({
+			label: "Native",
+		});
+	});
+
+	it("renders the side panel with the full options workspace", () => {
+		const markup = renderToStaticMarkup(<SidePanelApp />);
+		expect(markup).toContain("Amagi Extension Options");
+		expect(markup).toContain("Extension settings");
+		expect(markup).toContain("Native");
+	});
+
+	it("exposes an RxJS boundary for runtime events", () => {
+		const events: string[] = [];
+		const subscription = extensionRuntimeEvents$.subscribe((event) => {
+			events.push(event.type);
+		});
+		extensionRuntimeEvents$.next({
+			type: "manual-sync:failed",
+			error: "network unavailable",
+		});
+		subscription.unsubscribe();
+		expect(events).toEqual(["manual-sync:failed"]);
 	});
 
 	it("loads the first normal Dashboard bookmark tree with bearer auth", async () => {
@@ -119,6 +172,65 @@ describe("extension bookmark UI shell", () => {
 		]);
 	});
 
+	it("maps popup cloud bookmark CRUD actions to Dashboard API requests", () => {
+		expect(
+			normalizeMutation(
+				createPopupCreateBookmarkMutation("library", {
+					parentId: "root",
+					nodeType: "bookmark",
+					title: "Created from popup",
+					url: "https://created.example",
+				}),
+			),
+		).toEqual({
+			method: "POST",
+			path: "/api/v1/dashboard/libraries/library/nodes",
+			body: {
+				parentId: "root",
+				nodeType: "bookmark",
+				title: "Created from popup",
+				url: "https://created.example",
+			},
+		});
+		expect(
+			normalizeMutation(
+				createPopupUpdateBookmarkMutation("node", {
+					title: "Updated",
+					sortKey: "updated",
+					url: "https://updated.example",
+				}),
+			),
+		).toMatchObject({
+			method: "PATCH",
+			path: "/api/v1/dashboard/nodes/node",
+		});
+		expect(
+			normalizeMutation(
+				createPopupMoveBookmarkMutation("node", {
+					parentId: "root",
+					sortKey: "moved",
+				}),
+			),
+		).toMatchObject({
+			method: "POST",
+			path: "/api/v1/dashboard/nodes/node/move",
+		});
+		expect(
+			normalizeMutation(createPopupDeleteBookmarkMutation("node", true)),
+		).toEqual({
+			method: "POST",
+			path: "/api/v1/dashboard/nodes/node/delete",
+			body: { recursive: true },
+		});
+		expect(
+			normalizeMutation(createPopupRestoreBookmarkMutation("node")),
+		).toEqual({
+			method: "POST",
+			path: "/api/v1/dashboard/nodes/node/restore",
+			body: {},
+		});
+	});
+
 	it("sends HTML export request payloads from options helpers", async () => {
 		const calls: Array<{ url: string; method?: string; body?: unknown }> = [];
 		const fetchImpl: typeof fetch = async (input, init) => {
@@ -176,6 +288,93 @@ describe("extension bookmark UI shell", () => {
 		]);
 	});
 
+	it("sends popup cloud bookmark CRUD requests through Dashboard API mutations", async () => {
+		const calls: Array<{ url: string; method?: string; body?: unknown }> = [];
+		const fetchImpl: typeof fetch = async (input, init) => {
+			calls.push({
+				url: String(input),
+				method: init?.method,
+				body: init?.body ? JSON.parse(String(init.body)) : undefined,
+			});
+			return jsonResponse({
+				id: "bookmark",
+				libraryId: "library",
+				parentId: "root",
+				nodeType: "bookmark",
+				title: "Example",
+				sortKey: "a",
+				url: "https://example.com",
+				urlNormalized: "https://example.com",
+				isDeleted: false,
+			});
+		};
+		const config = {
+			apiBaseUrl: "http://127.0.0.1:7800",
+			oidcSource: "default",
+			devBearerToken: "",
+		};
+		const mutations = [
+			createPopupCreateBookmarkMutation("library", {
+				parentId: "root",
+				nodeType: "bookmark",
+				title: "Example",
+				url: "https://example.com",
+			}),
+			createPopupUpdateBookmarkMutation("bookmark", {
+				title: "Updated",
+			}),
+			createPopupMoveBookmarkMutation("bookmark", {
+				parentId: "folder",
+				sortKey: "b",
+			}),
+			createPopupDeleteBookmarkMutation("bookmark", true),
+			createPopupRestoreBookmarkMutation("bookmark"),
+		];
+
+		for (const mutation of mutations) {
+			await requestDashboard(
+				config,
+				"Bearer test-token",
+				mutation.path,
+				fetchImpl,
+				mutation.init,
+			);
+		}
+
+		expect(calls).toEqual([
+			{
+				url: "http://127.0.0.1:7800/api/v1/dashboard/libraries/library/nodes",
+				method: "POST",
+				body: {
+					parentId: "root",
+					nodeType: "bookmark",
+					title: "Example",
+					url: "https://example.com",
+				},
+			},
+			{
+				url: "http://127.0.0.1:7800/api/v1/dashboard/nodes/bookmark",
+				method: "PATCH",
+				body: { title: "Updated" },
+			},
+			{
+				url: "http://127.0.0.1:7800/api/v1/dashboard/nodes/bookmark/move",
+				method: "POST",
+				body: { parentId: "folder", sortKey: "b" },
+			},
+			{
+				url: "http://127.0.0.1:7800/api/v1/dashboard/nodes/bookmark/delete",
+				method: "POST",
+				body: { recursive: true },
+			},
+			{
+				url: "http://127.0.0.1:7800/api/v1/dashboard/nodes/bookmark/restore",
+				method: "POST",
+				body: {},
+			},
+		]);
+	});
+
 	it("renders native transfer controls and keeps extension tree CRUD read-only", () => {
 		const markup = renderToStaticMarkup(
 			<NativeBookmarkTransferPanel
@@ -208,8 +407,9 @@ describe("extension bookmark UI shell", () => {
 		expect(markup).toContain("Native bookmark transfer");
 		expect(markup).toContain("Browser -&gt; amagi");
 		expect(markup).toContain("Amagi -&gt; browser");
-		expect(markup).toContain("merge_import");
-		expect(markup).toContain("overwrite_export");
+		expect(markup).toContain("Browser source folder");
+		expect(markup).toContain("Browser target folder");
+		expect(markup).toContain('role="combobox"');
 		expect(markup).not.toContain("Review delete");
 	});
 
@@ -482,6 +682,14 @@ function emptyTransferSummary() {
 		duplicatesMerged: 0,
 		excludedSubtrees: 0,
 		warnings: [],
+	};
+}
+
+function normalizeMutation(input: { init: RequestInit; path: string }) {
+	return {
+		path: input.path,
+		method: input.init.method,
+		body: input.init.body ? JSON.parse(String(input.init.body)) : undefined,
 	};
 }
 

@@ -205,7 +205,10 @@ export async function loadExtensionAuthState(
 			browser,
 			validatedConfig.config,
 		);
-		const snapshot = await authClient.ensureReady();
+		const bootstrapLocation = getExtensionAuthBootstrapLocation();
+		const snapshot = await authClient.ensureReady(
+			bootstrapLocation ? { location: bootstrapLocation } : undefined,
+		);
 		const authorizationHeader = authClient.authorizationHeader();
 		const usesDevBearerFallback =
 			validatedConfig.config.devBearerToken.length > 0;
@@ -241,6 +244,23 @@ export async function loadExtensionAuthState(
 			usesDevBearerFallback: validatedConfig.config.devBearerToken.length > 0,
 		};
 	}
+}
+
+function getExtensionAuthBootstrapLocation():
+	| Pick<Location, "href" | "hash">
+	| undefined {
+	if (
+		typeof globalThis.location?.href !== "string" ||
+		typeof globalThis.location.hash !== "string" ||
+		!globalThis.location.hash.startsWith("#/")
+	) {
+		return undefined;
+	}
+
+	return {
+		href: globalThis.location.href.split("#")[0] ?? globalThis.location.href,
+		hash: "",
+	};
 }
 
 export async function startExtensionLogin(
@@ -359,7 +379,10 @@ async function resolveManualSyncAuthorizationHeader(
 	config: ExtensionConfig,
 ) {
 	const authClient = createExtensionAuthClient(browser, config);
-	const snapshot = await authClient.ensureReady();
+	const bootstrapLocation = getExtensionAuthBootstrapLocation();
+	const snapshot = await authClient.ensureReady(
+		bootstrapLocation ? { location: bootstrapLocation } : undefined,
+	);
 	const authorizationHeader = authClient.authorizationHeader();
 	if (snapshot && authorizationHeader) {
 		await authClient.loadBoundUserInfo();

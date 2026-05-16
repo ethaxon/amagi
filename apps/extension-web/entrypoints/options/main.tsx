@@ -1,9 +1,20 @@
+import { RouterProvider } from "@tanstack/react-router";
 import { createRoot } from "react-dom/client";
 
-import { OptionsApp } from "../../src/ui/options";
+import { ExtensionProviders } from "../../src/ui/providers";
+import { createExtensionRouter } from "../../src/ui/router";
+import "../../../../packages/amagi-bookmark-ui/src/styles.css";
 
 const rootNode = document.getElementById("root");
+const router = createExtensionRouter({
+	defaultRouteId: "settings",
+	surface: "options",
+});
 
 if (rootNode) {
-	createRoot(rootNode).render(<OptionsApp />);
+	createRoot(rootNode).render(
+		<ExtensionProviders>
+			<RouterProvider router={router} />
+		</ExtensionProviders>,
+	);
 }

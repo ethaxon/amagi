@@ -319,9 +319,11 @@ amagi auth 模块仍然拥有应用侧职责：`/api/auth/token-set/oidc/source/
 ### 前端
 
 - Vite（rolldown）
-- React
-- TanStack Router / Query / Table / Virtual（有 tanstack 家族可以使用的尽量就使用 tanstack 方案）
-- shadcn/ui
+- React 19+，优先使用 Suspense / concurrent-friendly 数据边界，不用大量 `useEffect` 模拟数据获取与应用状态同步
+- TanStack Router / Query / Form / Table / DB / Virtual（有 TanStack 家族可以使用的尽量使用 TanStack 方案）
+- Jotai，用于跨组件局部共享 UI 状态与复杂客户端状态；服务端数据缓存不放入 Jotai
+- RxJS，用于复杂异步事件流、extension runtime message stream、browser capability / sync progress stream 等场景；普通请求不要用 RxJS 过度封装
+- shadcn/ui，默认通过 `pnpm dlx shadcn@latest apply --preset bJMSkfGi` 应用项目 preset
 - Tailwind CSS
 - pnpm 不要使用 npm
 - biomejs

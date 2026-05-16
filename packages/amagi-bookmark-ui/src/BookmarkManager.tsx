@@ -1,6 +1,17 @@
 import { useState } from "react";
 
-import { Button, Card, cn, Field, Input, Select } from "./primitives";
+import {
+	Button,
+	Card,
+	cn,
+	Field,
+	Input,
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+} from "./primitives";
 import type {
 	BookmarkCreateNodeInput,
 	BookmarkManagerLayout,
@@ -116,7 +127,7 @@ export function BookmarkManager({
 	const rootClassName = [
 		"amagi-bookmark-ui",
 		`amagi-bookmark-ui--${layout}`,
-		"grid gap-4 text-sm text-slate-900",
+		"grid gap-4 text-sm text-foreground",
 		layoutClass(layout),
 		className,
 	]
@@ -127,7 +138,7 @@ export function BookmarkManager({
 		return (
 			<section className={rootClassName} data-state="loading">
 				<Card title="Bookmarks">
-					<p className="rounded-md border border-slate-200 px-3 py-2 text-slate-600">
+					<p className="rounded-md border border-border px-3 py-2 text-muted-foreground">
 						Loading bookmarks...
 					</p>
 				</Card>
@@ -139,7 +150,7 @@ export function BookmarkManager({
 		return (
 			<section className={rootClassName} data-state="error">
 				<Card title="Bookmarks">
-					<p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-red-700">
+					<p className="rounded-md border border-destructive/25 bg-destructive/10 px-3 py-2 text-destructive">
 						{errorMessage ?? "Bookmarks could not be loaded."}
 					</p>
 					<Button onClick={onRefresh}>Retry</Button>
@@ -152,7 +163,7 @@ export function BookmarkManager({
 		return (
 			<section className={rootClassName} data-state="empty">
 				<Card title="Bookmarks">
-					<p className="rounded-md border border-dashed border-slate-300 px-3 py-2 text-slate-600">
+					<p className="rounded-md border border-dashed border-border px-3 py-2 text-muted-foreground">
 						No bookmark library is available.
 					</p>
 					<Button onClick={onRefresh}>Refresh</Button>
@@ -207,7 +218,7 @@ export function BookmarkManager({
 						onRestoreNode={onRestoreNode}
 					/>
 				) : (
-					<p className="rounded-md border border-slate-200 px-3 py-2 text-slate-600">
+					<p className="rounded-md border border-border px-3 py-2 text-muted-foreground">
 						Select a node.
 					</p>
 				)}
@@ -235,7 +246,7 @@ function CreateNodeForm({
 }) {
 	return (
 		<form
-			className="mt-3 grid gap-2 rounded-md border border-slate-200 p-3"
+			className="mt-3 grid gap-2 rounded-md border border-border p-3"
 			onSubmit={(event) => {
 				event.preventDefault();
 				if (!parentId) {
@@ -253,19 +264,32 @@ function CreateNodeForm({
 			}}
 		>
 			<div className="grid gap-2 md:grid-cols-[9rem_1fr]">
-				<Field label="Type">
+				<Field htmlFor="amagi-create-node-type" label="Type">
 					<Select name="nodeType" defaultValue="bookmark">
-						<option value="bookmark">Bookmark</option>
-						<option value="folder">Folder</option>
-						<option value="separator">Separator</option>
+						<SelectTrigger aria-label="Type" id="amagi-create-node-type">
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							<SelectItem value="bookmark">Bookmark</SelectItem>
+							<SelectItem value="folder">Folder</SelectItem>
+							<SelectItem value="separator">Separator</SelectItem>
+						</SelectContent>
 					</Select>
 				</Field>
-				<Field label="Title">
-					<Input name="title" placeholder="New bookmark" />
+				<Field htmlFor="amagi-create-node-title" label="Title">
+					<Input
+						id="amagi-create-node-title"
+						name="title"
+						placeholder="New bookmark"
+					/>
 				</Field>
 			</div>
-			<Field label="URL">
-				<Input name="url" placeholder="https://example.com" />
+			<Field htmlFor="amagi-create-node-url" label="URL">
+				<Input
+					id="amagi-create-node-url"
+					name="url"
+					placeholder="https://example.com"
+				/>
 			</Field>
 			<Button type="submit" disabled={!parentId}>
 				Create
@@ -289,14 +313,17 @@ function TreeNode({
 	const isSelected = node.id === selectedNodeId;
 	return (
 		<li>
-			<button
+			<Button
 				type="button"
+				variant="ghost"
 				className={cn(
 					"grid w-full grid-cols-[1.5rem_1fr_auto] items-center gap-2 rounded-md border px-2 py-1.5 text-left",
 					isSelected
-						? "border-sky-300 bg-sky-50"
-						: "border-transparent hover:border-slate-200",
-					node.isDeleted ? "text-slate-400 line-through" : "text-slate-900",
+						? "border-border bg-accent text-accent-foreground"
+						: "border-transparent hover:border-border",
+					node.isDeleted
+						? "text-muted-foreground line-through"
+						: "text-foreground",
 				)}
 				style={{ paddingInlineStart: `${0.5 + depth * 0.75}rem` }}
 				onClick={() => onSelectNode?.(node.id)}
@@ -305,8 +332,8 @@ function TreeNode({
 				<span className="truncate">
 					{node.title || defaultTitle(node.nodeType)}
 				</span>
-				<span className="text-xs text-slate-500">{node.nodeType}</span>
-			</button>
+				<span className="text-xs text-muted-foreground">{node.nodeType}</span>
+			</Button>
 			{children.length > 0 ? (
 				<ol className="mt-1 grid gap-1">
 					{children.map((child) => (
@@ -344,9 +371,9 @@ function NodeEditor({
 	const [deleteMode, setDeleteMode] = useState<DeleteMode | null>(null);
 	if (readOnly) {
 		return (
-			<div className="grid gap-2 rounded-md border border-slate-200 p-3">
+			<div className="grid gap-2 rounded-md border border-border p-3">
 				<strong>{node.title || defaultTitle(node.nodeType)}</strong>
-				<span className="text-slate-600">{node.nodeType}</span>
+				<span className="text-muted-foreground">{node.nodeType}</span>
 				{node.url ? <a href={node.url}>{node.url}</a> : null}
 			</div>
 		);
@@ -364,16 +391,28 @@ function NodeEditor({
 					);
 				}}
 			>
-				<Field label="Title">
-					<Input name="title" defaultValue={node.title} />
+				<Field htmlFor={`amagi-node-title-${node.id}`} label="Title">
+					<Input
+						id={`amagi-node-title-${node.id}`}
+						name="title"
+						defaultValue={node.title}
+					/>
 				</Field>
 				{node.nodeType === "bookmark" ? (
-					<Field label="URL">
-						<Input name="url" defaultValue={node.url ?? ""} />
+					<Field htmlFor={`amagi-node-url-${node.id}`} label="URL">
+						<Input
+							id={`amagi-node-url-${node.id}`}
+							name="url"
+							defaultValue={node.url ?? ""}
+						/>
 					</Field>
 				) : null}
-				<Field label="Sort key">
-					<Input name="sortKey" defaultValue={node.sortKey} />
+				<Field htmlFor={`amagi-node-sort-${node.id}`} label="Sort key">
+					<Input
+						id={`amagi-node-sort-${node.id}`}
+						name="sortKey"
+						defaultValue={node.sortKey}
+					/>
 				</Field>
 				<Button type="submit">Save</Button>
 			</form>
@@ -387,22 +426,34 @@ function NodeEditor({
 					);
 				}}
 			>
-				<Field label="Move to">
+				<Field htmlFor={`amagi-node-parent-${node.id}`} label="Move to">
 					<Select
 						name="parentId"
 						defaultValue={node.parentId ?? folderOptions[0]?.id}
 					>
-						{folderOptions
-							.filter((folder) => folder.id !== node.id)
-							.map((folder) => (
-								<option key={folder.id} value={folder.id}>
-									{folder.title}
-								</option>
-							))}
+						<SelectTrigger
+							aria-label="Move to"
+							id={`amagi-node-parent-${node.id}`}
+						>
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							{folderOptions
+								.filter((folder) => folder.id !== node.id)
+								.map((folder) => (
+									<SelectItem key={folder.id} value={folder.id}>
+										{folder.title}
+									</SelectItem>
+								))}
+						</SelectContent>
 					</Select>
 				</Field>
-				<Field label="Position">
-					<Input name="moveSortKey" defaultValue={node.sortKey} />
+				<Field htmlFor={`amagi-node-position-${node.id}`} label="Position">
+					<Input
+						id={`amagi-node-position-${node.id}`}
+						name="moveSortKey"
+						defaultValue={node.sortKey}
+					/>
 				</Field>
 				<Button type="submit">Move</Button>
 			</form>
@@ -415,7 +466,7 @@ function NodeEditor({
 				) : null}
 			</div>
 			{deleteMode ? (
-				<div className="grid gap-2 rounded-md border border-red-200 bg-red-50 p-3 text-red-950">
+				<div className="grid gap-2 rounded-md border border-destructive/25 bg-destructive/10 p-3 text-foreground">
 					<strong>Confirm delete</strong>
 					<p className="m-0 text-sm">
 						{node.nodeType === "folder"
@@ -604,10 +655,11 @@ function HtmlTransferPanel({
 		<Card title="HTML transfer">
 			<div className="grid gap-3">
 				{onPreviewHtmlImport ? (
-					<div className="grid gap-2 rounded-md border border-slate-200 p-3">
-						<Field label="Import file">
+					<div className="grid gap-2 rounded-md border border-border p-3">
+						<Field htmlFor="amagi-html-import-file" label="Import file">
 							<Input
 								accept=".html,text/html"
+								id="amagi-html-import-file"
 								type="file"
 								onChange={(event) => {
 									const file = event.currentTarget.files?.[0];
@@ -620,42 +672,55 @@ function HtmlTransferPanel({
 							/>
 						</Field>
 						<div className="grid gap-2 md:grid-cols-2">
-							<Field label="Mode">
+							<Field htmlFor="amagi-html-import-mode" label="Mode">
 								<Select
 									value={importMode}
-									onChange={(event) =>
-										setImportMode(
-											event.currentTarget.value as typeof importMode,
-										)
+									onValueChange={(value) =>
+										setImportMode(value as typeof importMode)
 									}
 								>
-									<option value="merge_import">Merge import</option>
-									<option value="overwrite_import">Overwrite import</option>
+									<SelectTrigger aria-label="Mode" id="amagi-html-import-mode">
+										<SelectValue />
+									</SelectTrigger>
+									<SelectContent>
+										<SelectItem value="merge_import">Merge import</SelectItem>
+										<SelectItem value="overwrite_import">
+											Overwrite import
+										</SelectItem>
+									</SelectContent>
 								</Select>
 							</Field>
-							<Field label="Target">
+							<Field htmlFor="amagi-html-import-target" label="Target">
 								<Select
 									value={targetParentId}
-									onChange={(event) =>
-										setTargetParentId(event.currentTarget.value)
-									}
+									onValueChange={setTargetParentId}
 								>
-									{folderOptions.map((folder) => (
-										<option key={folder.id} value={folder.id}>
-											{folder.title || defaultTitle("folder")}
-										</option>
-									))}
+									<SelectTrigger
+										aria-label="Target"
+										id="amagi-html-import-target"
+									>
+										<SelectValue />
+									</SelectTrigger>
+									<SelectContent>
+										{folderOptions.map((folder) => (
+											<SelectItem key={folder.id} value={folder.id}>
+												{folder.title || defaultTitle("folder")}
+											</SelectItem>
+										))}
+									</SelectContent>
 								</Select>
 							</Field>
 						</div>
-						<Field label="Exclude paths">
+						<Field htmlFor="amagi-html-exclude-paths" label="Exclude paths">
 							<Input
+								id="amagi-html-exclude-paths"
 								value={excludePaths}
 								onChange={(event) => setExcludePaths(event.currentTarget.value)}
 							/>
 						</Field>
-						<Field label="Exclude titles">
+						<Field htmlFor="amagi-html-exclude-titles" label="Exclude titles">
 							<Input
+								id="amagi-html-exclude-titles"
 								value={excludeTitles}
 								onChange={(event) =>
 									setExcludeTitles(event.currentTarget.value)
@@ -682,33 +747,43 @@ function HtmlTransferPanel({
 					</div>
 				) : null}
 				{onExportHtml ? (
-					<div className="grid gap-2 rounded-md border border-slate-200 p-3">
+					<div className="grid gap-2 rounded-md border border-border p-3">
 						<div className="grid gap-2 md:grid-cols-2">
-							<Field label="Export root">
-								<Select
-									value={rootNodeId}
-									onChange={(event) => setRootNodeId(event.currentTarget.value)}
-								>
-									{tree.nodes
-										.filter((node) => !node.isDeleted)
-										.map((node) => (
-											<option key={node.id} value={node.id}>
-												{node.title || defaultTitle(node.nodeType)}
-											</option>
-										))}
+							<Field htmlFor="amagi-html-export-root" label="Export root">
+								<Select value={rootNodeId} onValueChange={setRootNodeId}>
+									<SelectTrigger
+										aria-label="Export root"
+										id="amagi-html-export-root"
+									>
+										<SelectValue />
+									</SelectTrigger>
+									<SelectContent>
+										{tree.nodes
+											.filter((node) => !node.isDeleted)
+											.map((node) => (
+												<SelectItem key={node.id} value={node.id}>
+													{node.title || defaultTitle(node.nodeType)}
+												</SelectItem>
+											))}
+									</SelectContent>
 								</Select>
 							</Field>
-							<Field label="Mode">
+							<Field htmlFor="amagi-html-export-mode" label="Mode">
 								<Select
 									value={exportMode}
-									onChange={(event) =>
-										setExportMode(
-											event.currentTarget.value as typeof exportMode,
-										)
+									onValueChange={(value) =>
+										setExportMode(value as typeof exportMode)
 									}
 								>
-									<option value="merge_export">Merge export</option>
-									<option value="overwrite_export">Overwrite export</option>
+									<SelectTrigger aria-label="Mode" id="amagi-html-export-mode">
+										<SelectValue />
+									</SelectTrigger>
+									<SelectContent>
+										<SelectItem value="merge_export">Merge export</SelectItem>
+										<SelectItem value="overwrite_export">
+											Overwrite export
+										</SelectItem>
+									</SelectContent>
 								</Select>
 							</Field>
 						</div>
@@ -721,12 +796,12 @@ function HtmlTransferPanel({
 					</div>
 				) : null}
 				{transferError ? (
-					<p className="m-0 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+					<p className="m-0 rounded-md border border-destructive/25 bg-destructive/10 px-3 py-2 text-sm text-destructive">
 						{transferError}
 					</p>
 				) : null}
 				{message ? (
-					<p className="m-0 text-sm text-slate-600">{message}</p>
+					<p className="m-0 text-sm text-muted-foreground">{message}</p>
 				) : null}
 			</div>
 		</Card>
@@ -735,7 +810,7 @@ function HtmlTransferPanel({
 
 function ImportSummary({ summary }: { summary: HtmlImportSummaryViewModel }) {
 	return (
-		<p className="m-0 text-sm text-slate-600">
+		<p className="m-0 text-sm text-muted-foreground">
 			Folders {summary.foldersCreated}, bookmarks {summary.bookmarksCreated},
 			updated {summary.nodesUpdated}, deleted {summary.nodesDeleted}, excluded{" "}
 			{summary.excludedSubtrees}.
@@ -752,7 +827,7 @@ function firstLiveNode(
 function layoutClass(layout: BookmarkManagerLayout): string {
 	switch (layout) {
 		case "desktop":
-			return "md:grid-cols-[minmax(18rem,1fr)_minmax(18rem,24rem)]";
+			return "grid-cols-1 lg:grid-cols-[minmax(18rem,1fr)_minmax(18rem,24rem)]";
 		case "mobile":
 			return "grid-cols-1";
 		case "extension-panel":
