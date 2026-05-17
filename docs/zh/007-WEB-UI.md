@@ -25,7 +25,8 @@
 
 当前开发期调用约定：
 
-- Dashboard Web 继续使用 dev connection panel 中的绝对 API base URL
+- Dashboard Web 与 Extension Web 都通过 `Client Settings` 管理本客户端持久配置，例如 API base URL、启用的登录源、当前登录源与日志级别
+- API server 提供 public `GET /api/client/meta`，供前端发现当前服务端允许暴露给客户端的 OIDC 登录源与固定登录/config projection path
 - 默认本地开发组合是 `http://localhost:4174` 或 `http://127.0.0.1:4174` -> API server `http://127.0.0.1:7800`
 - API server 提供受限 CORS baseline 允许这两个 Dashboard dev origin 发起带 `Authorization` / `X-Amagi-Oidc-Source` 的请求
 
@@ -58,15 +59,23 @@ Dashboard 不是简单列表页，而是：
 
 顶层导航包含：
 
+- Welcome
 - Libraries
 - Search
 - Devices
 - Sync
 - Vault
 - Conflicts
-- Settings
+- Client Settings
 
 Dashboard Web 与 Extension Web 应共享同一套功能信息架构，只按容器宽度和浏览器能力调整主次层级。Dashboard 是宽屏控制台；extension popup 是紧凑 SPA；side panel / options 是同一应用 shell 的更宽或更偏配置的呈现方式。不要把核心书签 CRUD、搜索、sync preview/apply、HTML import/export 只放在 options 页面，popup 不能长期只是 lite 入口。
+
+路由和导航必须受客户端配置与登录状态约束：
+
+- 未配置 API base URL，或无法从服务端取得 `GET /api/client/meta` 时，只显示 `Welcome` 与 `Client Settings`。
+- 已取得 server meta 但未登录时，只显示 `Welcome` 与 `Client Settings`；不得展示 Libraries / Search / Sync / Transfers / Native 等受保护功能入口。
+- 已登录后，Dashboard 默认进入 Libraries，Extension popup 默认进入 Sync / Export 主操作面。
+- 受保护 route 的 loader / beforeLoad / route wrapper 必须统一消费 auth service / controller 状态，未通过时回到 Welcome。
 
 应用 shell 至少需要：
 
@@ -81,6 +90,17 @@ Dashboard Web 与 Extension Web 应共享同一套功能信息架构，只按容
 ---
 
 ## 4. 关键页面
+
+### 4.0 Welcome 页面
+
+Welcome 是状态引导页，不是 marketing landing page。
+
+行为：
+
+- 已登录时自动重定向或清晰引导到核心功能。Dashboard 进入 Libraries；Extension 进入 Sync / Export 主操作面。
+- 未配置客户端基本配置，或无法从 API server 获取 `GET /api/client/meta` 时，显示 `Client Settings` 主按钮和简短说明。
+- 已配置且 meta 成功、但未登录时，展示当前已启用登录源的登录按钮；登录源列表来自 server meta 与客户端启用设置。
+- `Client Settings` 在未登录但 meta 成功时仍可达，但作为低突出度 “Need more settings?” 入口。
 
 ### 4.1 Libraries 页面
 
@@ -137,24 +157,26 @@ Dashboard Web 与 Extension Web 应共享同一套功能信息架构，只按容
 
 - auth panel：API base URL、OIDC source、SecurityDept backend-oidc 登录 / 清理本地 token-set state、认证状态展示
 - normal library action：显式 `Create Demo Library` 按钮，调用 `/api/v1/dashboard/libraries` 创建 `kind=normal`，用于解除 extension manual sync 的空 library 前置条件；该动作不得由 sync preview/background 静默触发
-- advanced dev fallback：折叠的 `devBearerToken` textarea，仅用于绕过前端 SDK 排障
+- 早期 advanced dev bearer fallback 已判定为过渡债务；后续正式 UI 不保留 `devBearerToken` 或同类手填 bearer 配置
 - profile list：name、enabled、mode、default direction、conflict policy
 - selected profile detail：编辑 profile、列出 targets、add/delete target、列出 rules、add/edit/delete rule
 - error panel：显示 API error code / message
 
 Iter15 起 Dashboard / Extension 需要共享正式 bookmark 管理 UI：
 
-- 新增或重构 `packages/amagi-bookmark-ui` / 前端共享层，基于 shadcn + Tailwind CSS，不再用 Dashboard / Extension 内 demo form 或裸原生控件拼装书签管理体验。
+- 新增或重构 `packages/amagi-app-core` / 前端共享 app 层，基于 shadcn + Tailwind CSS 与 `injection-js` 非 reflect-metadata 模式，不再用 Dashboard / Extension 内 demo form 或裸原生控件拼装书签管理体验。
 - 当前共享包基础必须演进为可复用的 bookmark tree、node editor、create actions、move target picker、delete/restore 操作入口、HTML import/export panel、native transfer panel、command/search entry、responsive layout primitive，以及 loading / empty / error / populated / stale 状态。
 - HTML import/export panel 由容器传入 typed callbacks；共享 UI 负责文件读取、模式选择、target/root selector、exclude paths/titles、preview summary、apply confirmation 与 export download，不直接拥有 auth、API base URL 或业务 client。
 - Extension popup 是完整 amagi extension SPA 的紧凑形态，应承载云端 bookmark CRUD、搜索、sync preview/apply、HTML import/export、native browser tree transfer 的主要入口；由于宽度受限，popup 可以用 navigation menu、tabs、drill-down、command palette 与 bottom actions 重排层级，但不能把核心功能长期转移到 options 才能操作。
 - Extension options / side panel 复用同一套 routes、feature components 与数据层。Options 主要承载连接设置、权限、调试、长表单和高级配置；side panel 提供更适合持续管理的宽布局。只有浏览器能力或文件选择限制明确要求时，某个动作才可以在 options 中作为唯一入口。
+- `apps/dashboard-web` 与 `apps/extension-web` 现在都挂载同一个 `packages/amagi-app-core` `AppCore` 组合根。Dashboard 使用 browser history；extension popup / options / sidepanel 复用同一套路由树，通过 host config 与 memory history 决定默认入口。
+- Extension host 因 `browser.storage.local` 等宿主存储是异步边界，必须先异步加载本地配置并创建 client runtime，再把 injector 交给 `AppCore`；不要回退到每个 entrypoint 各自复制 router/providers 壳。
 - UI 必须响应式适配：
   - PC Dashboard 宽屏
   - mobile Web / PWA 窄屏
   - browser extension popup
   - browser extension side panel / options page
-- 共享 UI 包不直接拥有 auth 或 API base URL；Dashboard Web / Extension Web 负责传入 API client、authorization header、feature flags 与容器级 navigation。
+- 共享 app 包不直接拥有 auth 或 API base URL；Dashboard Web / Extension Web 只在 composition root 通过 injector 绑定 API client、authorization header、feature flags、navigation/history 与宿主 capability adapter。
 - shadcn component 生成物、Tailwind tokens 与设计约束应放在共享包或可复用 theme 层，避免 Dashboard 与 Extension 各自 fork 一套按钮、表格、树节点样式。
 - shadcn preset 的应用命令为 `pnpm dlx shadcn@latest apply --preset bJMSkfGi`。worker 应优先应用该 preset，再围绕产品信息架构补组件和布局，不应根据外部 AI mockup 另起一套视觉风格。
 - feature components 不应长期持有 API fetch、auth header 拼装、URL 拼接、browser API mock 或多层 `useEffect` 数据编排；这些逻辑应下沉到 route loaders、Query hooks、client packages、Jotai atoms 或 RxJS stream 边界。
@@ -179,18 +201,32 @@ Iter15 起 Dashboard / Extension 需要共享正式 bookmark 管理 UI：
 - server/local summary
 - resolve actions
 
-### 4.7 Settings 页面
+### 4.7 Client Settings 页面
 
 显示：
 
-- account
-- OIDC provider info
-- passkeys
-- security preferences
+- 客户端本地系统配置；这些配置只存储在当前客户端持久存储中
+- 基本配置折叠面板：API endpoint draft input、Save、Reset、Check connection、连接状态与说明
+- 登录态管理区块：当前登录源类型、登录状态、用户信息、source/session 切换、login、logout
+- 登录源管理区块：从 server meta 获取 OIDC source 列表，用户选择启用一个或多个；至少保留一个启用 source；取消某 source 时清除该 source 本地登录态
+- 高级设置折叠面板：日志级别选择器
+
+Client Settings 不承载业务 CRUD。它解决“这个客户端连接哪个服务端、启用哪些登录源、当前用哪个登录态、调试日志级别是什么”。
 
 ---
 
 ## 5. 状态管理策略
+
+### 5.0 客户端 runtime 与 auth 状态
+
+服务端 API 源、server meta、启用登录源、当前登录源、登录态、主题/日志级别等跨组件状态不得绑定在 React 页面局部变量里。它们应由 host composition root 创建不可变 service/controller，并通过 Jotai vanilla store/atoms 或等价 adapter 与 React 连接。
+
+要求：
+
+- Dashboard localStorage 与 Extension chrome storage 只是 persistence adapter，不是组件直接读写的状态源。
+- 登录状态由 `packages/amagi-auth-client` / SecurityDept client service 提供的 `isAuthenticated()`、snapshot、authorization header 或等价 controller 状态表达。
+- 应用组件不得自行读取 `access_token`、`tokens.accessToken` 或 localStorage token 字段判断是否登录。
+- `devBearerToken`、`manualBearerToken`、`fallbackBearerToken` 等手填 bearer 字段不得进入正式 UI 或持久配置。调试需要时只能提供与正式 auth service 同形状的 development/mock service。
 
 ### 5.1 服务端状态
 

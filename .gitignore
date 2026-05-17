@@ -22,9 +22,11 @@ rustc-ice*
 **/.vitest
 **/playwright-report
 **/test-results
+**/.tanstack
 **/node_modules
 **/tsconfig.tsbuildinfo
 **/*.local.*
+**/.wxt-build.log
 !dev/amagi.config.local.toml
 
 # Misc

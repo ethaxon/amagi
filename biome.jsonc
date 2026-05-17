@@ -49,6 +49,7 @@
 			"!**/node_modules",
 			"!**/pnpm-lock.yaml",
 			"!**/pnpm-workspace.yaml",
+			"!**/routeTree.gen.ts",
 			"!**/.vite",
 			"!**/.vitest",
 			"!**/assets",
@@ -64,6 +65,44 @@
 				"parser": {
 					"allowComments": true,
 					"allowTrailingCommas": true
+				}
+			}
+		},
+		{
+			"includes": ["packages/amagi-app-core/src/components/ui/**/*"],
+			"javascript": {
+				"formatter": {
+					"quoteStyle": "double"
+				}
+			},
+			"assist": {
+				"actions": {
+					"source": {
+						"organizeImports": "off"
+					}
+				}
+			},
+			"linter": {
+				"rules": {
+					"style": {
+						"useBlockStatements": "off",
+						"useImportType": "off"
+					},
+					"suspicious": {
+						"noArrayIndexKey": "off",
+						"noDocumentCookie": "off"
+					},
+					"nursery": {
+						"useSortedClasses": "off"
+					},
+					"a11y": {
+						"noRedundantRoles": "off",
+						"useFocusableInteractive": "off",
+						"useSemanticElements": "off"
+					},
+					"complexity": {
+						"noExcessiveCognitiveComplexity": "off"
+					}
 				}
 			}
 		},

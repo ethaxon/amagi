@@ -3,8 +3,8 @@
 	"version": "0.0.1",
 	"type": "module",
 	"dependencies": {
+		"@ethaxon/amagi-app-core": "workspace:*",
 		"@ethaxon/amagi-auth-client": "workspace:*",
-		"@ethaxon/amagi-bookmark-ui": "workspace:*",
 		"@tailwindcss/vite": "^4.2.4",
 		"@tanstack/react-db": "^0.1.83",
 		"@tanstack/react-form": "^1.32.0",

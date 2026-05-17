@@ -168,6 +168,17 @@ amagi owns token-set state receipt, storage strategy, extension/browser client s
 
 Cookie sessions can be an optional later addition for Dashboard same-origin UX, but must not become a fundamental assumption for extension sync API.
 
+### 4.3.1 Frontend Auth-State Boundary
+
+Dashboard Web, extension popup, side panel, options, and background sync must share the same SecurityDept token-set semantics. Frontend components must not decide login state by inspecting `access_token`, `tokens.accessToken`, localStorage token fields, or hand-written bearer strings.
+
+Requirements:
+
+- Login state is expressed by `packages/amagi-auth-client` / SecurityDept client service `isAuthenticated()`, snapshots, authorization headers, or equivalent controller state.
+- Route guards, business API clients, and UI status prompts consume the same auth runtime/controller.
+- `devBearerToken`, `manualBearerToken`, `fallbackBearerToken`, and similar manually entered bearer fields must not be formal UI, persisted configuration, or the default happy path.
+- When debugging or tests need a bearer substitute, inject a development/mock service with the same shape as the formal auth service instead of exposing a token textarea in product UI.
+
 ### 4.4 OIDC Binding Model
 
 OIDC login results should be bound to `oidc_account_bindings`, not written directly to the domain `users` table.
@@ -370,6 +381,7 @@ Must adhere to:
 5. all critical security actions are audited
 6. OIDC / token-set protocol infrastructure uses SecurityDept; amagi does not implement OAuth/OIDC flows in business handlers
 7. SecurityDept token-set authenticated principal does not automatically grant vault library access
+8. Frontend code must not inspect token fields or use manually entered bearer fallbacks as login-state / authorization checks
 
 ---
 

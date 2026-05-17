@@ -174,9 +174,9 @@ Should at minimum include:
 
 - Do not add `<all_urls>` to the manifest
 - First-stage host permissions stay limited to `http://localhost/*` and `http://127.0.0.1/*`
-- Validate `apiBaseUrl` and `oidcSource` before both options save and background sync
+- Validate `apiBaseUrl` and `enabledAuthSources` / `selectedAuthSource` before both options save and background sync (canonical `ClientSettingsV1` shape provided by `@ethaxon/amagi-auth-client`)
 - The popup is the extension's primary operation surface. It exposes login / clear auth, cloud bookmark CRUD, search, manual sync preview/apply, HTML import/export, and native browser tree transfer entrypoints; options mainly carries connection settings, permissions, debugging, long forms, and advanced configuration, while reusing the same routes and feature components as popup / side panel
-- Background manual sync reads the authorization header from the shared auth helper first; `devBearerToken` remains only as an advanced fallback
+- Background manual sync reads the authorization header from the shared auth runtime/controller; it must not rely on a manually entered bearer token as a product path
 - Production self-hosted HTTPS hosts and optional permissions remain future work
 - WXT dev runner should keep persistent browser profiles under `temp/chrome-user-data` and `temp/firefox-user-data` so local extension options and test bookmark trees survive `just dev` restarts. These directories are local-only and ignored by git.
 

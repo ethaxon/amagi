@@ -1,0 +1,15 @@
+{
+	"extends": "../../tsconfig.scripts.json",
+	"compilerOptions": {
+		"outDir": "./dist-tsc/scripts"
+	},
+	"include": ["playwright.config.ts", "vite.config.ts"],
+	"references": [
+		{
+			"path": "./tsconfig.app.json"
+		},
+		{
+			"path": "./tsconfig.test.json"
+		}
+	]
+}

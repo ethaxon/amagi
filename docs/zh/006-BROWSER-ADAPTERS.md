@@ -174,9 +174,9 @@ WXT 只用于：
 
 - manifest 不引入 `<all_urls>`
 - 本轮默认 host permission 只允许 `http://localhost/*` 与 `http://127.0.0.1/*`
-- options 保存与 background sync 前都要校验 `apiBaseUrl` 与 `oidcSource`
+- options 保存与 background sync 前都要校验 `apiBaseUrl` 与 `enabledAuthSources` / `selectedAuthSource`（统一 `ClientSettingsV1` 形状，由 `@ethaxon/amagi-auth-client` 提供）
 - popup 是 extension 的主操作面，提供登录/清理认证、云端书签 CRUD、搜索、manual sync preview/apply、HTML import/export 与 native browser tree transfer 的主要入口；options 主要承载连接设置、权限、调试、长表单和高级配置，并与 popup/side panel 复用同一套 routes 与 feature components
-- background manual sync 优先从 shared auth helper 读取 authorization header；`devBearerToken` 只保留为 advanced fallback
+- background manual sync 从 shared auth runtime/controller 读取 authorization header；不得依赖手填 bearer token 作为产品路径
 - 生产自托管 HTTPS host 与 optional permissions 仍留作后续项
 - WXT dev runner 应将浏览器 profile 持久化到 `temp/chrome-user-data` 与 `temp/firefox-user-data`，保证本地 extension options 和测试书签树在 `just dev` 重启后不被清空。这些目录只属于本地开发，已被 git 忽略。
 

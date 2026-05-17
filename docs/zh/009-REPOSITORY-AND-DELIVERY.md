@@ -673,7 +673,7 @@ implementation iteration 文档统一命名：Guide 使用 `temp/IMPL_ITERn_GUID
 补充约束：
 
 - `apps/dashboard-web` 的单屏 sync management baseline 只是历史过渡，不应继续扩张为长期实现
-- dev bearer token + localStorage 只是开发入口，不是正式登录 UX
+- 手填 bearer token 不再是开发期 UI 入口；调试或测试必须通过与正式 auth service 同形状的 development/mock service 注入
 - 当前 `just dev` 体验已经证明真实出现多页面路由、共享异步状态、表单和响应式布局需求；后续前端迭代应引入 TanStack Router / Query / DB / Form / Table、Jotai、RxJS、shadcn/ui 与 Tailwind CSS，并使用 `pnpm dlx shadcn@latest apply --preset bJMSkfGi` 作为视觉起点，而不是继续堆本地 React state 与裸控件
 
 ### T12 打通本地 SecurityDept token-set 登录与手动同步 happy path
@@ -681,11 +681,11 @@ implementation iteration 文档统一命名：Guide 使用 `temp/IMPL_ITERn_GUID
 补充约束：
 
 - `just dev` 应能启动 Postgres、Dex、API server、Dashboard Web 与 WXT extension，并提供一个可手动体验的本地闭环。
-- Dashboard Web 与 extension 不再以手填 `devBearerToken` 作为主路径；主路径必须来自 SecurityDept token-set 前端 SDK 的 auth snapshot / authorization header。
+- Dashboard Web 与 extension 不再保留手填 `devBearerToken` UI 或持久配置；业务 API 主路径必须来自 SecurityDept token-set 前端 SDK 的 auth snapshot / authorization header。
 - 本地 Dex 使用 `amagi/amagi`，OIDC source 使用 `default`，client id / secret 与提交的 local demo config 对齐。
 - demo 闭环至少覆盖：登录、account binding、创建或读取 normal library、extension register/start session、preview、apply、ack 或等价的 cursor 推进验证。
 - 空 normal library 状态必须走 typed `manual_sync_no_included_library` error + extension CTA + Dashboard 显式创建 normal/demo library；不得由 start session、preview 或 background sync 静默创建。
-- dev-only bearer token 可以临时保留为测试 fallback，但 UI 和文档必须明确它不是默认 happy path。
+- dev-only bearer token 不再进入正式 UI 或持久配置；如需测试 fallback，必须通过与正式 auth service 同形状的 development/mock service 注入。
 
 ### T13 建立 Dashboard / Extension 自动化测试体系
 
@@ -721,7 +721,7 @@ implementation iteration 文档统一命名：Guide 使用 `temp/IMPL_ITERn_GUID
 - 暂不接入加密 vault / WebAuthn；本轮先让普通书签管理不再依赖 demo action。
 - Rust 侧补齐 normal library bookmark node 的增删改查、move、restore、recursive delete 安全语义、revision / library head 推进与 RLS ownership 校验。
 - OpenAPI 文档通过 Rovo 生成；handler doc comment、response schema、security metadata 与实际 route 保持同步，并在测试中验证文档可生成。
-- 新增 `packages/amagi-bookmark-ui` 或等价共享 UI 包，基于 shadcn + Tailwind CSS 提供正式 bookmark tree/editor 操作界面；Dashboard Web 与 extension Web 都从该包接入，不再复制 demo UI。
+- 新增 `packages/amagi-app-core` 或等价共享 app 包，基于 shadcn + Tailwind CSS 与 `injection-js` 非 reflect-metadata 模式提供正式 bookmark tree/editor、route/runtime 与宿主抽象；Dashboard Web 与 extension Web 都从该包接入，不再复制 demo UI。
 - UI 必须响应式适配 PC、mobile 与浏览器面板宽度；extension 侧不得假设固定 popup 宽度。
 
 ### T16 接入 Dashboard / Extension 正式书签管理体验
@@ -752,12 +752,24 @@ implementation iteration 文档统一命名：Guide 使用 `temp/IMPL_ITERn_GUID
 - 本轮优先修复 `just dev` 暴露的 UI/UX 与前端架构债务，不继续扩张 vault 或后台自动同步。
 - Dashboard Web、Extension popup、Extension options/side panel 统一进入 React 19+ SPA 架构：TanStack Router / Query / DB / Form / Table、Jotai、RxJS、shadcn/ui、Tailwind CSS。
 - UI 视觉基线来自项目 shadcn preset：`pnpm dlx shadcn@latest apply --preset bJMSkfGi`。AI 设计稿只作为信息架构与流程参考，不作为颜色、组件或 theme authority。
-- `packages/amagi-bookmark-ui` 或新的共享 frontend layer 必须提供正式 app shell、navigation、layout primitives、CRUD surface、tree/list/table、forms、dialogs、alerts、toasts、menus、command/search 与 responsive variants。
+- `packages/amagi-app-core` 或新的共享 frontend layer 必须提供正式 app shell、navigation、layout primitives、CRUD surface、tree/list/table、forms、dialogs、alerts、toasts、menus、command/search、TanStack Router route/runtime 适配层，以及基于 injector 的宿主绑定点。
 - extension popup 不再是 lite 入口；它是完整 amagi extension 的紧凑主操作面。受布局影响的次级流程可 hand off 到 options/side panel，但必须保留 route/context。
 - 移除或隔离裸浏览器原生样式、inline style 草稿和 feature component 内手写 API/effect 数据编排。
 - 验收必须包含视觉/交互验证：Dashboard 宽屏、mobile 窄屏、extension popup、extension options/side panel。
 
-### T19 实现 bookmark HTML import/export 与 Safari 降级桥接
+### T19 收敛未登录 UX、Client Settings 与前端 auth runtime
+
+补充约束：
+
+- 未配置或未登录时，Dashboard 与 Extension 只能展示 `Welcome` 与 `Client Settings`；受保护业务入口不得出现在导航里。
+- `Welcome` 负责状态引导：缺配置或 server meta 失败时引导到 Client Settings；meta 成功但未登录时展示已启用登录源；已登录后进入核心工作区。
+- `Client Settings` 负责当前客户端持久配置：API endpoint、连接检查、启用登录源、当前登录态、登录/退出与日志级别。
+- API server 提供 public `GET /api/client/meta`，列出前端安全的 OIDC source、login path 与 config projection path，不需要 bearer，也不得泄漏 secret。
+- API base URL、server meta、登录源、登录态与日志级别必须通过 service/controller + Jotai store/atoms 或等价 adapter 管理，不得散落在 React 页面局部 state。
+- 登录状态判断必须走 `packages/amagi-auth-client` / SecurityDept service 语义；前端组件不得自行检查 `access_token` / `tokens.accessToken`。
+- `devBearerToken` 及同类手填 bearer fallback 从产品 UI 与持久配置中移除；调试用 mock 只能以正式 auth service 同形状注入。
+
+### T20 实现 bookmark HTML import/export 与 Safari 降级桥接
 
 补充约束：
 
@@ -765,7 +777,7 @@ implementation iteration 文档统一命名：Guide 使用 `temp/IMPL_ITERn_GUID
 - HTML import 使用 `preview -> apply` 两阶段，preview 持久化到 `html_import_previews`，apply 必须校验 owner/library/head clock/expiry/confirm；HTML import/export 支持排除指定子树，用于外部备份/恢复。
 - Safari 首阶段通过 HTML import/export 形成变通的双向同步；不承诺 Safari 原生书签树完整读写。
 
-### T20 实现 vault library + unlock session + WebAuthn
+### T21 实现 vault library + unlock session + WebAuthn
 
 ---
 

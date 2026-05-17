@@ -20,9 +20,10 @@ use rovo::{
 };
 use serde_json::{Value, json};
 
-use crate::app::AppState;
+use crate::{app::AppState, http::routes::client::ClientMetaResponse};
 
 const SOURCE_HEADER: &str = "X-Amagi-Oidc-Source";
+const PUBLIC_CLIENT_META_PATH: &str = "/api/client/meta";
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -64,6 +65,7 @@ async fn openapi_html() -> Html<&'static str> {
 
 fn documented_routes() -> RovoRouter {
     RovoRouter::new()
+        .route(PUBLIC_CLIENT_META_PATH, rovo_get(public_client_meta))
         .route(
             "/api/v1/dashboard/libraries",
             rovo_get(list_libraries).post(create_library),
@@ -158,11 +160,19 @@ fn apply_dashboard_contract(value: &mut Value) {
     let Some(paths) = value.get_mut("paths").and_then(Value::as_object_mut) else {
         return;
     };
-    for path_item in paths.values_mut().filter_map(Value::as_object_mut) {
+    for (path, path_item) in paths.iter_mut() {
+        let is_public = path == PUBLIC_CLIENT_META_PATH;
+        let Some(path_item) = path_item.as_object_mut() else {
+            continue;
+        };
         for method in ["get", "post", "patch", "delete"] {
             let Some(operation) = path_item.get_mut(method).and_then(Value::as_object_mut) else {
                 continue;
             };
+            if is_public {
+                operation.insert("security".to_owned(), json!([]));
+                continue;
+            }
             operation.insert("security".to_owned(), json!([{ "bearerAuth": [] }]));
             let parameters = operation
                 .entry("parameters")
@@ -199,6 +209,20 @@ fn apply_dashboard_contract(value: &mut Value) {
                 });
         }
     }
+}
+
+/// Public client capability metadata for unauthenticated frontends.
+///
+/// # Responses
+///
+/// 200: Json<ClientMetaResponse> - Server identity and enabled auth sources.
+///
+/// # Metadata
+///
+/// @tag client
+#[rovo]
+async fn public_client_meta() -> Json<ClientMetaResponse> {
+    Json(ClientMetaResponse::placeholder())
 }
 
 /// List dashboard bookmark libraries.
@@ -745,6 +769,28 @@ mod tests {
         ] {
             assert!(paths.contains_key(path), "{path} is documented");
         }
+
+        assert!(
+            paths.contains_key(PUBLIC_CLIENT_META_PATH),
+            "{PUBLIC_CLIENT_META_PATH} is documented"
+        );
+        let client_meta_get = &spec["paths"][PUBLIC_CLIENT_META_PATH]["get"];
+        assert_eq!(
+            client_meta_get["security"],
+            json!([]),
+            "/api/client/meta must not require bearer authentication"
+        );
+        assert!(
+            client_meta_get["parameters"]
+                .as_array()
+                .map(|parameters| {
+                    parameters
+                        .iter()
+                        .all(|parameter| parameter["name"] != SOURCE_HEADER)
+                })
+                .unwrap_or(true),
+            "/api/client/meta must not carry the X-Amagi-Oidc-Source header"
+        );
 
         assert_eq!(
             spec["components"]["securitySchemes"]["bearerAuth"]["scheme"],

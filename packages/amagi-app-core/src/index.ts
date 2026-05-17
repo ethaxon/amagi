@@ -1,0 +1,50 @@
+export { AppCore } from "./AppCore";
+export {
+	APP_CORE_DASHBOARD_CLIENT_FACTORY,
+	type AppCoreBookmarkNodeType,
+	type AppCoreBookmarkNodeView,
+	AppCoreConflictPolicy,
+	type AppCoreCreateLibraryInput,
+	type AppCoreCreateNodeInput,
+	type AppCoreCreateSyncProfileInput,
+	type AppCoreCreateSyncProfileRuleInput,
+	type AppCoreCreateSyncProfileTargetInput,
+	type AppCoreDashboardClient,
+	type AppCoreDashboardClientFactory,
+	AppCoreDefaultDirection,
+	type AppCoreLibraryTreeView,
+	type AppCoreLibraryView,
+	type AppCoreMoveNodeInput,
+	AppCoreRuleAction,
+	AppCoreRuleMatcherType,
+	type AppCoreSyncProfileDetailView,
+	AppCoreSyncProfileMode,
+	type AppCoreSyncProfileRuleView,
+	type AppCoreSyncProfileTargetView,
+	type AppCoreUpdateNodeInput,
+	type AppCoreUpdateSyncProfileInput,
+	type AppCoreUpdateSyncProfileRuleInput,
+} from "./infra/dashboard-client";
+export {
+	APP_CORE_CLIENT_RUNTIME,
+	APP_CORE_HOST_CONFIG,
+	AppCoreAuthenticatedHomePath,
+	type AppCoreAuthenticatedHomeRoute,
+	type AppCoreHostConfig,
+	type CreateAppCoreInjectorOptions,
+	createAppCoreInjector,
+	resolveAppCoreHostConfig,
+	useAppCoreHostConfig,
+} from "./infra/host";
+export {
+	AppCoreInjectorProvider,
+	useAppCoreInjection,
+	useAppCoreInjector,
+} from "./infra/injector";
+export {
+	APP_CORE_MANUAL_SYNC_CLIENT,
+	type AppCoreManualSyncClient,
+	type AppCoreManualSyncPreviewSummary,
+	type AppCoreManualSyncState,
+	useOptionalAppCoreManualSyncClient,
+} from "./infra/manual-sync";

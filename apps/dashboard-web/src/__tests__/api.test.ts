@@ -35,7 +35,6 @@ describe("dashboard api client", () => {
 			connection: {
 				apiBaseUrl: "http://127.0.0.1:7800",
 				oidcSource: "default",
-				devBearerToken: "dev-token",
 			},
 			authorizationHeader: "Bearer sdk-token",
 			fetchImpl: fetchImpl as typeof fetch,
@@ -49,7 +48,6 @@ describe("dashboard api client", () => {
 			connection: {
 				apiBaseUrl: "http://127.0.0.1:7800",
 				oidcSource: "default",
-				devBearerToken: "dev-token",
 			},
 			fetchImpl: (async () =>
 				new Response(
@@ -74,7 +72,6 @@ describe("dashboard api client", () => {
 			connection: {
 				apiBaseUrl: "http://127.0.0.1:7800",
 				oidcSource: "default",
-				devBearerToken: "dev-token",
 			},
 			fetchImpl: (async () =>
 				new Response("upstream unavailable", {
@@ -92,13 +89,12 @@ describe("dashboard api client", () => {
 		});
 	});
 
-	it("falls back to the dev bearer token when no auth helper header is provided", async () => {
+	it("does not send Authorization when no auth helper header is provided", async () => {
 		const fetchImpl = vi.fn(
 			async (_input: URL | RequestInfo, init?: RequestInit) => {
-				expect(init?.headers).toMatchObject({
-					authorization: "Bearer dev-token",
-					"x-amagi-oidc-source": "default",
-				});
+				const headers = init?.headers as Record<string, string> | undefined;
+				expect(headers?.authorization).toBeUndefined();
+				expect(headers?.["x-amagi-oidc-source"]).toBe("default");
 				return new Response(JSON.stringify([]), { status: 200 });
 			},
 		);
@@ -107,7 +103,6 @@ describe("dashboard api client", () => {
 			connection: {
 				apiBaseUrl: "http://127.0.0.1:7800",
 				oidcSource: "default",
-				devBearerToken: "dev-token",
 			},
 			fetchImpl: fetchImpl as typeof fetch,
 		});
@@ -151,7 +146,6 @@ describe("dashboard api client", () => {
 			connection: {
 				apiBaseUrl: "http://127.0.0.1:7800",
 				oidcSource: "default",
-				devBearerToken: "",
 			},
 			authorizationHeader: "Bearer sdk-token",
 			fetchImpl: fetchImpl as typeof fetch,
@@ -224,7 +218,6 @@ describe("dashboard api client", () => {
 			connection: {
 				apiBaseUrl: "http://127.0.0.1:7800",
 				oidcSource: "default",
-				devBearerToken: "dev-token",
 			},
 			fetchImpl: fetchImpl as typeof fetch,
 		});
@@ -297,7 +290,6 @@ describe("dashboard api client", () => {
 				connection: {
 					apiBaseUrl: "http://example.com:7800",
 					oidcSource: "default",
-					devBearerToken: "dev-token",
 				},
 				fetchImpl: fetchImpl as typeof fetch,
 			}),

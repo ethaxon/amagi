@@ -1,4 +1,5 @@
 import { AmagiAuthHost } from "@ethaxon/amagi-auth-client";
+import type { AmagiAuthClient } from "@ethaxon/amagi-auth-client/web";
 import {
 	createAmagiAuthClient,
 	createBrowserStorageRecordStore,
@@ -33,6 +34,7 @@ import {
 	type ExtensionViewState,
 	ExtensionViewStateStatus,
 	loadExtensionConfig,
+	selectedOidcSource,
 	validateExtensionConfig,
 } from "./state";
 
@@ -47,7 +49,15 @@ interface ExtensionAuthBrowserLike extends BrowserLike {
 	};
 }
 
-export function createBackgroundRuntime(options: { browser: BrowserLike }) {
+type ExtensionAuthClientFactory = (
+	browser: ExtensionAuthBrowserLike,
+	config: ExtensionConfig,
+) => AmagiAuthClient;
+
+export function createBackgroundRuntime(options: {
+	browser: BrowserLike;
+	createAuthClient?: ExtensionAuthClientFactory;
+}) {
 	return {
 		async handleMessage(message: unknown): Promise<ExtensionMessageResponse> {
 			if (!isExtensionMessage(message)) {
@@ -80,12 +90,13 @@ export function createBackgroundRuntime(options: { browser: BrowserLike }) {
 			const authorizationHeader = await resolveManualSyncAuthorizationHeader(
 				options.browser,
 				normalizedConfig,
+				options.createAuthClient,
 			);
 			if (!authorizationHeader) {
 				return {
 					status: ExtensionViewStateStatus.Error,
 					message:
-						"Log in from the popup or options page before running manual sync, or set the advanced dev bearer fallback.",
+						"Log in from the popup or options page before running manual sync.",
 					previewSummary: null,
 				};
 			}
@@ -111,7 +122,7 @@ export function createBackgroundRuntime(options: { browser: BrowserLike }) {
 					api: new AmagiSyncApiClient({
 						baseUrl: normalizedConfig.apiBaseUrl,
 						bearerToken: stripBearerPrefix(authorizationHeader),
-						oidcSource: normalizedConfig.oidcSource,
+						oidcSource: selectedOidcSource(normalizedConfig),
 					}),
 					adapter: createWebExtBookmarkAdapter({ browser: options.browser }),
 					storage: syncStorage,
@@ -196,7 +207,6 @@ export async function loadExtensionAuthState(
 			message: validatedConfig.message,
 			displayName: null,
 			subject: null,
-			usesDevBearerFallback: false,
 		};
 	}
 
@@ -210,18 +220,14 @@ export async function loadExtensionAuthState(
 			bootstrapLocation ? { location: bootstrapLocation } : undefined,
 		);
 		const authorizationHeader = authClient.authorizationHeader();
-		const usesDevBearerFallback =
-			validatedConfig.config.devBearerToken.length > 0;
 
 		if (!snapshot || !authorizationHeader) {
 			return {
 				status: ExtensionAuthStateStatus.Unauthenticated,
-				message: usesDevBearerFallback
-					? "No token-set session is active. Advanced dev bearer fallback is configured."
-					: "No token-set session is active. Log in from this extension to enable manual sync.",
+				message:
+					"No token-set session is active. Log in from this extension to enable manual sync.",
 				displayName: null,
 				subject: null,
-				usesDevBearerFallback,
 			};
 		}
 
@@ -233,7 +239,6 @@ export async function loadExtensionAuthState(
 				"Authenticated via backend-oidc token-set. Manual sync will use the shared browser-owned bearer principal.",
 			displayName: readPrincipalDisplayName(snapshot),
 			subject: readPrincipalSubject(snapshot),
-			usesDevBearerFallback,
 		};
 	} catch (error: unknown) {
 		return {
@@ -241,7 +246,6 @@ export async function loadExtensionAuthState(
 			message: error instanceof Error ? error.message : String(error),
 			displayName: null,
 			subject: null,
-			usesDevBearerFallback: validatedConfig.config.devBearerToken.length > 0,
 		};
 	}
 }
@@ -360,7 +364,7 @@ function createExtensionAuthClient(
 
 	return createAmagiAuthClient({
 		baseUrl: config.apiBaseUrl,
-		oidcSource: config.oidcSource,
+		oidcSource: selectedOidcSource(config),
 		host: AmagiAuthHost.Extension,
 		defaultPostAuthRedirectUri: optionsPageUrl,
 		persistentStore: createBrowserStorageRecordStore({
@@ -377,8 +381,9 @@ function createExtensionAuthClient(
 async function resolveManualSyncAuthorizationHeader(
 	browser: ExtensionAuthBrowserLike,
 	config: ExtensionConfig,
+	createAuthClient: ExtensionAuthClientFactory = createExtensionAuthClient,
 ) {
-	const authClient = createExtensionAuthClient(browser, config);
+	const authClient = createAuthClient(browser, config);
 	const bootstrapLocation = getExtensionAuthBootstrapLocation();
 	const snapshot = await authClient.ensureReady(
 		bootstrapLocation ? { location: bootstrapLocation } : undefined,
@@ -389,8 +394,7 @@ async function resolveManualSyncAuthorizationHeader(
 		return authorizationHeader;
 	}
 
-	const fallbackToken = config.devBearerToken.trim();
-	return fallbackToken ? `Bearer ${fallbackToken}` : null;
+	return null;
 }
 
 function toManualSyncAuthContext(capabilities: {

@@ -25,7 +25,8 @@ When a shadcn preset already exists, AI-generated UI mockups are not visual auth
 
 Current development-time calling convention:
 
-- Dashboard Web continues to use an absolute API base URL from the dev connection panel
+- Dashboard Web and Extension Web both use `Client Settings` for client-local persisted configuration such as API base URL, enabled auth sources, the selected auth source, and log level
+- the API server exposes public `GET /api/client/meta` so frontends can discover the OIDC sources and fixed login/config-projection paths that are safe to expose to clients
 - the default local pairing is `http://localhost:4174` or `http://127.0.0.1:4174` -> API server `http://127.0.0.1:7800`
 - the API server provides a restricted CORS baseline that allows those two Dashboard dev origins to send requests with `Authorization` and `X-Amagi-Oidc-Source`
 
@@ -58,15 +59,23 @@ Therefore, the UI design should serve the following goals:
 
 Top-level navigation includes:
 
+- Welcome
 - Libraries
 - Search
 - Devices
 - Sync
 - Vault
 - Conflicts
-- Settings
+- Client Settings
 
 Dashboard Web and Extension Web should share the same functional information architecture, adjusting priority only by container width and browser capability. Dashboard is the wide control console; the extension popup is the compact SPA; side panel / options are wider or more configuration-oriented presentations of the same app shell. Core bookmark CRUD, search, sync preview/apply, and HTML import/export must not live only in the options page, and the popup must not remain a long-term lite entrypoint.
+
+Routes and navigation must be gated by client configuration and login state:
+
+- When the API base URL is not configured, or `GET /api/client/meta` cannot be loaded, only `Welcome` and `Client Settings` are shown.
+- When server meta is loaded but the user is not logged in, only `Welcome` and `Client Settings` are shown; protected entries such as Libraries, Search, Sync, Transfers, and Native must not appear.
+- After login, Dashboard defaults to Libraries, while the extension popup defaults to the Sync / Export primary workspace.
+- Protected route loaders / beforeLoad handlers / wrappers consume the shared auth service / controller state and return to Welcome when the requirement is not met.
 
 The app shell needs at minimum:
 
@@ -81,6 +90,17 @@ The app shell needs at minimum:
 ---
 
 ## 4. Key Pages
+
+### 4.0 Welcome Page
+
+Welcome is a state-guidance page, not a marketing landing page.
+
+Behavior:
+
+- When logged in, redirect or clearly guide to the core workspace. Dashboard goes to Libraries; Extension goes to the Sync / Export primary workspace.
+- When basic client configuration is missing, or the API server meta endpoint cannot be loaded, show a primary `Client Settings` button with short explanatory copy.
+- When configuration and meta are available but the user is not logged in, show login buttons for the currently enabled auth sources. The source list comes from server meta plus client-local enabled-source settings.
+- `Client Settings` remains reachable in this state, but as a lower-prominence “Need more settings?” entry.
 
 ### 4.1 Libraries Page
 
@@ -137,24 +157,26 @@ The current Iter11 baseline only implements the first sync profile management sc
 
 - auth panel: API base URL, OIDC source, SecurityDept backend-oidc login / clear local token-set state, authentication status display
 - normal library action: an explicit `Create Demo Library` button calls `/api/v1/dashboard/libraries` with `kind=normal` to resolve the extension manual sync empty-library precondition; sync preview/background must not trigger this silently
-- advanced dev fallback: collapsed `devBearerToken` textarea used only to bypass frontend SDK issues during debugging
+- the early advanced dev bearer fallback is now classified as transition debt; the formal UI does not keep `devBearerToken` or similar manually entered bearer configuration
 - profile list: name, enabled, mode, default direction, conflict policy
 - selected profile detail: edit profile, list targets, add/delete target, list rules, add/edit/delete rule
 - error panel: display API error code / message
 
 Starting in Iter15, Dashboard / Extension need a shared formal bookmark management UI:
 
-- Add or refactor `packages/amagi-bookmark-ui` / the shared frontend layer based on shadcn + Tailwind CSS; bookmark management should no longer be assembled from demo forms or raw native controls inside Dashboard / Extension.
+- Add or refactor `packages/amagi-app-core` / the shared frontend app layer based on shadcn + Tailwind CSS and `injection-js` in non-reflect-metadata mode; bookmark management should no longer be assembled from demo forms or raw native controls inside Dashboard / Extension.
 - The current shared package foundation must evolve into reusable bookmark tree, node editor, create actions, move target picker, delete/restore action entrypoints, HTML import/export panel, native transfer panel, command/search entry, responsive layout primitives, and loading / empty / error / populated / stale states.
 - The HTML import/export panel receives typed callbacks from the container; the shared UI owns file reading, mode selection, target/root selectors, excluded paths/titles, preview summary, apply confirmation, and export download, but not auth, API base URLs, or business clients.
 - The extension popup is the compact form of the full amagi extension SPA. It should carry the main entrypoints for cloud bookmark CRUD, search, sync preview/apply, HTML import/export, and native browser tree transfer. Because width is constrained, the popup can reprioritize hierarchy through navigation menus, tabs, drill-down views, command palette, and bottom actions, but core functionality must not be moved permanently to options-only workflows.
 - Extension options / side panel reuse the same routes, feature components, and data layer. Options mainly carries connection settings, permissions, debugging, long forms, and advanced configuration; side panel provides a wider layout for sustained management. An action may be options-only only when browser capability or file-selection constraints explicitly require it.
+- `apps/dashboard-web` and `apps/extension-web` now mount the same `packages/amagi-app-core` `AppCore` composition root. Dashboard uses browser history; extension popup / options / sidepanel reuse the same route tree and choose default entry flows through host config plus memory history.
+- Because extension host storage such as `browser.storage.local` is asynchronous, the extension host must load local config and create the client runtime before handing the injector to `AppCore`; do not fall back to duplicated router/provider shells per entrypoint.
 - UI must be responsive for:
   - desktop Dashboard wide screens
   - mobile Web / PWA narrow screens
   - browser extension popup
   - browser extension side panel / options page
-- The shared UI package does not own auth or API base URL; Dashboard Web / Extension Web pass in the API client, authorization header, feature flags, and container-level navigation.
+- The shared app package does not own auth or API base URL; Dashboard Web / Extension Web bind the API client, authorization header, feature flags, navigation/history, and host capability adapters through the injector at the composition root.
 - Generated shadcn components, Tailwind tokens, and design constraints should live in the shared package or a reusable theme layer, so Dashboard and Extension do not fork separate button, table, and tree-node styles.
 - Apply the shadcn preset with `pnpm dlx shadcn@latest apply --preset bJMSkfGi`. Workers should apply this preset first, then build product-specific components and layouts around it, instead of creating a separate visual style from external AI mockups.
 - Feature components should not keep API fetches, auth-header assembly, URL construction, browser API mocks, or multi-layer `useEffect` data orchestration long-term; that logic belongs in route loaders, Query hooks, client packages, Jotai atoms, or RxJS stream boundaries.
@@ -179,18 +201,32 @@ Displays:
 - server/local summary
 - resolve actions
 
-### 4.7 Settings Page
+### 4.7 Client Settings Page
 
 Displays:
 
-- account
-- OIDC provider info
-- passkeys
-- security preferences
+- client-local system settings; these settings are stored only in the current client’s persistent storage
+- basic configuration collapsible panel: API endpoint draft input, Save, Reset, Check connection, connection status, and explanatory copy
+- auth session management: current source type, login state, user information, source/session switcher, login, and logout
+- auth source management: OIDC sources loaded from server meta; users enable one or more sources; at least one source remains enabled; disabling a source clears that source’s local login state
+- advanced settings collapsible panel: log level selector
+
+Client Settings does not carry business CRUD. It answers which server this client connects to, which login sources are enabled, which login state is selected, and what debug log level is active.
 
 ---
 
 ## 5. State Management Strategy
+
+### 5.0 Client Runtime and Auth State
+
+Cross-component state such as server API source, server meta, enabled auth sources, selected auth source, login sessions, theme, and log level must not be bound to React page-local variables. It should be owned by immutable services/controllers created at the host composition root, then bridged into React through a Jotai vanilla store/atoms or an equivalent adapter.
+
+Requirements:
+
+- Dashboard localStorage and Extension chrome storage are persistence adapters, not state sources read and written directly by page components.
+- Login state is expressed by `packages/amagi-auth-client` / SecurityDept client service via `isAuthenticated()`, snapshots, authorization headers, or equivalent controller state.
+- Application components must not inspect `access_token`, `tokens.accessToken`, or localStorage token fields to decide whether a user is logged in.
+- `devBearerToken`, `manualBearerToken`, `fallbackBearerToken`, and similar manually entered bearer fields must not enter formal UI or persisted configuration. Debugging needs should use a development/mock service with the same shape as the formal auth service.
 
 ### 5.1 Server State
 

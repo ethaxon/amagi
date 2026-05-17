@@ -1,0 +1,14 @@
+{
+	"extends": "../../tsconfig.browser.json",
+	"compilerOptions": {
+		"outDir": "./dist-tsc/test",
+		"rootDir": ".",
+		"types": ["node"]
+	},
+	"include": ["src/__tests__", "__tests__", "e2e"],
+	"references": [
+		{
+			"path": "./tsconfig.app.json"
+		}
+	]
+}

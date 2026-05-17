@@ -1,36 +1,44 @@
 import { describe, expect, it } from "vitest";
 
 import {
-	DASHBOARD_CONNECTION_STORAGE_KEY,
-	loadDashboardConnectionConfig,
-	saveDashboardConnectionConfig,
-	validateDashboardConnectionConfig,
+	DASHBOARD_CLIENT_SETTINGS_STORAGE_KEY,
+	LEGACY_DASHBOARD_CONNECTION_STORAGE_KEY,
+	loadDashboardClientSettings,
+	saveDashboardClientSettings,
+	validateDashboardClientSettings,
 } from "../state";
 
-describe("dashboard connection state", () => {
-	it("normalizes a valid localhost dev config", () => {
+describe("dashboard client settings state", () => {
+	it("normalizes a valid localhost dev config into ClientSettingsV1", () => {
 		expect(
-			validateDashboardConnectionConfig({
+			validateDashboardClientSettings({
 				apiBaseUrl: " http://127.0.0.1:7800 ",
-				oidcSource: " default ",
-				devBearerToken: " token ",
+				enabledAuthSources: [" default "],
+				selectedAuthSource: " default ",
+				logLevel: "debug",
 			}),
 		).toEqual({
 			isValid: true,
-			config: {
+			settings: {
+				apiBaseUrl: "http://127.0.0.1:7800",
+				enabledAuthSources: ["default"],
+				selectedAuthSource: "default",
+				logLevel: "debug",
+			},
+			connection: {
 				apiBaseUrl: "http://127.0.0.1:7800",
 				oidcSource: "default",
-				devBearerToken: "token",
 			},
 		});
 	});
 
 	it("rejects an invalid remote http dev config", () => {
 		expect(
-			validateDashboardConnectionConfig({
+			validateDashboardClientSettings({
 				apiBaseUrl: "http://example.com:7800",
-				oidcSource: "default",
-				devBearerToken: "",
+				enabledAuthSources: ["default"],
+				selectedAuthSource: "default",
+				logLevel: "info",
 			}),
 		).toEqual({
 			isValid: false,
@@ -39,12 +47,13 @@ describe("dashboard connection state", () => {
 		});
 	});
 
-	it("rejects missing API base URL and OIDC source", () => {
+	it("rejects missing API base URL and enabled auth sources", () => {
 		expect(
-			validateDashboardConnectionConfig({
+			validateDashboardClientSettings({
 				apiBaseUrl: " ",
-				oidcSource: "default",
-				devBearerToken: "",
+				enabledAuthSources: ["default"],
+				selectedAuthSource: "default",
+				logLevel: "info",
 			}),
 		).toEqual({
 			isValid: false,
@@ -52,18 +61,19 @@ describe("dashboard connection state", () => {
 		});
 
 		expect(
-			validateDashboardConnectionConfig({
+			validateDashboardClientSettings({
 				apiBaseUrl: "http://127.0.0.1:7800",
-				oidcSource: " ",
-				devBearerToken: "",
+				enabledAuthSources: [],
+				selectedAuthSource: null,
+				logLevel: "info",
 			}),
 		).toEqual({
 			isValid: false,
-			message: "OIDC Source is required.",
+			message: "Enable at least one auth source before continuing.",
 		});
 	});
 
-	it("round-trips the dev connection config through storage", () => {
+	it("round-trips ClientSettingsV1 through storage", () => {
 		const storage = new Map<string, string>();
 		const storageLike = {
 			getItem(key: string) {
@@ -74,29 +84,32 @@ describe("dashboard connection state", () => {
 			},
 		};
 
-		saveDashboardConnectionConfig(storageLike, {
+		saveDashboardClientSettings(storageLike, {
 			apiBaseUrl: "https://amagi.example.com",
-			oidcSource: "default",
-			devBearerToken: "dev-token",
+			enabledAuthSources: ["default", "github"],
+			selectedAuthSource: "github",
+			logLevel: "trace",
 		});
 
-		expect(storage.has(DASHBOARD_CONNECTION_STORAGE_KEY)).toBe(true);
-		expect(loadDashboardConnectionConfig(storageLike)).toEqual({
+		expect(storage.has(DASHBOARD_CLIENT_SETTINGS_STORAGE_KEY)).toBe(true);
+		expect(loadDashboardClientSettings(storageLike)).toEqual({
 			apiBaseUrl: "https://amagi.example.com",
-			oidcSource: "default",
-			devBearerToken: "dev-token",
+			enabledAuthSources: ["default", "github"],
+			selectedAuthSource: "github",
+			logLevel: "trace",
 		});
 	});
 
 	it("falls back to defaults when storage is missing or corrupted", () => {
-		expect(loadDashboardConnectionConfig(undefined)).toEqual({
+		expect(loadDashboardClientSettings(undefined)).toEqual({
 			apiBaseUrl: "http://127.0.0.1:7800",
-			oidcSource: "default",
-			devBearerToken: "",
+			enabledAuthSources: ["default"],
+			selectedAuthSource: "default",
+			logLevel: "info",
 		});
 
 		expect(
-			loadDashboardConnectionConfig({
+			loadDashboardClientSettings({
 				getItem() {
 					return "{not-json";
 				},
@@ -106,8 +119,37 @@ describe("dashboard connection state", () => {
 			}),
 		).toEqual({
 			apiBaseUrl: "http://127.0.0.1:7800",
-			oidcSource: "default",
-			devBearerToken: "",
+			enabledAuthSources: ["default"],
+			selectedAuthSource: "default",
+			logLevel: "info",
+		});
+	});
+
+	it("migrates the legacy dev connection record into ClientSettingsV1", () => {
+		const storage = new Map<string, string>([
+			[
+				LEGACY_DASHBOARD_CONNECTION_STORAGE_KEY,
+				JSON.stringify({
+					apiBaseUrl: "http://127.0.0.1:7800",
+					oidcSource: "default",
+					devBearerToken: "legacy-token",
+				}),
+			],
+		]);
+		const storageLike = {
+			getItem(key: string) {
+				return storage.get(key) ?? null;
+			},
+			setItem(key: string, value: string) {
+				storage.set(key, value);
+			},
+		};
+
+		expect(loadDashboardClientSettings(storageLike)).toEqual({
+			apiBaseUrl: "http://127.0.0.1:7800",
+			enabledAuthSources: ["default"],
+			selectedAuthSource: "default",
+			logLevel: "info",
 		});
 	});
 });

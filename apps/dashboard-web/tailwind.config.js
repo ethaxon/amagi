@@ -5,7 +5,6 @@ export default {
 		"./src/**/*.{ts,tsx}",
 		"../../apps/extension-web/src/**/*.{ts,tsx}",
 		"../../apps/extension-web/entrypoints/**/*.{ts,tsx,html}",
-		"../../packages/amagi-bookmark-ui/src/**/*.{ts,tsx}",
 	],
 	theme: {
 		extend: {},

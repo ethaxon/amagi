@@ -1,17 +1,14 @@
 {
-	"extends": "../../tsconfig.browser.json",
-	"compilerOptions": {
-		"outDir": "./dist-tsc",
-		"rootDir": "./src",
-		"paths": {
-			"*": ["./*"],
-			"@/*": ["./src/*"]
-		}
-	},
-	"include": ["src"],
+	"files": [],
 	"references": [
 		{
-			"path": "../../packages/amagi-bookmark-ui/tsconfig.json"
+			"path": "./tsconfig.app.json"
+		},
+		{
+			"path": "./tsconfig.test.json"
+		},
+		{
+			"path": "./tsconfig.scripts.json"
 		}
 	]
 }

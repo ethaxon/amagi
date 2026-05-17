@@ -1,0 +1,13 @@
+{
+	"extends": "../../tsconfig.browser.json",
+	"compilerOptions": {
+		"outDir": "./dist-tsc/app",
+		"rootDir": "./src"
+	},
+	"include": ["src"],
+	"references": [
+		{
+			"path": "../../packages/amagi-app-core/tsconfig.json"
+		}
+	]
+}

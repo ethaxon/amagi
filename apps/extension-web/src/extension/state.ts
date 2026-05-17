@@ -1,10 +1,10 @@
+import type {
+	ClientLogLevel,
+	ClientSettingsV1,
+} from "@ethaxon/amagi-auth-client";
 import type { ManualSyncStatus } from "@ethaxon/amagi-sync-client";
 
-export interface ExtensionConfig {
-	apiBaseUrl: string;
-	oidcSource: string;
-	devBearerToken: string;
-}
+export type ExtensionConfig = ClientSettingsV1;
 
 export type ExtensionConfigValidationResult =
 	| {
@@ -49,15 +49,15 @@ export interface ExtensionAuthState {
 	message: string;
 	displayName: string | null;
 	subject: string | null;
-	usesDevBearerFallback: boolean;
 }
 
 export const EXTENSION_CONFIG_KEY = "amagi.extension.config";
 
 export const defaultExtensionConfig: ExtensionConfig = {
 	apiBaseUrl: "http://127.0.0.1:7800",
-	oidcSource: "default",
-	devBearerToken: "",
+	enabledAuthSources: ["default"],
+	selectedAuthSource: "default",
+	logLevel: "info",
 };
 
 export const defaultExtensionViewState: ExtensionViewState = {
@@ -66,16 +66,35 @@ export const defaultExtensionViewState: ExtensionViewState = {
 	previewSummary: null,
 };
 
+const ALLOWED_LOG_LEVELS: readonly ClientLogLevel[] = [
+	"error",
+	"warn",
+	"info",
+	"debug",
+	"trace",
+];
+
+export function selectedOidcSource(config: ExtensionConfig): string {
+	if (config.selectedAuthSource?.trim()) {
+		return config.selectedAuthSource.trim();
+	}
+	return config.enabledAuthSources[0]?.trim() ?? "";
+}
+
 export function validateExtensionConfig(
 	config: ExtensionConfig,
 ): ExtensionConfigValidationResult {
-	const normalizedConfig = {
-		apiBaseUrl: config.apiBaseUrl.trim(),
-		oidcSource: config.oidcSource.trim(),
-		devBearerToken: config.devBearerToken.trim(),
-	};
+	const apiBaseUrl = config.apiBaseUrl.trim();
+	const enabledAuthSources = (config.enabledAuthSources ?? [])
+		.map((source) => source.trim())
+		.filter((source) => source.length > 0);
+	const selectedRaw = (config.selectedAuthSource ?? "").trim();
+	const selectedAuthSource = selectedRaw.length > 0 ? selectedRaw : null;
+	const logLevel: ClientLogLevel = ALLOWED_LOG_LEVELS.includes(config.logLevel)
+		? config.logLevel
+		: "info";
 
-	if (!normalizedConfig.apiBaseUrl) {
+	if (!apiBaseUrl) {
 		return {
 			isValid: false,
 			message: "API Base URL is required.",
@@ -84,7 +103,7 @@ export function validateExtensionConfig(
 
 	let parsedUrl: URL;
 	try {
-		parsedUrl = new URL(normalizedConfig.apiBaseUrl);
+		parsedUrl = new URL(apiBaseUrl);
 	} catch {
 		return {
 			isValid: false,
@@ -107,16 +126,74 @@ export function validateExtensionConfig(
 		};
 	}
 
-	if (!normalizedConfig.oidcSource) {
+	if (enabledAuthSources.length === 0) {
 		return {
 			isValid: false,
-			message: "OIDC Source is required.",
+			message: "At least one auth source must be enabled.",
 		};
 	}
 
+	const normalizedSelected =
+		selectedAuthSource && enabledAuthSources.includes(selectedAuthSource)
+			? selectedAuthSource
+			: enabledAuthSources[0];
+
 	return {
 		isValid: true,
-		config: normalizedConfig,
+		config: {
+			apiBaseUrl,
+			enabledAuthSources,
+			selectedAuthSource: normalizedSelected,
+			logLevel,
+		},
+	};
+}
+
+interface LegacyExtensionConfig {
+	apiBaseUrl?: string;
+	oidcSource?: string;
+	enabledAuthSources?: string[];
+	selectedAuthSource?: string | null;
+	logLevel?: ClientLogLevel;
+	devBearerToken?: unknown;
+}
+
+function migrateLegacyExtensionConfig(
+	raw: LegacyExtensionConfig,
+): ExtensionConfig {
+	const apiBaseUrl =
+		typeof raw.apiBaseUrl === "string"
+			? raw.apiBaseUrl
+			: defaultExtensionConfig.apiBaseUrl;
+	let enabledAuthSources = Array.isArray(raw.enabledAuthSources)
+		? raw.enabledAuthSources.filter(
+				(source): source is string => typeof source === "string",
+			)
+		: [];
+	let selectedAuthSource: string | null =
+		typeof raw.selectedAuthSource === "string" ? raw.selectedAuthSource : null;
+	if (enabledAuthSources.length === 0 && typeof raw.oidcSource === "string") {
+		const legacy = raw.oidcSource.trim();
+		if (legacy) {
+			enabledAuthSources = [legacy];
+			selectedAuthSource = selectedAuthSource ?? legacy;
+		}
+	}
+	if (enabledAuthSources.length === 0) {
+		enabledAuthSources = [...defaultExtensionConfig.enabledAuthSources];
+		selectedAuthSource =
+			selectedAuthSource ?? defaultExtensionConfig.selectedAuthSource;
+	}
+	const logLevel: ClientLogLevel = ALLOWED_LOG_LEVELS.includes(
+		raw.logLevel as ClientLogLevel,
+	)
+		? (raw.logLevel as ClientLogLevel)
+		: defaultExtensionConfig.logLevel;
+	return {
+		apiBaseUrl,
+		enabledAuthSources,
+		selectedAuthSource,
+		logLevel,
 	};
 }
 
@@ -128,12 +205,9 @@ export async function loadExtensionConfig(storageArea: {
 	const stored = await storageArea.get(EXTENSION_CONFIG_KEY);
 	const config = stored[EXTENSION_CONFIG_KEY];
 	if (typeof config !== "object" || config === null) {
-		return defaultExtensionConfig;
+		return { ...defaultExtensionConfig };
 	}
-	return {
-		...defaultExtensionConfig,
-		...(config as Partial<ExtensionConfig>),
-	};
+	return migrateLegacyExtensionConfig(config as LegacyExtensionConfig);
 }
 
 export async function saveExtensionConfig(

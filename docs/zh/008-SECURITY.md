@@ -168,6 +168,17 @@ amagi 拥有 token-set state 接收、存储策略、extension/browser client se
 
 cookie session 可以作为 Dashboard 同域 UX 的后续可选补充，但不得成为 extension sync API 的基础假设。
 
+### 4.3.1 前端认证状态边界
+
+Dashboard Web、extension popup、side panel、options 与 background sync 必须共享同一套 SecurityDept token-set 语义。前端组件不得通过检查 `access_token`、`tokens.accessToken`、localStorage token 字段或手写 bearer 字符串判断是否登录。
+
+要求：
+
+- 登录状态由 `packages/amagi-auth-client` / SecurityDept client service 的 `isAuthenticated()`、snapshot、authorization header 或等价 controller 状态表达。
+- route guard、业务 API client 与 UI 状态提示都消费同一个 auth runtime/controller。
+- `devBearerToken`、`manualBearerToken`、`fallbackBearerToken` 等手填 bearer 字段不得作为正式 UI、持久配置或默认 happy path。
+- 调试或测试需要 bearer 替身时，应注入与正式 auth service 同形状的 development/mock service，而不是在产品 UI 中暴露 token textarea。
+
 ### 4.4 OIDC 绑定模型
 
 OIDC 登录结果应绑定到 `oidc_account_bindings`，而不是直接写入领域 `users` 表。
@@ -370,6 +381,7 @@ vault 默认不出现在：
 5. 所有关键安全行为都有审计
 6. OIDC / token-set protocol infrastructure 采用 SecurityDept，amagi 不在业务 handler 内自研 OAuth/OIDC flow
 7. SecurityDept token-set authenticated principal 不自动授予 vault library 访问权
+8. 前端不得自行检查 token 字段或使用手填 bearer fallback 作为登录状态/权限判断
 
 ---
 

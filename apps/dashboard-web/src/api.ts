@@ -433,9 +433,7 @@ export function createDashboardApiClient(options: DashboardApiClientOptions) {
 					accept: "application/json",
 					...(authorizationHeader
 						? { authorization: authorizationHeader }
-						: connection.devBearerToken
-							? { authorization: `Bearer ${connection.devBearerToken}` }
-							: {}),
+						: {}),
 					"x-amagi-oidc-source": connection.oidcSource,
 					...(init.method === "GET"
 						? {}

@@ -39,6 +39,7 @@ The logical structure is as follows:
 Responsibilities:
 
 - User login
+- Welcome / Client Settings public entrypoints
 - Library/tree/list management
 - Search and tag operations
 - Device and browser client management
@@ -58,7 +59,7 @@ Responsibilities:
 - Execute local apply
 - Maintain server session
 - Initiate preview / apply workflow
-- Present minimal sync UI
+- Present the full extension compact SPA; when unconfigured or unauthenticated, show only the Welcome / Client Settings public entrypoints
 
 See `006-BROWSER-ADAPTERS.md` and `005-SYNC.md`.
 
@@ -327,6 +328,10 @@ Rationale:
 - Tailwind CSS
 - pnpm (do not use npm)
 - biomejs
+- Client-shared state such as API base URL, server meta, enabled auth sources, selected auth source, login sessions, theme, and log level is owned by services/controllers created at the host composition root, then bridged into React through Jotai stores/atoms or equivalent adapters; it must not be scattered across page-local `useState/useEffect`
+- Route authorization uses TanStack Router loaders / beforeLoad handlers / route wrappers by default; when unconfigured or unauthenticated, Dashboard and Extension show only `Welcome` and `Client Settings`
+- Authentication state must come from `packages/amagi-auth-client` / SecurityDept client service state, `isAuthenticated()`, snapshots, or authorization headers; application components must not inspect `access_token` / `tokens.accessToken`
+- `devBearerToken` and similar manually entered bearer fallbacks are not formal product paths; debugging needs should use a development/mock service with the same shape as the formal auth service
 
 ### Extension
 

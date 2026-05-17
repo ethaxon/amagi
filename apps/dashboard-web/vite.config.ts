@@ -1,26 +1,27 @@
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
+import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-	resolve: {
-		alias: {
-			"@ethaxon/amagi-auth-client/web": path.resolve(
+	plugins: [
+		tanstackRouter({
+			routesDirectory: path.resolve(
 				import.meta.dirname,
-				"../../packages/amagi-auth-client/src/web.ts",
+				"../../packages/amagi-app-core/src/routes",
 			),
-			"@ethaxon/amagi-auth-client": path.resolve(
+			generatedRouteTree: path.resolve(
 				import.meta.dirname,
-				"../../packages/amagi-auth-client/src/index.ts",
+				"../../packages/amagi-app-core/src/routeTree.gen.ts",
 			),
-			"@ethaxon/amagi-bookmark-ui": path.resolve(
-				import.meta.dirname,
-				"../../packages/amagi-bookmark-ui/src/index.ts",
-			),
-		},
-	},
-	plugins: [tailwindcss(), react()],
+			routeFileIgnorePrefix: "-",
+			target: "react",
+			autoCodeSplitting: true,
+		}),
+		tailwindcss(),
+		react(),
+	],
 	server: {
 		port: 4174,
 	},

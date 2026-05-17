@@ -1,3 +1,4 @@
+import type { AmagiAuthClient } from "@ethaxon/amagi-auth-client/web";
 import { describe, expect, it } from "vitest";
 
 import { ExtensionMessageType } from "../extension/messaging";
@@ -45,7 +46,7 @@ describe("extension runtime request helpers", () => {
 		});
 	});
 
-	it("requires either a token-set session or the advanced fallback before sync", async () => {
+	it("requires a token-set session before sync", async () => {
 		const runtime = createBackgroundRuntime({
 			browser: {
 				storage: {
@@ -54,8 +55,9 @@ describe("extension runtime request helpers", () => {
 							return {
 								"amagi.extension.config": {
 									apiBaseUrl: "http://127.0.0.1:7800",
-									oidcSource: "default",
-									devBearerToken: "   ",
+									enabledAuthSources: ["default"],
+									selectedAuthSource: "default",
+									logLevel: "info",
 								},
 							};
 						},
@@ -70,7 +72,7 @@ describe("extension runtime request helpers", () => {
 		).resolves.toEqual({
 			status: "error",
 			message:
-				"Log in from the popup or options page before running manual sync, or set the advanced dev bearer fallback.",
+				"Log in from the popup or options page before running manual sync.",
 			previewSummary: null,
 		});
 	});
@@ -144,11 +146,53 @@ describe("extension runtime request helpers", () => {
 		}) as typeof fetch;
 
 		try {
+			const fakeAuthClient: AmagiAuthClient = {
+				baseUrl: "http://127.0.0.1:7800",
+				oidcSource: "default",
+				paths: {
+					loginPath: "/login",
+					refreshPath: "/refresh",
+					metadataRedeemPath: "/metadata",
+					userInfoPath: "/userinfo",
+					callbackPath: "/callback",
+				},
+				async ensureReady() {
+					return { metadata: { principal: { subject: "user-1" } } } as Awaited<
+						ReturnType<AmagiAuthClient["ensureReady"]>
+					>;
+				},
+				authSnapshot() {
+					return {
+						metadata: { principal: { subject: "user-1" } },
+					} as ReturnType<AmagiAuthClient["authSnapshot"]>;
+				},
+				authorizationHeader() {
+					return "Bearer fake-token";
+				},
+				isAuthenticated() {
+					return true;
+				},
+				createLoginUrl() {
+					return "http://127.0.0.1:7800/login";
+				},
+				login() {
+					return "http://127.0.0.1:7800/login";
+				},
+				async logout() {},
+				async loadBoundUserInfo() {
+					return {
+						source: "default",
+						userInfo: {},
+						principalResolution: null,
+					};
+				},
+			};
 			const bucket: Record<string, unknown> = {
 				"amagi.extension.config": {
 					apiBaseUrl: "http://127.0.0.1:7800",
-					oidcSource: "default",
-					devBearerToken: "dev-token",
+					enabledAuthSources: ["default"],
+					selectedAuthSource: "default",
+					logLevel: "info",
 				},
 			};
 			const runtime = createBackgroundRuntime({
@@ -193,6 +237,9 @@ describe("extension runtime request helpers", () => {
 					},
 					chrome: {},
 				} as Parameters<typeof createBackgroundRuntime>[0]["browser"],
+				createAuthClient() {
+					return fakeAuthClient;
+				},
 			});
 
 			await expect(
@@ -217,8 +264,9 @@ describe("extension runtime request helpers", () => {
 							return {
 								"amagi.extension.config": {
 									apiBaseUrl: "http://127.0.0.1:7800",
-									oidcSource: "default",
-									devBearerToken: "",
+									enabledAuthSources: ["default"],
+									selectedAuthSource: "default",
+									logLevel: "info",
 								},
 							};
 						},
@@ -237,7 +285,6 @@ describe("extension runtime request helpers", () => {
 				"No token-set session is active. Log in from this extension to enable manual sync.",
 			displayName: null,
 			subject: null,
-			usesDevBearerFallback: false,
 		});
 	});
 });

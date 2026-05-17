@@ -12,12 +12,11 @@
 		"**/vite*.mts",
 		"**/vitest*.ts",
 		"**/vitest*.mts",
+		"**/playwright*.ts",
+		"**/playwright*.mts",
 		"**/scripts/**/*.ts",
-		"*/claims-script-check.mts"
+		"**/wxt.config.ts",
+		"**/claims-script-check.mts"
 	],
-	"references": [
-		{
-			"path": "./apps/extension-web/tsconfig.json"
-		}
-	]
+	"exclude": ["**/dist-tsc", "apps/dashboard-web", "apps/extension-web"]
 }

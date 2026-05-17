@@ -673,7 +673,7 @@ Additional constraints:
 Additional constraints:
 
 - The Iter11 single-screen sync-management baseline was only a historical transition and must not keep expanding as the long-term implementation
-- The dev bearer token + localStorage flow is only a development entry point, not a production login UX
+- Manually entered bearer tokens are no longer a development UI entrypoint; debugging or tests must inject a development/mock service with the same shape as the formal auth service
 - Current `just dev` experience proves that multi-page routing, shared async state, forms, and responsive layout needs are now real; future frontend iterations should adopt TanStack Router / Query / DB / Form / Table, Jotai, RxJS, shadcn/ui, and Tailwind CSS, using `pnpm dlx shadcn@latest apply --preset bJMSkfGi` as the visual starting point, instead of continuing with local React state and raw controls
 
 ### T12 Complete the local SecurityDept token-set login and manual sync happy path
@@ -681,11 +681,11 @@ Additional constraints:
 Additional constraints:
 
 - `just dev` should start Postgres, Dex, the API server, Dashboard Web, and the WXT extension, and provide a locally explorable loop.
-- Dashboard Web and the extension must no longer use manually entered `devBearerToken` as the main path; the main path must come from the SecurityDept token-set frontend SDK auth snapshot / authorization header.
+- Dashboard Web and the extension must no longer keep manually entered `devBearerToken` UI or persisted configuration; the business API path must come from the SecurityDept token-set frontend SDK auth snapshot / authorization header.
 - Local Dex uses `amagi/amagi`; the OIDC source is `default`; client id / secret must match the committed local demo config.
 - The demo loop must at least cover login, account binding, creating or reading a normal library, extension register/start session, preview, apply, and ack or equivalent cursor advancement verification.
 - Empty normal-library state must use a typed `manual_sync_no_included_library` error + extension CTA + explicit Dashboard normal/demo library creation; start session, preview, and background sync must not create it silently.
-- The dev-only bearer token can remain temporarily as a test fallback, but UI and docs must clearly state that it is not the default happy path.
+- The dev-only bearer token no longer enters formal UI or persisted configuration; test fallback needs must be injected through a development/mock service with the same shape as the formal auth service.
 
 ### T13 Establish Dashboard / Extension Automated Test Harnesses
 
@@ -721,7 +721,7 @@ Additional constraints:
 - Do not start encrypted vault / WebAuthn integration yet; this iteration first removes the dependency on demo actions for normal bookmark management.
 - Rust must complete normal-library bookmark node create/read/update/delete, move, restore, safe recursive delete semantics, revision / library head advancement, and RLS ownership checks.
 - OpenAPI documentation is generated through Rovo; handler doc comments, response schemas, security metadata, and actual routes stay in sync, with tests verifying the document can be generated.
-- Add `packages/amagi-bookmark-ui` or an equivalent shared UI package. It should provide a formal bookmark tree/editor surface based on shadcn + Tailwind CSS; Dashboard Web and Extension Web consume that package instead of duplicating demo UI.
+- Add `packages/amagi-app-core` or an equivalent shared app package. It should provide a formal bookmark tree/editor surface, route/runtime layer, and host abstraction boundary based on shadcn + Tailwind CSS and `injection-js` in non-reflect-metadata mode; Dashboard Web and Extension Web consume that package instead of duplicating demo UI.
 - UI must be responsive for desktop, mobile, and browser panel widths; the extension side must not assume a fixed popup width.
 
 ### T16 Wire the formal bookmark management experience into Dashboard / Extension
@@ -752,12 +752,24 @@ Additional constraints:
 - This round prioritizes the UI/UX and frontend architecture debt exposed by `just dev`; it does not expand vault or automatic background sync.
 - Dashboard Web, Extension popup, and Extension options/side panel move to the React 19+ SPA architecture: TanStack Router / Query / DB / Form / Table, Jotai, RxJS, shadcn/ui, and Tailwind CSS.
 - The UI visual baseline comes from the project shadcn preset: `pnpm dlx shadcn@latest apply --preset bJMSkfGi`. AI mockups are only information-architecture and flow references, not color, component, or theme authority.
-- `packages/amagi-bookmark-ui` or a new shared frontend layer must provide the formal app shell, navigation, layout primitives, CRUD surface, tree/list/table, forms, dialogs, alerts, toasts, menus, command/search, and responsive variants.
+- `packages/amagi-app-core` or a new shared frontend layer must provide the formal app shell, navigation, layout primitives, CRUD surface, tree/list/table, forms, dialogs, alerts, toasts, menus, command/search, TanStack Router route/runtime adaptation, and injector-based host binding points.
 - The extension popup is no longer a lite entrypoint; it is the compact primary operation surface for the full amagi extension. Secondary flows constrained by layout may hand off to options/side panel, but must preserve route/context.
 - Remove or isolate raw browser-native styling, inline-style drafts, and feature-component API/effect orchestration.
 - Acceptance must include visual/interaction verification across Dashboard wide screen, mobile narrow screen, extension popup, and extension options/side panel.
 
-### T19 Implement bookmark HTML import/export and Safari degraded bridge
+### T19 Converge Unauthenticated UX, Client Settings, and Frontend Auth Runtime
+
+Additional constraints:
+
+- When unconfigured or unauthenticated, Dashboard and Extension can only show `Welcome` and `Client Settings`; protected business entries must not appear in navigation.
+- `Welcome` owns state guidance: missing config or failed server meta points to Client Settings; successful meta with no login shows enabled auth sources; authenticated users enter the core workspace.
+- `Client Settings` owns client-local persisted configuration: API endpoint, connection check, enabled auth sources, current login state, login/logout, and log level.
+- The API server exposes public `GET /api/client/meta`, listing frontend-safe OIDC source, login path, and config projection path; it does not require bearer and must not leak secrets.
+- API base URL, server meta, auth sources, login sessions, and log level must be managed through services/controllers plus Jotai stores/atoms or equivalent adapters, not scattered across React page-local state.
+- Login-state checks must use `packages/amagi-auth-client` / SecurityDept service semantics; frontend components must not inspect `access_token` / `tokens.accessToken`.
+- `devBearerToken` and similar manually entered bearer fallbacks are removed from product UI and persisted configuration; debugging mocks can only be injected with the same shape as the formal auth service.
+
+### T20 Implement bookmark HTML import/export and Safari degraded bridge
 
 Additional constraints:
 
@@ -765,7 +777,7 @@ Additional constraints:
 - HTML import uses a two-phase `preview -> apply` flow. Preview persists to `html_import_previews`; apply must verify owner/library/head clock/expiry/confirm. HTML import/export supports excluding specific subtrees for external backup/restore.
 - Safari first-stage bidirectional sync uses HTML import/export as a degraded bridge; full native Safari bookmark tree read/write is not promised.
 
-### T20 Implement vault library + unlock session + WebAuthn
+### T21 Implement vault library + unlock session + WebAuthn
 
 ---
 

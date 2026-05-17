@@ -39,6 +39,7 @@ amagi 推荐从单体应用起步，但逻辑上应提前按模块边界组织�
 职责：
 
 - 用户登录
+- Welcome / Client Settings 公共入口
 - library/tree/list 管理
 - 搜索与标签操作
 - 设备与浏览器客户端管理
@@ -58,7 +59,7 @@ amagi 推荐从单体应用起步，但逻辑上应提前按模块边界组织�
 - 执行本地 apply
 - 维护服务端会话
 - 发起 preview / apply 流程
-- 呈现最小同步 UI
+- 呈现完整 extension 紧凑 SPA；未配置或未登录时只呈现 Welcome / Client Settings 公共入口
 
 详见 `006-BROWSER-ADAPTERS.md` 与 `005-SYNC.md`。
 
@@ -327,6 +328,10 @@ amagi auth 模块仍然拥有应用侧职责：`/api/auth/token-set/oidc/source/
 - Tailwind CSS
 - pnpm 不要使用 npm
 - biomejs
+- API base URL、server meta、启用登录源、当前登录源、登录态、主题/日志级别等客户端共享状态由 host composition root 创建 service/controller，并通过 Jotai store/atoms 或等价 adapter 接入 React；不得散落在页面局部 `useState/useEffect` 中
+- 路由权限控制默认使用 TanStack Router 的 loader / beforeLoad / route wrapper；未配置或未登录时，Dashboard 与 Extension 只显示 `Welcome` 与 `Client Settings`
+- 认证状态必须来自 `packages/amagi-auth-client` / SecurityDept client service 的状态、`isAuthenticated()`、snapshot 或 authorization header；应用组件不得自行检查 `access_token` / `tokens.accessToken`
+- `devBearerToken` 和同类手填 bearer fallback 不属于正式产品路径；如需调试，只能通过与正式 auth service 同形状的 development/mock service 注入
 
 ### 扩展
 

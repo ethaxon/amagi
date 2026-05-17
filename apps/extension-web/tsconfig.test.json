@@ -1,0 +1,17 @@
+{
+	"extends": "../../tsconfig.browser.json",
+	"compilerOptions": {
+		"outDir": "./dist-tsc/app",
+		"rootDir": ".",
+		"types": ["node"]
+	},
+	"include": ["e2e", "test"],
+	"references": [
+		{
+			"path": "./tsconfig.app.json"
+		},
+		{
+			"path": "../../packages/amagi-auth-client/tsconfig.json"
+		}
+	]
+}

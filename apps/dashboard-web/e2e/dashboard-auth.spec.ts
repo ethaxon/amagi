@@ -11,38 +11,34 @@ test("Dex login enables Dashboard API calls and explicit demo library creation",
 	page.on("request", (request) => {
 		const url = new URL(request.url());
 		if (url.pathname.startsWith("/api/v1/dashboard/")) {
-			dashboardApiRequests.push(url.pathname);
+			dashboardApiRequests.push(`${request.method()} ${url.pathname}`);
 		}
 	});
 
 	await page.goto("/");
+	await page.waitForURL("**/welcome");
 	await expect(
-		page.getByRole("heading", { name: "Sync Profiles" }),
+		page.getByRole("heading", { name: "Get this client ready" }),
 	).toBeVisible();
-	await expect(
-		page.getByText("Sign in with Dex amagi/amagi to call Dashboard APIs."),
-	).toBeVisible();
+	await expect(page.getByRole("button", { name: "Continue" })).toBeVisible();
 	expect(dashboardApiRequests).toEqual([]);
 
-	await page.getByRole("button", { name: "Login" }).click();
-	await page.waitForURL(/localhost:5556/u);
+	await page.getByRole("button", { name: "Continue" }).click();
+	await expect(page).toHaveURL(/localhost:5556/u);
 	await fillDexLogin(page);
-	await page.waitForURL("**/");
+	await expect(page).toHaveURL(/\/libraries/u);
 	await expect(
-		page.getByText("Authenticated via backend-oidc token-set."),
+		page.getByRole("heading", { name: "Dashboard library workspace" }),
 	).toBeVisible();
+	expect(dashboardApiRequests).toContain("GET /api/v1/dashboard/libraries");
 
-	await page.getByRole("button", { name: "Load Profiles" }).click();
-	await expect(page.getByText(/Loaded \d+ sync profile\(s\)\./u)).toBeVisible();
-	expect(dashboardApiRequests).toContain("/api/v1/dashboard/sync-profiles");
-
-	await page.getByRole("button", { name: "Create Demo Library" }).click();
+	const libraryName = `Playwright ${Date.now()}`;
+	await page.getByRole("textbox", { name: "New library" }).fill(libraryName);
+	await page.getByRole("button", { name: "Create normal library" }).click();
 	await expect(
-		page.getByText(
-			/Created normal library Default\. Return to the extension and run Preview Manual Sync again\./u,
-		),
+		page.getByText(`Created normal library ${libraryName}.`),
 	).toBeVisible();
-	expect(dashboardApiRequests).toContain("/api/v1/dashboard/libraries");
+	expect(dashboardApiRequests).toContain("POST /api/v1/dashboard/libraries");
 });
 
 async function fillDexLogin(page: Page) {

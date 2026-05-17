@@ -3,8 +3,8 @@
 	"version": "0.0.1",
 	"type": "module",
 	"dependencies": {
+		"@ethaxon/amagi-app-core": "workspace:*",
 		"@ethaxon/amagi-auth-client": "workspace:*",
-		"@ethaxon/amagi-bookmark-ui": "workspace:*",
 		"@ethaxon/amagi-sync-client": "workspace:*",
 		"@ethaxon/amagi-webext": "workspace:*",
 		"@tailwindcss/vite": "^4.2.4",
@@ -34,7 +34,7 @@
 		"smoke:chrome": "node ./scripts/chrome-extension-smoke.mjs",
 		"test:e2e:chrome": "pnpm build:chrome && playwright test --config playwright.config.ts",
 		"test:wxt": "vitest run --config vitest.config.ts",
-		"typecheck": "tsc -b --force"
+		"typecheck": "tsc -b --force tsconfig.json"
 	},
 	"devDependencies": {
 		"@playwright/test": "^1.60.0",

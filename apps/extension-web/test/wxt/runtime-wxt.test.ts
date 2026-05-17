@@ -1,3 +1,4 @@
+import type { AmagiAuthClient } from "@ethaxon/amagi-auth-client/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { browser } from "wxt/browser";
 import { fakeBrowser } from "wxt/testing/fake-browser";
@@ -10,7 +11,10 @@ import {
 	requestManualSync,
 	saveBrowserExtensionConfig,
 } from "../../src/extension/runtime";
-import { defaultExtensionConfig } from "../../src/extension/state";
+import {
+	defaultExtensionConfig,
+	type ExtensionConfig,
+} from "../../src/extension/state";
 
 describe("WXT extension runtime", () => {
 	beforeEach(() => {
@@ -23,10 +27,11 @@ describe("WXT extension runtime", () => {
 	});
 
 	it("round-trips config through fake browser storage", async () => {
-		const config = {
+		const config: ExtensionConfig = {
 			apiBaseUrl: "http://localhost:7800",
-			oidcSource: "default",
-			devBearerToken: "dev-token",
+			enabledAuthSources: ["default"],
+			selectedAuthSource: "default",
+			logLevel: "info",
 		};
 
 		await saveBrowserExtensionConfig(browser, config);
@@ -38,8 +43,9 @@ describe("WXT extension runtime", () => {
 		await expect(
 			saveBrowserExtensionConfig(browser, {
 				apiBaseUrl: "http://example.com:7800",
-				oidcSource: "default",
-				devBearerToken: "",
+				enabledAuthSources: ["default"],
+				selectedAuthSource: "default",
+				logLevel: "info",
 			}),
 		).rejects.toThrow(
 			"API Base URL must use https://, http://localhost, or http://127.0.0.1.",
@@ -48,10 +54,11 @@ describe("WXT extension runtime", () => {
 		await expect(
 			saveBrowserExtensionConfig(browser, {
 				apiBaseUrl: "http://127.0.0.1:7800",
-				oidcSource: " ",
-				devBearerToken: "",
+				enabledAuthSources: [],
+				selectedAuthSource: null,
+				logLevel: "info",
 			}),
-		).rejects.toThrow("OIDC Source is required.");
+		).rejects.toThrow("At least one auth source must be enabled.");
 		await expect(loadBrowserExtensionConfig(browser)).resolves.toEqual(
 			defaultExtensionConfig,
 		);
@@ -64,7 +71,6 @@ describe("WXT extension runtime", () => {
 			status: "unauthenticated",
 			displayName: null,
 			subject: null,
-			usesDevBearerFallback: false,
 		});
 	});
 
@@ -77,7 +83,7 @@ describe("WXT extension runtime", () => {
 		).resolves.toMatchObject({
 			status: "error",
 			message:
-				"Log in from the popup or options page before running manual sync, or set the advanced dev bearer fallback.",
+				"Log in from the popup or options page before running manual sync.",
 			previewSummary: null,
 		});
 		await expect(
@@ -85,16 +91,15 @@ describe("WXT extension runtime", () => {
 		).resolves.toMatchObject({
 			status: "error",
 			message:
-				"Log in from the popup or options page before running manual sync, or set the advanced dev bearer fallback.",
+				"Log in from the popup or options page before running manual sync.",
 			previewSummary: null,
 		});
 	});
 
 	it("previews manual sync successfully and stores an awaiting-confirmation status", async () => {
-		registerBackgroundRuntime();
+		registerBackgroundRuntime({ authenticated: true });
 		await saveBrowserExtensionConfig(browser, {
 			...defaultExtensionConfig,
-			devBearerToken: "dev-token",
 		});
 		const requestPaths = stubSuccessfulManualSyncFetch();
 		mockBookmarkTree();
@@ -134,10 +139,9 @@ describe("WXT extension runtime", () => {
 	});
 
 	it("applies manual sync successfully through the background runtime", async () => {
-		registerBackgroundRuntime();
+		registerBackgroundRuntime({ authenticated: true });
 		await saveBrowserExtensionConfig(browser, {
 			...defaultExtensionConfig,
-			devBearerToken: "dev-token",
 		});
 		const requestPaths = stubSuccessfulManualSyncFetch();
 		mockBookmarkTree();
@@ -179,10 +183,9 @@ describe("WXT extension runtime", () => {
 	});
 
 	it("maps manual_sync_no_included_library to the extension Dashboard CTA", async () => {
-		registerBackgroundRuntime();
+		registerBackgroundRuntime({ authenticated: true });
 		await saveBrowserExtensionConfig(browser, {
 			...defaultExtensionConfig,
-			devBearerToken: "dev-token",
 		});
 
 		let requestCount = 0;
@@ -262,10 +265,9 @@ describe("WXT extension runtime", () => {
 	});
 
 	it("maps API and adapter errors to extension view states", async () => {
-		registerBackgroundRuntime();
+		registerBackgroundRuntime({ authenticated: true });
 		await saveBrowserExtensionConfig(browser, {
 			...defaultExtensionConfig,
-			devBearerToken: "dev-token",
 		});
 		vi.stubGlobal(
 			"fetch",
@@ -293,6 +295,9 @@ describe("WXT extension runtime", () => {
 				storage: browser.storage,
 				runtime: browser.runtime,
 			},
+			createAuthClient() {
+				return createAuthenticatedAuthClient();
+			},
 		});
 		await expect(
 			runtime.handleMessage({ type: ExtensionMessageType.Preview }),
@@ -304,15 +309,67 @@ describe("WXT extension runtime", () => {
 	});
 });
 
-function registerBackgroundRuntime() {
-	const runtime = createBackgroundRuntime({ browser });
+function registerBackgroundRuntime(options?: { authenticated?: boolean }) {
+	const runtime = createBackgroundRuntime({
+		browser,
+		createAuthClient: options?.authenticated
+			? () => createAuthenticatedAuthClient()
+			: undefined,
+	});
 	browser.runtime.onMessage.addListener((message) =>
 		runtime.handleMessage(message),
 	);
 }
 
+function createAuthenticatedAuthClient(): AmagiAuthClient {
+	return {
+		baseUrl: "http://127.0.0.1:7800",
+		oidcSource: "default",
+		paths: {
+			loginPath: "/login",
+			refreshPath: "/refresh",
+			metadataRedeemPath: "/metadata",
+			userInfoPath: "/userinfo",
+			callbackPath: "/callback",
+		},
+		async ensureReady() {
+			return { metadata: { principal: { subject: "user-1" } } } as Awaited<
+				ReturnType<AmagiAuthClient["ensureReady"]>
+			>;
+		},
+		authSnapshot() {
+			return { metadata: { principal: { subject: "user-1" } } } as ReturnType<
+				AmagiAuthClient["authSnapshot"]
+			>;
+		},
+		authorizationHeader() {
+			return "Bearer fake-token";
+		},
+		isAuthenticated() {
+			return true;
+		},
+		createLoginUrl() {
+			return "http://127.0.0.1:7800/login";
+		},
+		login() {
+			return "http://127.0.0.1:7800/login";
+		},
+		async logout() {},
+		async loadBoundUserInfo() {
+			return {
+				source: "default",
+				userInfo: {},
+				principalResolution: null,
+			};
+		},
+	};
+}
+
 function mockBookmarkTree() {
-	vi.spyOn(browser.bookmarks, "getTree").mockResolvedValue([
+	const bookmarksApi = browser.bookmarks as unknown as {
+		getTree: () => Promise<unknown[]>;
+	};
+	vi.spyOn(bookmarksApi, "getTree").mockResolvedValue([
 		{
 			id: "0",
 			title: "",

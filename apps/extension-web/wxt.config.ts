@@ -2,43 +2,41 @@ import fs from "node:fs";
 import { platform } from "node:os";
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
+import { tanstackRouter } from "@tanstack/router-plugin/vite";
+import react from "@vitejs/plugin-react";
 import type { AutoIconsOptions } from "@wxt-dev/auto-icons";
 import { defineConfig, type UserConfig } from "wxt";
 
-const repositoryRoot = path.resolve(import.meta.dirname, "../..");
 const platformName = platform();
 
+function createAppCoreRouterPlugins() {
+	const plugin = tanstackRouter({
+		routesDirectory: path.resolve(
+			import.meta.dirname,
+			"../../packages/amagi-app-core/src/routes",
+		),
+		generatedRouteTree: path.resolve(
+			import.meta.dirname,
+			"../../packages/amagi-app-core/src/routeTree.gen.ts",
+		),
+		routeFileIgnorePrefix: "-",
+		target: "react",
+		autoCodeSplitting: true,
+	});
+
+	const plugins = Array.isArray(plugin) ? plugin : [plugin];
+	return plugins.map((entry) =>
+		typeof entry === "object" && entry !== null
+			? { ...entry, enforce: "pre" as const }
+			: entry,
+	);
+}
+
 export default defineConfig({
-	modules: ["@wxt-dev/module-react", "@wxt-dev/auto-icons"],
+	modules: ["@wxt-dev/auto-icons"],
 	vite: () => ({
-		plugins: [tailwindcss()],
+		plugins: [...createAppCoreRouterPlugins(), react(), tailwindcss()],
 	}),
-	alias: {
-		"@ethaxon/amagi-auth-client/webext": path.resolve(
-			repositoryRoot,
-			"packages/amagi-auth-client/src/webext.ts",
-		),
-		"@ethaxon/amagi-auth-client/web": path.resolve(
-			repositoryRoot,
-			"packages/amagi-auth-client/src/web.ts",
-		),
-		"@ethaxon/amagi-auth-client": path.resolve(
-			repositoryRoot,
-			"packages/amagi-auth-client/src/index.ts",
-		),
-		"@ethaxon/amagi-sync-client": path.resolve(
-			repositoryRoot,
-			"packages/amagi-sync-client/src/index.ts",
-		),
-		"@ethaxon/amagi-bookmark-ui": path.resolve(
-			repositoryRoot,
-			"packages/amagi-bookmark-ui/src/index.ts",
-		),
-		"@ethaxon/amagi-webext": path.resolve(
-			repositoryRoot,
-			"packages/amagi-webext/src/index.ts",
-		),
-	},
 	hooks: {
 		"build:before": () => {
 			if (!fs.existsSync(path.join(import.meta.dirname, ".wxt/chrome-data"))) {

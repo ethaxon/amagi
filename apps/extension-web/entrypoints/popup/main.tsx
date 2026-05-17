@@ -1,20 +1,10 @@
-import { RouterProvider } from "@tanstack/react-router";
 import { createRoot } from "react-dom/client";
+import "@ethaxon/amagi-app-core/globals.css";
 
-import { ExtensionProviders } from "../../src/ui/providers";
-import { createExtensionRouter } from "../../src/ui/router";
-import "../../../../packages/amagi-bookmark-ui/src/styles.css";
+import { ExtensionApp } from "../../src/app/providers";
 
 const rootNode = document.getElementById("root");
-const router = createExtensionRouter({
-	defaultRouteId: "libraries",
-	surface: "popup",
-});
 
 if (rootNode) {
-	createRoot(rootNode).render(
-		<ExtensionProviders>
-			<RouterProvider router={router} />
-		</ExtensionProviders>,
-	);
+	createRoot(rootNode).render(<ExtensionApp surface="popup" />);
 }

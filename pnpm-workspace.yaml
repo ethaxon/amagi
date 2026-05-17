@@ -1,6 +1,6 @@
 packages:
+  - packages/amagi-app-core
   - packages/amagi-auth-client
-  - packages/amagi-bookmark-ui
   - packages/amagi-webext
   - packages/amagi-sync-client
   - apps/dashboard-web

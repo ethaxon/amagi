@@ -1,13 +1,13 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "@playwright/test";
 
-import { getConfiguredProjects } from "./e2e/support/browser-harness";
+import { getConfiguredProjects } from "./e2e/support/browser-harness.js";
 import {
 	apiBaseUrl,
 	dashboardBaseUrl,
 	dashboardPort,
 	dexIssuerUrl,
-} from "./e2e/support/constants";
+} from "./e2e/support/constants.js";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 const dashboardRoot = import.meta.dirname;
@@ -45,15 +45,17 @@ export default defineConfig({
 		screenshot: "only-on-failure",
 		video: "retain-on-failure",
 	},
-	projects: configuredProjects.map((project) => ({
-		name: project.browserName,
-		use: {
-			browserName: project.browserName,
-			launchOptions: project.executablePath
-				? { executablePath: project.executablePath }
-				: undefined,
-		},
-	})),
+	projects: configuredProjects.map(
+		(project: (typeof configuredProjects)[number]) => ({
+			name: project.browserName,
+			use: {
+				browserName: project.browserName,
+				launchOptions: project.executablePath
+					? { executablePath: project.executablePath }
+					: undefined,
+			},
+		}),
+	),
 	webServer: [
 		{
 			command: "node ./e2e/support/start-devdeps.mjs",
