@@ -10,6 +10,10 @@ export {
 	createAppCoreHostProviders,
 	createAppCoreInjector,
 	disposeAppCoreInjector,
+	InitializedDataType,
+	InitializerType,
+	initalizedToPromise,
+	initializedToObservable,
 	resolveAppCoreHostConfig,
 	useAppCoreHostConfig,
 	useAppCoreInjection,
@@ -64,10 +68,11 @@ export {
 export {
 	APP_CORE_ENDPOINTS_SERVICE,
 	APP_CORE_FETCH,
-	APP_CORE_INITIAL_ENDPOINTS_SNAPSHOT,
+	type AppCoreEndpointsInitializer,
+	type AppCoreEndpointsInitializerFn,
 	createEndpointsServiceInContext,
+	type EndpointsInitializationRequest,
 	EndpointsService,
-	type EndpointsServiceListener,
 	type EndpointsSnapshot,
 	type ProvideEndpointsOptions,
 	provideEndpoints,
@@ -91,8 +96,6 @@ export {
 	areAppCoreClientSettingsEqual,
 	createSettingsServiceInContext,
 	emptyClientSettings,
-	type InitializedDataType,
-	type InitializerFnType,
 	isAppCoreClientSettingsConfigured,
 	normalizeAppCoreClientSettings,
 	type ProvideSettingsOptions,
@@ -114,4 +117,4 @@ export {
 export {
 	createPeekableReplaySubject,
 	type PeekableReplaySubject,
-} from "./infra/utils/rx/peekable-replay-subject";
+} from "./infra/utils/rx";

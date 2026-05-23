@@ -1,5 +1,6 @@
 import { type Provider, ReflectiveInjector } from "injection-js";
-import { describe, expect, it, vi } from "vitest";
+import { filter, firstValueFrom, take } from "rxjs";
+import { describe, expect, it } from "vitest";
 import {
 	APP_CORE_DESTROY_REF,
 	createAppCoreDestroyRef,
@@ -12,6 +13,7 @@ import {
 	type ClientSettingsV1,
 	ConnectionStatus,
 } from "../infra/auth";
+import { createInitialEndpointsSnapshot } from "../infra/endpoints";
 import {
 	APP_CORE_ENDPOINTS_SERVICE,
 	APP_CORE_FETCH,
@@ -90,17 +92,53 @@ function createEndpointsHarness(options?: {
 	const settingsService = injector.get(
 		APP_CORE_SETTINGS_SERVICE,
 	) as SettingsService;
+	const endpointsService = injector.get(
+		APP_CORE_ENDPOINTS_SERVICE,
+	) as EndpointsService;
+	endpointsService.init$.next({
+		refreshOnInitialize: false,
+	});
 	if (options?.provideInitialSettings !== false) {
 		settingsService.init$.next(
 			() => options?.initialSettings ?? createInitialSettings(),
 		);
 	}
 	return {
-		endpointsService: injector.get(
-			APP_CORE_ENDPOINTS_SERVICE,
-		) as EndpointsService,
+		endpointsService,
 		settingsService,
 	};
+}
+
+async function readSnapshot(
+	endpointsService: EndpointsService,
+): Promise<EndpointsSnapshot> {
+	return firstValueFrom(endpointsService.snapshot$.pipe(take(1)));
+}
+
+async function readLastAvailableSnapshot(
+	endpointsService: EndpointsService,
+): Promise<EndpointsSnapshot | null> {
+	return firstValueFrom(endpointsService.lastAvailableSnapshot$.pipe(take(1)));
+}
+
+async function refreshServerMeta(
+	endpointsService: EndpointsService,
+): Promise<ClientMeta | null> {
+	return firstValueFrom(endpointsService.refreshServerMeta$());
+}
+
+async function probeServerMeta(
+	endpointsService: EndpointsService,
+	apiBaseUrl: string,
+): Promise<EndpointsSnapshot> {
+	return firstValueFrom(endpointsService.probeServerMeta$(apiBaseUrl));
+}
+
+async function commitProbedSnapshot(
+	endpointsService: EndpointsService,
+	snapshot: EndpointsSnapshot,
+): Promise<boolean> {
+	return firstValueFrom(endpointsService.commitProbedSnapshot$(snapshot));
 }
 
 function createTestStorageService(): StorageService {
@@ -129,8 +167,9 @@ describe("EndpointsService", () => {
 	it("probes a draft endpoint without mutating the saved endpoint snapshot", async () => {
 		const { endpointsService } = createEndpointsHarness();
 
-		await endpointsService.refreshServerMeta();
-		const probedSnapshot = await endpointsService.probeServerMeta(
+		await refreshServerMeta(endpointsService);
+		const probedSnapshot = await probeServerMeta(
+			endpointsService,
 			"http://127.0.0.1:7801",
 		);
 
@@ -138,16 +177,16 @@ describe("EndpointsService", () => {
 			apiBaseUrl: "http://127.0.0.1:7801",
 			connectionStatus: ConnectionStatus.Reachable,
 		});
-		expect(endpointsService.getSnapshot()).toMatchObject({
+		expect(await readSnapshot(endpointsService)).toMatchObject({
 			apiBaseUrl: "http://127.0.0.1:7800",
 			connectionStatus: ConnectionStatus.Reachable,
 		});
 	});
 
-	it("only applies a probed snapshot back to saved state when the endpoint still matches", async () => {
+	it("only commits a probed snapshot back to saved state when the endpoint still matches", async () => {
 		const { endpointsService } = createEndpointsHarness();
 
-		const applied = endpointsService.applyProbedServerMeta({
+		const applied = await commitProbedSnapshot(endpointsService, {
 			apiBaseUrl: "http://127.0.0.1:7801",
 			meta: null,
 			connectionStatus: ConnectionStatus.Unreachable,
@@ -155,7 +194,7 @@ describe("EndpointsService", () => {
 		});
 
 		expect(applied).toBe(false);
-		expect(endpointsService.getSnapshot()).toEqual({
+		expect(await readSnapshot(endpointsService)).toEqual({
 			apiBaseUrl: "http://127.0.0.1:7800",
 			meta: null,
 			connectionStatus: ConnectionStatus.Unknown,
@@ -166,21 +205,19 @@ describe("EndpointsService", () => {
 	it("retains the last available snapshot after a later unreachable update", async () => {
 		const { endpointsService } = createEndpointsHarness();
 
-		await endpointsService.refreshServerMeta();
-		endpointsService.applyProbedServerMeta({
+		await refreshServerMeta(endpointsService);
+		await commitProbedSnapshot(endpointsService, {
 			apiBaseUrl: "http://127.0.0.1:7800",
 			meta: null,
 			connectionStatus: ConnectionStatus.Unreachable,
 			connectionMessage: "offline",
 		});
 
-		expect(endpointsService.getSnapshot()).toMatchObject({
+		expect(await readSnapshot(endpointsService)).toMatchObject({
 			connectionStatus: ConnectionStatus.Unreachable,
 			meta: null,
 		});
-		expect(
-			endpointsService.store.get(endpointsService.lastAvailableSnapshotAtom),
-		).toMatchObject({
+		expect(await readLastAvailableSnapshot(endpointsService)).toMatchObject({
 			apiBaseUrl: "http://127.0.0.1:7800",
 			connectionStatus: ConnectionStatus.Reachable,
 		});
@@ -188,29 +225,31 @@ describe("EndpointsService", () => {
 
 	it("refreshes server meta using the current API base URL from SettingsService", async () => {
 		const { endpointsService } = createEndpointsHarness();
-		const listener = vi.fn();
-		endpointsService.subscribe(listener);
+		const snapshots: EndpointsSnapshot[] = [];
+		const subscription = endpointsService.snapshot$.subscribe((snapshot) => {
+			snapshots.push(snapshot);
+		});
 
-		const meta = await endpointsService.refreshServerMeta();
+		const meta = await refreshServerMeta(endpointsService);
 
 		expect(meta?.service).toBe("amagi-api-server");
-		expect(endpointsService.getSnapshot()).toMatchObject({
+		expect(await readSnapshot(endpointsService)).toMatchObject({
 			apiBaseUrl: "http://127.0.0.1:7800",
 			connectionStatus: ConnectionStatus.Reachable,
 			connectionMessage: null,
 		});
-		expect(listener).toHaveBeenNthCalledWith(
-			1,
+		expect(snapshots).toEqual([
+			createInitialEndpointsSnapshot("http://127.0.0.1:7800"),
 			expect.objectContaining({
+				apiBaseUrl: "http://127.0.0.1:7800",
 				connectionStatus: ConnectionStatus.Checking,
 			}),
-		);
-		expect(listener).toHaveBeenNthCalledWith(
-			2,
 			expect.objectContaining({
+				apiBaseUrl: "http://127.0.0.1:7800",
 				connectionStatus: ConnectionStatus.Reachable,
 			}),
-		);
+		]);
+		subscription.unsubscribe();
 	});
 
 	it("marks the endpoint unreachable when meta refresh fails", async () => {
@@ -220,14 +259,14 @@ describe("EndpointsService", () => {
 			}) as typeof fetch,
 		});
 
-		const meta = await endpointsService.refreshServerMeta();
+		const meta = await refreshServerMeta(endpointsService);
 
 		expect(meta).toBeNull();
-		expect(endpointsService.getSnapshot()).toMatchObject({
+		expect(await readSnapshot(endpointsService)).toMatchObject({
 			connectionStatus: ConnectionStatus.Unreachable,
 			meta: null,
 		});
-		expect(endpointsService.getSnapshot().connectionMessage).toContain(
+		expect((await readSnapshot(endpointsService)).connectionMessage).toContain(
 			"Unable to reach",
 		);
 	});
@@ -235,15 +274,15 @@ describe("EndpointsService", () => {
 	it("resets connection state only when the API base URL changes", async () => {
 		const { endpointsService, settingsService } = createEndpointsHarness();
 
-		await endpointsService.refreshServerMeta();
-		settingsService.selectAuthSource(null);
-		expect(endpointsService.getSnapshot().connectionStatus).toBe(
+		await refreshServerMeta(endpointsService);
+		await settingsService.selectAuthSource(null);
+		expect((await readSnapshot(endpointsService)).connectionStatus).toBe(
 			ConnectionStatus.Reachable,
 		);
 
-		settingsService.updateApiBaseUrl("http://127.0.0.1:7801");
+		await settingsService.updateApiBaseUrl("http://127.0.0.1:7801");
 
-		expect(endpointsService.getSnapshot()).toEqual({
+		expect(await readSnapshot(endpointsService)).toEqual({
 			apiBaseUrl: "http://127.0.0.1:7801",
 			meta: null,
 			connectionStatus: ConnectionStatus.Unknown,
@@ -322,21 +361,25 @@ describe("EndpointsService", () => {
 			APP_CORE_ENDPOINTS_SERVICE,
 		) as EndpointsService;
 
-		expect(endpointsService.getSnapshot()).toEqual({
-			apiBaseUrl: "",
-			meta: null,
-			connectionStatus: ConnectionStatus.Unknown,
-			connectionMessage: null,
-		});
-
 		await runAppInitializers(injector);
 
-		expect(endpointsService.getSnapshot()).toMatchObject({
+		const initializedSnapshot = await firstValueFrom(
+			endpointsService.snapshot$.pipe(
+				filter(
+					(snapshot) =>
+						snapshot.apiBaseUrl === "http://127.0.0.1:7805" &&
+						snapshot.connectionStatus === ConnectionStatus.Reachable,
+				),
+				take(1),
+			),
+		);
+
+		expect(initializedSnapshot).toMatchObject({
 			apiBaseUrl: "http://127.0.0.1:7805",
 			connectionStatus: ConnectionStatus.Reachable,
 			connectionMessage: null,
 		});
-		expect(endpointsService.getSnapshot().meta).toMatchObject({
+		expect(initializedSnapshot.meta).toMatchObject({
 			service: "amagi-api-server",
 		});
 	});
@@ -372,6 +415,9 @@ describe("EndpointsService", () => {
 				) as SettingsService,
 			};
 		})();
+		endpointsService.init$.next({
+			refreshOnInitialize: false,
+		});
 		settingsService.init$.next(() => createInitialSettings());
 		let completed = false;
 		const subscription = endpointsService.snapshot$.subscribe({
@@ -417,9 +463,14 @@ describe("EndpointsService", () => {
 		const endpointsService = injector.get(
 			APP_CORE_ENDPOINTS_SERVICE,
 		) as EndpointsService;
+		endpointsService.init$.next({
+			refreshOnInitialize: false,
+		});
 		settingsService.init$.next(() => createInitialSettings());
 
-		const refreshPromise = endpointsService.refreshServerMeta();
+		const refreshPromise = firstValueFrom(
+			endpointsService.refreshServerMeta$(),
+		);
 		await fetchStartedPromise;
 		destroyRef.destroy();
 

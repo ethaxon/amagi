@@ -7,12 +7,18 @@ export {
 export {
 	APP_CORE_ENDPOINTS_SERVICE,
 	APP_CORE_FETCH,
-	APP_CORE_INITIAL_ENDPOINTS_SNAPSHOT,
+	type AppCoreEndpointsInitializer,
+	type AppCoreEndpointsInitializerFn,
 	createEndpointsServiceInContext,
+	type EndpointsInitializationRequest,
 	EndpointsService,
-	type EndpointsServiceListener,
-	type EndpointsSnapshot,
 	type ProvideEndpointsOptions,
 	provideEndpoints,
 	provideEndpointsService,
 } from "./service";
+export {
+	areEndpointsSnapshotsEqual,
+	createInitialEndpointsSnapshot,
+	type EndpointsSnapshot,
+	isEndpointsSnapshotAvailable,
+} from "./utils";

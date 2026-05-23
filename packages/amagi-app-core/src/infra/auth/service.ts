@@ -18,7 +18,6 @@ import {
 	from,
 	map,
 	Subject,
-	skip,
 	takeUntil,
 } from "rxjs";
 import { APP_CORE_DESTROY_REF } from "../app/destroy-ref";
@@ -26,6 +25,7 @@ import { provideAppInitializer } from "../app/initializer";
 import {
 	APP_CORE_ENDPOINTS_SERVICE,
 	type EndpointsService,
+	type EndpointsSnapshot,
 } from "../endpoints/service";
 import {
 	APP_CORE_SETTINGS_SERVICE,
@@ -170,6 +170,7 @@ export class AuthService {
 		inject(APP_CORE_INITIAL_AUTH_SESSIONS, { optional: true }) ?? {};
 	private readonly handles = new Map<string, AppCoreAuthClientHandle>();
 	private currentSettings: ClientSettingsV1 | null = null;
+	private currentEndpointSnapshot: EndpointsSnapshot | null = null;
 	private readonly destroy$ = this.destroyRef.destroyed$;
 	private readonly synchronizeEnabledSourcesRequestsSubject =
 		new Subject<SynchronizeRequest>();
@@ -288,9 +289,12 @@ export class AuthService {
 			});
 
 		this.endpointsService.snapshot$
-			.pipe(skip(1), takeUntil(this.destroy$))
-			.subscribe(() => {
-				this.refreshSessionViews();
+			.pipe(takeUntil(this.destroy$))
+			.subscribe((snapshot) => {
+				this.currentEndpointSnapshot = snapshot;
+				if (this.currentSettings !== null) {
+					this.refreshSessionViews();
+				}
 			});
 
 		this.synchronizeEnabledSourcesRequestsSubject
@@ -689,10 +693,9 @@ export class AuthService {
 		existing: AuthSourceSessionView | null = null,
 	): string {
 		return (
-			this.endpointsService
-				.getSnapshot()
-				.meta?.oidcSources.find((entry) => entry.source === source)
-				?.displayName ??
+			this.currentEndpointSnapshot?.meta?.oidcSources.find(
+				(entry) => entry.source === source,
+			)?.displayName ??
 			existing?.displayName ??
 			source
 		);

@@ -15,7 +15,7 @@ function useEndpointsAtomValue<T>(
 }
 
 export function useAppCoreEndpointSnapshot() {
-	return useEndpointsAtomValue((service) => service.snapshotBridgeAtom);
+	return useEndpointsAtomValue((service) => service.snapshotAtom);
 }
 
 export function useAppCoreConnectionStatus() {

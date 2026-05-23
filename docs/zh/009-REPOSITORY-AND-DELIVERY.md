@@ -160,6 +160,7 @@ Dashboard Web、Extension Web 与共享 `packages/amagi-app-core` 的非渲染�
 - `ready` 是 output-local / resource-local 语义，不是跨领域共享的固定生命周期标签。每个领域都必须写清楚“谁的 ready 由哪条输出流定义”；例如 SettingsService 的 ready 是首个 `settings$` 值已发出，而依赖 `isAuthenticated$` 的下游应按该判定流定义自己的 ready。
 - 具有 restore/start 语义的领域必须由领域自己暴露 provider bundle，并先从宿主注入的 `StorageService` 一类 capability service 取得默认 seed 来源；initializer 只覆盖 seed 来源，不承担领域流程本身。
 - 领域服务内部订阅统一收敛到 `DestroyRef` / `destroyRef$` 生命周期模式；host / injector 只负责触发 destroy，不继续扩散手工 unsubscribe / dispose 编排。
+- 应用销毁后的调用属于未定义行为。只要相关异步链路和订阅已经被 `takeUntil(destroyed$)` 等生命周期边界正确约束，就不要再叠加 `isDestroyed()`、`disposed` 一类冗余防御检查；确需保留的销毁后错误语义，应由流完成/取消边界统一表达。
 - 共享服务只暴露少量高频 hooks；其它 React UI 直接从服务对象取得 atom 并使用标准 `useAtom` / `useAtomValue`。
 - TanStack Router guard、TanStack Query query client、API client factory、extension background runtime 等非 React 上下文直接从 injector 获取领域服务，不再建立 React-only 上下文传递路径。
 

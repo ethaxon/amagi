@@ -1,8 +1,8 @@
-import { BehaviorSubject, type Observable, ReplaySubject } from "rxjs";
+import { type Observable, ReplaySubject } from "rxjs";
 
-type PeekableReplaySubjectState<T> =
-	| { kind: "empty" }
-	| { kind: "value"; value: T };
+export type PeekableReplaySubjectState<T> =
+	| { hasValue: false }
+	| { hasValue: true; value: T };
 
 export interface PeekableReplaySubject<T> {
 	readonly observable: Observable<T>;
@@ -12,7 +12,7 @@ export interface PeekableReplaySubject<T> {
 	readonly _internal: {
 		hasValue(): boolean;
 		peek(): T;
-		peekOrUndefined(): T | undefined;
+		peekState(): PeekableReplaySubjectState<T>;
 	};
 }
 
@@ -20,41 +20,35 @@ export function createPeekableReplaySubject<T>(
 	bufferSize = 1,
 ): PeekableReplaySubject<T> {
 	const replaySubject = new ReplaySubject<T>(bufferSize);
-	const currentValueSubject = new BehaviorSubject<
-		PeekableReplaySubjectState<T>
-	>({
-		kind: "empty",
-	});
+	let currentState: PeekableReplaySubjectState<T> = {
+		hasValue: false,
+	};
 
 	return {
 		observable: replaySubject.asObservable(),
 		next(value) {
-			currentValueSubject.next({ kind: "value", value });
+			currentState = { hasValue: true, value };
 			replaySubject.next(value);
 		},
 		error(error) {
-			currentValueSubject.error(error);
 			replaySubject.error(error);
 		},
 		complete() {
-			currentValueSubject.complete();
 			replaySubject.complete();
 		},
 		_internal: {
 			hasValue() {
-				return currentValueSubject.getValue().kind === "value";
+				return currentState.hasValue;
 			},
 			peek() {
-				const current = currentValueSubject.getValue();
-				if (current.kind !== "value") {
+				if (!currentState.hasValue) {
 					throw new Error("PeekableReplaySubject has no current value");
 				}
 
-				return current.value;
+				return currentState.value;
 			},
-			peekOrUndefined() {
-				const current = currentValueSubject.getValue();
-				return current.kind === "value" ? current.value : undefined;
+			peekState() {
+				return currentState;
 			},
 		},
 	};

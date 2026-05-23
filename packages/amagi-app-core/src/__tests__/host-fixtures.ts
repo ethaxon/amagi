@@ -103,12 +103,12 @@ export function createTestHostProviders(options: {
 		}),
 		...provideEndpoints({
 			fetchImpl,
-			initialSnapshot: {
+			initializer: () => ({
 				apiBaseUrl: options.snapshot.settings.apiBaseUrl,
 				meta: options.snapshot.meta,
 				connectionStatus: options.snapshot.connectionStatus,
 				connectionMessage: options.snapshot.connectionMessage,
-			},
+			}),
 			refreshOnInitialize: false,
 		}),
 		...provideAuth({

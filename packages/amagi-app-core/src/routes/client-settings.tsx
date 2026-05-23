@@ -34,7 +34,9 @@ import {
 	useAppCoreSelectedAuthSession,
 } from "@ethaxon/amagi-app-core/infra/auth";
 import {
+	createInitialEndpointsSnapshot,
 	type EndpointsSnapshot,
+	isEndpointsSnapshotAvailable,
 	useAppCoreEndpointSnapshot,
 	useAppCoreEndpointsService,
 } from "@ethaxon/amagi-app-core/infra/endpoints";
@@ -102,31 +104,6 @@ function useClientSettingsForm(opts: {
 
 type ClientSettingsForm = ReturnType<typeof useClientSettingsForm>;
 
-function createDraftEndpointSnapshot(apiBaseUrl: string): EndpointsSnapshot {
-	return {
-		apiBaseUrl: apiBaseUrl.trim(),
-		meta: null,
-		connectionStatus: ConnectionStatus.Unknown,
-		connectionMessage: null,
-	};
-}
-
-function copyEndpointSnapshot(snapshot: EndpointsSnapshot): EndpointsSnapshot {
-	return {
-		apiBaseUrl: snapshot.apiBaseUrl,
-		meta: snapshot.meta,
-		connectionStatus: snapshot.connectionStatus,
-		connectionMessage: snapshot.connectionMessage,
-	};
-}
-
-function isEndpointSnapshotAvailable(snapshot: EndpointsSnapshot): boolean {
-	return (
-		snapshot.connectionStatus === ConnectionStatus.Reachable &&
-		snapshot.meta !== null
-	);
-}
-
 export const Route = createFileRoute("/client-settings")({
 	component: ClientSettingsRouteComponent,
 });
@@ -160,7 +137,7 @@ export function ClientSettingsRouteComponent() {
 	const [saveError, setSaveError] = useState<string | null>(null);
 	const [isCheckingConnection, setIsCheckingConnection] = useState(false);
 	const [draftEndpointSnapshot, setDraftEndpointSnapshot] =
-		useState<EndpointsSnapshot>(() => copyEndpointSnapshot(endpointSnapshot));
+		useState<EndpointsSnapshot>(() => endpointSnapshot);
 
 	useEffect(() => {
 		const subscription = settingsService.persistenceFailures$.subscribe(
@@ -179,10 +156,14 @@ export function ClientSettingsRouteComponent() {
 	): Promise<EndpointsSnapshot> {
 		setIsCheckingConnection(true);
 		try {
-			const probedSnapshot = await endpointsService.probeServerMeta(apiBaseUrl);
+			const probedSnapshot = await firstValueFrom(
+				endpointsService.probeServerMeta$(apiBaseUrl),
+			);
 			setDraftEndpointSnapshot(probedSnapshot);
 			if (probedSnapshot.apiBaseUrl === settings.apiBaseUrl.trim()) {
-				endpointsService.applyProbedServerMeta(probedSnapshot);
+				await firstValueFrom(
+					endpointsService.commitProbedSnapshot$(probedSnapshot),
+				);
 			}
 			return probedSnapshot;
 		} finally {
@@ -197,7 +178,7 @@ export function ClientSettingsRouteComponent() {
 			try {
 				const draftApiBaseUrl = value.apiBaseUrl.trim();
 				const probedSnapshot = await checkDraftConnection(draftApiBaseUrl);
-				if (!isEndpointSnapshotAvailable(probedSnapshot)) {
+				if (!isEndpointsSnapshotAvailable(probedSnapshot)) {
 					setSaveError(
 						probedSnapshot.connectionMessage ??
 							"Server metadata must be available before saving settings.",
@@ -218,7 +199,9 @@ export function ClientSettingsRouteComponent() {
 					logLevel: value.logLevel,
 				};
 				await settingsService.replaceSettings(nextSettings);
-				endpointsService.applyProbedServerMeta(probedSnapshot);
+				await firstValueFrom(
+					endpointsService.commitProbedSnapshot$(probedSnapshot),
+				);
 				form.reset(
 					valuesFromSettings(
 						await firstValueFrom(settingsService.settings$.pipe(take(1))),
@@ -242,7 +225,7 @@ export function ClientSettingsRouteComponent() {
 		if (form.state.isDirty) {
 			return;
 		}
-		setDraftEndpointSnapshot(copyEndpointSnapshot(endpointSnapshot));
+		setDraftEndpointSnapshot(endpointSnapshot);
 		setSaveError(null);
 	}, [endpointSnapshot, form.state.isDirty]);
 
@@ -251,7 +234,7 @@ export function ClientSettingsRouteComponent() {
 		setDraftEndpointSnapshot((current) =>
 			current.apiBaseUrl === draftApiBaseUrl
 				? current
-				: createDraftEndpointSnapshot(draftApiBaseUrl),
+				: createInitialEndpointsSnapshot(draftApiBaseUrl),
 		);
 	}, [form.state.values.apiBaseUrl]);
 
@@ -308,9 +291,7 @@ export function ClientSettingsRouteComponent() {
 							onResetDraft={() => {
 								setSaveError(null);
 								form.reset(valuesFromSettings(settings));
-								setDraftEndpointSnapshot(
-									copyEndpointSnapshot(endpointSnapshot),
-								);
+								setDraftEndpointSnapshot(endpointSnapshot);
 							}}
 							saveError={saveError}
 							isCheckingConnection={isCheckingConnection}
