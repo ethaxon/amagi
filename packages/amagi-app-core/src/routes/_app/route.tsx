@@ -1,5 +1,5 @@
-import { requireAuthenticatedRoute } from "@ethaxon/amagi-app-core/infra/auth/guards";
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
+import { requireAuthenticatedRoute } from "../../infra/auth/guards";
 
 export const Route = createFileRoute("/_app")({
 	component: AppLayoutRoute,

@@ -1,5 +1,41 @@
 export { AppCore } from "./AppCore";
 export {
+	APP_CORE_HOST_CONFIG,
+	AppCoreAuthenticatedHomePath,
+	type AppCoreAuthenticatedHomeRoute,
+	type AppCoreHostConfig,
+	AppCoreInjectorProvider,
+	type CreateAppCoreHostProvidersOptions,
+	type CreateAppCoreInjectorOptions,
+	createAppCoreHostProviders,
+	createAppCoreInjector,
+	disposeAppCoreInjector,
+	resolveAppCoreHostConfig,
+	useAppCoreHostConfig,
+	useAppCoreInjection,
+	useAppCoreInjector,
+} from "./infra/app";
+export {
+	useAppCoreAuthService,
+	useAppCoreAuthSessions,
+	useAppCoreIsAuthenticated,
+	useAppCoreSelectedAuthSession,
+	useAppCoreUsableAuthorizationHeader,
+} from "./infra/auth";
+export {
+	APP_CORE_AUTH_CLIENT_FACTORY,
+	APP_CORE_AUTH_SERVICE,
+	APP_CORE_INITIAL_AUTH_SESSIONS,
+	type AppCoreAuthClientFactory,
+	type AppCoreAuthClientHandle,
+	AuthService,
+	type CreateAppCoreAuthClientOptions,
+	createAuthServiceInContext,
+	type ProvideAuthOptions,
+	provideAuth,
+	provideAuthService,
+} from "./infra/auth/service";
+export {
 	APP_CORE_DASHBOARD_CLIENT_FACTORY,
 	type AppCoreBookmarkNodeType,
 	type AppCoreBookmarkNodeView,
@@ -26,21 +62,21 @@ export {
 	type AppCoreUpdateSyncProfileRuleInput,
 } from "./infra/dashboard-client";
 export {
-	APP_CORE_CLIENT_RUNTIME,
-	APP_CORE_HOST_CONFIG,
-	AppCoreAuthenticatedHomePath,
-	type AppCoreAuthenticatedHomeRoute,
-	type AppCoreHostConfig,
-	type CreateAppCoreInjectorOptions,
-	createAppCoreInjector,
-	resolveAppCoreHostConfig,
-	useAppCoreHostConfig,
-} from "./infra/host";
-export {
-	AppCoreInjectorProvider,
-	useAppCoreInjection,
-	useAppCoreInjector,
-} from "./infra/injector";
+	APP_CORE_ENDPOINTS_SERVICE,
+	APP_CORE_FETCH,
+	APP_CORE_INITIAL_ENDPOINTS_SNAPSHOT,
+	createEndpointsServiceInContext,
+	EndpointsService,
+	type EndpointsServiceListener,
+	type EndpointsSnapshot,
+	type ProvideEndpointsOptions,
+	provideEndpoints,
+	provideEndpointsService,
+	useAppCoreConnectionMessage,
+	useAppCoreConnectionStatus,
+	useAppCoreEndpointSnapshot,
+	useAppCoreEndpointsService,
+} from "./infra/endpoints";
 export {
 	APP_CORE_MANUAL_SYNC_CLIENT,
 	type AppCoreManualSyncClient,
@@ -48,3 +84,34 @@ export {
 	type AppCoreManualSyncState,
 	useOptionalAppCoreManualSyncClient,
 } from "./infra/manual-sync";
+export {
+	APP_CORE_SETTINGS_SERVICE,
+	type AppCoreSettingsInitializer,
+	type AppCoreSettingsInitializerFn,
+	areAppCoreClientSettingsEqual,
+	createSettingsServiceInContext,
+	emptyClientSettings,
+	type InitializedDataType,
+	type InitializerFnType,
+	isAppCoreClientSettingsConfigured,
+	normalizeAppCoreClientSettings,
+	type ProvideSettingsOptions,
+	provideSettings,
+	provideSettingsService,
+	type SettingsPersistenceFailure,
+	SettingsService,
+	useAppCoreApiBaseUrl,
+	useAppCoreSelectedAuthSource,
+	useAppCoreSettings,
+	useAppCoreSettingsService,
+} from "./infra/settings";
+export {
+	APP_CORE_STORAGE_SERVICE,
+	provideStorageService,
+	type StorageService,
+	type StorageValue,
+} from "./infra/storage";
+export {
+	createPeekableReplaySubject,
+	type PeekableReplaySubject,
+} from "./infra/utils/rx/peekable-replay-subject";

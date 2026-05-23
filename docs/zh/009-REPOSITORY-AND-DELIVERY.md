@@ -147,6 +147,24 @@ API server 当前在启动阶段组装 `AppState` 时调用 `DatabaseService::in
 
 ## 4. 前端结构建议
 
+### 4.0 前端领域服务规范
+
+Dashboard Web、Extension Web 与共享 `packages/amagi-app-core` 的非渲染逻辑应收敛为不可变领域服务。React 只负责 UI 渲染、局部交互和组件组合；不要把业务状态机、output-local ready 判定、host capability 编排、API client 派生、auth/session 判定写进组件树或多层 provider/context 中。
+
+领域服务实现约束：
+
+- 依赖通过 `injection-js` token 注入，服务内部使用 `x = inject(TOKEN)` 取得依赖。
+- host composition root 负责创建 injector、绑定 environment、storage、history、fetch、browser capability、API client factory 与 feature flag。
+- service 对象本身不可变；领域拥有的可变状态优先通过 service-owned RxJS output/trigger/effect streams 表达。附着在服务对象上的 Jotai atoms 只作为 React 读桥接或局部投影边界，不应重新成为领域 source of truth。
+- 公开 API 必须是安全包装器；任何 `_internal` 传染的同步当前值逃生口都必须留在 private 且 `_` 前缀的 helper 中。若公开写操作可能与异步 restore/seed 竞态，它必须等待自己依赖的具体 ready 输出，而不是把不安全操作直接暴露到外层。
+- `ready` 是 output-local / resource-local 语义，不是跨领域共享的固定生命周期标签。每个领域都必须写清楚“谁的 ready 由哪条输出流定义”；例如 SettingsService 的 ready 是首个 `settings$` 值已发出，而依赖 `isAuthenticated$` 的下游应按该判定流定义自己的 ready。
+- 具有 restore/start 语义的领域必须由领域自己暴露 provider bundle，并先从宿主注入的 `StorageService` 一类 capability service 取得默认 seed 来源；initializer 只覆盖 seed 来源，不承担领域流程本身。
+- 领域服务内部订阅统一收敛到 `DestroyRef` / `destroyRef$` 生命周期模式；host / injector 只负责触发 destroy，不继续扩散手工 unsubscribe / dispose 编排。
+- 共享服务只暴露少量高频 hooks；其它 React UI 直接从服务对象取得 atom 并使用标准 `useAtom` / `useAtomValue`。
+- TanStack Router guard、TanStack Query query client、API client factory、extension background runtime 等非 React 上下文直接从 injector 获取领域服务，不再建立 React-only 上下文传递路径。
+
+`AmagiAuthService` 是前端 auth 的标准服务，不是旧 `ClientRuntime` 的厚封装。它必须内部持有 SecurityDept token-set registry、SecurityDept service 与 host environment；SecurityDept registry 负责 multi-client registration、callback resume、session truth、authorization header 与 authenticated predicate 等 auth 决策输出。AmagiAuthService 只负责 Amagi 的 API base URL、server meta、启用 sources、当前选中 source、日志级别、host persistence 与 UI 投影。
+
 ### 4.1 `apps/dashboard-web`
 
 见 `007-WEB-UI.md`。
@@ -165,6 +183,8 @@ src/
 ```
 
 Dashboard Web 必须演进为正式 SPA，而不是继续扩张单屏 demo。默认技术栈为 React 19+、TanStack Router、TanStack Query、TanStack DB、TanStack Form、TanStack Table、Jotai、RxJS、shadcn/ui 与 Tailwind CSS。shadcn 视觉基线通过 `pnpm dlx shadcn@latest apply --preset bJMSkfGi` 应用。服务端数据通过 Query / DB 管理，表单通过 Form 管理，复杂异步事件流通过 RxJS 管理；不要用大量组件内 `useEffect` + `useState` 手写数据同步。
+
+Auth 相关实现不得为了兼容旧手写形状而在 SecurityDept 上再包一层厚 runtime。Dashboard 只从 injector 取得 `AmagiAuthService` 或其 atoms / commands；route guard 优先使用 SecurityDept 提供的 TanStack guard，缺口处直接调用服务方法。
 
 ### 4.2 `apps/extension-web`
 
@@ -337,12 +357,17 @@ WXT 支持 Safari 构建不等于 amagi 承诺 Safari 原生书签树完整双�
 - `packages/amagi-webext` 已提供 WebExtension bookmarks/storage adapter baseline、capability detection 和 fake-browser tests。
 - `apps/extension-web` 已提供基于 WXT 的 background/popup/options 构建产物 baseline，并已验证 Chrome MV3 build + real extension load smoke、Firefox build + manifest smoke、Safari build + manifest smoke。
 - server-created local node 的 mapping reconcile 已由 `amagi-sync-client` + `amagi-webext` 回填完成。
-- `packages/amagi-auth-client` 根导出只保留 platform-neutral core；Dashboard/page 使用 `/web` 子路径，WebExtension storage/auth helper 使用 `/webext` 子路径。
+- `packages/amagi-app-core/src/infra/auth` 现在承载 platform-neutral auth core，以及共享的 client-meta / session domain types；Dashboard/page 使用 `/infra/auth/web` 子路径，WebExtension storage/auth helper 使用 `/infra/auth/webext` 子路径。
+- 旧 `ClientRuntime` / runtime-atoms 层已经移除。`packages/amagi-app-core` 现在直接拥有 settings/endpoints/auth peer services；宿主只通过 `createAppCoreHostProviders(...)` 提供 auth client adapter，再组合 `provideSettings(...)`、`provideEndpoints(...)`、`provideAuth(...)` 这类 domain provider bundle。`runAppInitializers()` 在过渡期只作为初始 seed dispatcher 使用，不应再被建模为阻塞 shell render 的 bootstrap barrier；服务内部以 RxJS 资源流和 `DestroyRef` 生命周期作为唯一 teardown 模型，宿主销毁只应触发 app-core 的 `DestroyRef`，不要在前端主路径重新引入 runtime 形状的 bridge providers、新的 privileged bootstrap state machine，或额外的 service dispose 链。
+- `apps/dashboard-web` 与 `apps/extension-web` 现在都在挂载时立即渲染共享 `AppCore` shell，再异步触发 `runAppInitializers()` 分发初始 seeds；initializer 失败只显示非阻塞 host notice，不再回退成全屏 loading / bootstrap gate。
+- `SettingsService` 已经把 restore/save 收敛到内部 request streams，并移除了旧的 Idle/Ready resource-state 层；React 读侧通过 suspense-capable 的 `atomWithObservable` bridge 读取 `settings$`，而 settings 领域自己的 ready 语义就是首个 `settings$` 值已发出。`EndpointsService` 从 `settings$` 派生保存的 endpoint snapshot，并通过内部 refresh request queue 执行 reachability / server-meta 刷新；它的 bridge atom 带初值，是因为保存态 snapshot 在 shell render 时存在有意义的 fallback。宿主或 provider initializer 只触发 domain seed / refresh，不再负责编排 settings -> endpoints 的手工订阅与生命周期收尾。
+- `AuthService` 现在同样把 settings/endpoints 变化收敛到服务内部的 RxJS 订阅与同步 request queue：`ensureReady()` / `waitForSelectedSessionSynchronization()`、以及 `login()` / `logout()` 这类 session commands，都只把命令投递到服务内部流中执行；由 `DestroyRef` 驱动的 teardown 必须拒绝 pending synchronization / session command，而不是让等待中的调用悬空。auth 下游的 ready 也必须绑定具体输出，例如 `isAuthenticated$`、`selectedSession$` 或 selected-source synchronization 结果，而不是套用 SettingsService 的 ready 含义。
+- 路由层只在真正需要 auth 判定的受保护 subtree 上等待 selected-source synchronization；`/welcome` 已去掉 `beforeLoad` 式 bootstrap barrier，改为组件内的响应式跳转。对未配置客户端，protected guard 必须立即回 `/client-settings`，而不是先等待 auth sync。
 
 当前缺口：
 
 - 尚未实现自动后台 sync、conflict resolution UI、完整 options/popup 状态管理。
-- 已实现基于 `packages/amagi-auth-client` 的 extension token-set 登录闭环与 background manual sync bearer 注入；production self-hosted host 的 optional permission 授权仍留作后续项。
+- 已实现基于 `packages/amagi-app-core/src/infra/auth` 的 extension token-set 登录闭环与 background manual sync bearer 注入；production self-hosted host 的 optional permission 授权仍留作后续项。
 
 ### Phase 5: Sync Profiles 与规则
 
@@ -757,17 +782,30 @@ implementation iteration 文档统一命名：Guide 使用 `temp/IMPL_ITERn_GUID
 - 移除或隔离裸浏览器原生样式、inline style 草稿和 feature component 内手写 API/effect 数据编排。
 - 验收必须包含视觉/交互验证：Dashboard 宽屏、mobile 窄屏、extension popup、extension options/side panel。
 
-### T19 收敛未登录 UX、Client Settings 与前端 auth runtime
+### T19 收敛未登录 UX、Client Settings 与前端 auth service
 
 补充约束：
 
-- 未配置或未登录时，Dashboard 与 Extension 只能展示 `Welcome` 与 `Client Settings`；受保护业务入口不得出现在导航里。
+- 未配置、server meta 不可达、或没有当前已认证 source 时，Dashboard 与 Extension 只能展示 `Welcome` 与 `Client Settings`；受保护业务入口不得出现在导航里。
 - `Welcome` 负责状态引导：缺配置或 server meta 失败时引导到 Client Settings；meta 成功但未登录时展示已启用登录源；已登录后进入核心工作区。
 - `Client Settings` 负责当前客户端持久配置：API endpoint、连接检查、启用登录源、当前登录态、登录/退出与日志级别。
+- `Client Settings` 必须实现基本配置与高级设置折叠面板；窄屏与 extension popup 必须压缩说明文字和长列表，而不是只做 grid 重排。
+- 当前登录态切换器和登录源多选仅在 server meta 连接成功后可用；无当前选中登录态时必须显示明确空状态。
 - API server 提供 public `GET /api/client/meta`，列出前端安全的 OIDC source、login path 与 config projection path，不需要 bearer，也不得泄漏 secret。
 - API base URL、server meta、登录源、登录态与日志级别必须通过 service/controller + Jotai store/atoms 或等价 adapter 管理，不得散落在 React 页面局部 state。
-- 登录状态判断必须走 `packages/amagi-auth-client` / SecurityDept service 语义；前端组件不得自行检查 `access_token` / `tokens.accessToken`。
+- 登录状态判断必须走 SecurityDept registry-backed `AmagiAuthService` 语义；前端组件不得自行检查 `access_token` / `tokens.accessToken`。
+- Auth service 不允许继续在 amagi 中重造 multi-client registry；SecurityDept registry 是 session/header/authenticated truth，AmagiAuthService 只投影 amagi client settings 与 UI 状态。
 - `devBearerToken` 及同类手填 bearer fallback 从产品 UI 与持久配置中移除；调试用 mock 只能以正式 auth service 同形状注入。
+
+### T19.5 精修 AppCore Welcome / Client Settings UX
+
+补充约束：
+
+- 本任务是 T19 的 UX completion，不扩展 bookmark/sync/vault 新业务。
+- `packages/amagi-app-core` 的 app shell 过滤受保护导航时必须同时满足“有当前选中 source”和“该 source 已认证并能提供 authorization header”；不能只看 selected source 或 enabled source。
+- `Welcome` 必须实现三段条件矩阵：已登录进入核心工作区；未配置或 meta 不可达时主引导到 Client Settings；meta 成功但未登录时主引导到登录源，Client Settings 降级为 “Need more settings?”。
+- `Client Settings` 必须按服务端 API 设置、登录态管理、登录源管理、开发者设置四个区块组织；基本配置和高级设置是折叠面板，窄屏默认压缩。
+- 验收必须覆盖 Dashboard 宽屏、Dashboard 窄屏、extension popup、extension options/side panel 的导航隐藏、折叠状态、登录源/登录态禁用状态和空状态。
 
 ### T20 实现 bookmark HTML import/export 与 Safari 降级桥接
 

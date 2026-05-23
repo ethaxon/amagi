@@ -174,9 +174,10 @@ Should at minimum include:
 
 - Do not add `<all_urls>` to the manifest
 - First-stage host permissions stay limited to `http://localhost/*` and `http://127.0.0.1/*`
-- Validate `apiBaseUrl` and `enabledAuthSources` / `selectedAuthSource` before both options save and background sync (canonical `ClientSettingsV1` shape provided by `@ethaxon/amagi-auth-client`)
+- Validate `apiBaseUrl` and `enabledAuthSources` / `selectedAuthSource` before both options save and background sync (the canonical `ClientSettingsV1` contract comes from the shared app-core settings/auth domain and must not be redefined per extension entrypoint)
+- The extension app-core host should provide a `StorageService` wrapper over `browser.storage.local`; Client Settings load/save and auth persistent/session record stores should all flow through that service so popup/options/background/runtime do not duplicate storage-key and prefix wiring.
 - The popup is the extension's primary operation surface. It exposes login / clear auth, cloud bookmark CRUD, search, manual sync preview/apply, HTML import/export, and native browser tree transfer entrypoints; options mainly carries connection settings, permissions, debugging, long forms, and advanced configuration, while reusing the same routes and feature components as popup / side panel
-- Background manual sync reads the authorization header from the shared auth runtime/controller; it must not rely on a manually entered bearer token as a product path
+- Background manual sync obtains `AmagiAuthService` from the injector and uses its SecurityDept registry-backed authorization header; it must not rely on a manually entered bearer token or custom auth runtime as a product path
 - Production self-hosted HTTPS hosts and optional permissions remain future work
 - WXT dev runner should keep persistent browser profiles under `temp/chrome-user-data` and `temp/firefox-user-data` so local extension options and test bookmark trees survive `just dev` restarts. These directories are local-only and ignored by git.
 
@@ -318,9 +319,9 @@ Iter9 completes the migration from `packages/browser-adapter-chromium` to `packa
 - Manifest and entrypoint declarations
 - Background/popup/options/side panel hosting and assembly
 - Build, packaging, cross-browser output
-- Injecting shared UI shell and calling shared packages
+- Mounting the shared `AppCore` shell, host injector, and calling shared packages
 
-Popup, options, and side panel are not three separate products. They should reuse the same Router / Query / DB / Form / Table / Jotai / RxJS providers and feature modules, changing default route, navigation, and layout density only by container width, permissions, and browser capability. The popup must complete most amagi extension user paths; options is not the only surface for ordinary functionality.
+Popup, options, and side panel are not three separate products. They should reuse the same `AppCore` shell, routes, feature modules, injector-backed domain services, and React read bridges, changing default route, navigation, and layout density only by container width, permissions, and browser capability. The popup must complete most amagi extension user paths; options is not the only surface for ordinary functionality.
 
 Do not deposit the following in this layer:
 

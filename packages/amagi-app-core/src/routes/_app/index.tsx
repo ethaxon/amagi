@@ -1,4 +1,4 @@
-import { resolveAppCoreHostConfig } from "@ethaxon/amagi-app-core/infra/host";
+import { resolveAppCoreHostConfig } from "@ethaxon/amagi-app-core/infra/app";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/_app/")({

@@ -4,7 +4,6 @@
 	"type": "module",
 	"dependencies": {
 		"@ethaxon/amagi-app-core": "workspace:*",
-		"@ethaxon/amagi-auth-client": "workspace:*",
 		"@ethaxon/amagi-sync-client": "workspace:*",
 		"@ethaxon/amagi-webext": "workspace:*",
 		"@tailwindcss/vite": "^4.2.4",

@@ -52,7 +52,6 @@
 }
 
 :root {
-	--app-shell-min-width: 40rem;
 	--background: oklch(1 0 0);
 	--foreground: oklch(0.147 0.004 49.25);
 	--card: oklch(1 0 0);
@@ -124,11 +123,6 @@
 @layer base {
 	* {
 		@apply border-border outline-ring/50;
-	}
-	html,
-	body,
-	#root {
-		min-width: var(--app-shell-min-width);
 	}
 	body {
 		@apply bg-background text-foreground;

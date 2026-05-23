@@ -18,6 +18,7 @@ The frontend baseline is now:
 - TanStack Table for table/list presentation
 - Jotai for cross-component local UI state or complex client state
 - RxJS for complex asynchronous event streams such as extension runtime messages, browser capability state, and sync progress streams
+- `injection-js` for constructing immutable domain services; React only consumes atoms, queries, forms, and commands exposed by those services
 
 Formal user paths must no longer be implemented as raw `<button>` / `<select>` / inline style / demo-form UI. Native elements are acceptable only inside shadcn wrappers or unavoidable boundaries such as file inputs.
 
@@ -73,9 +74,10 @@ Dashboard Web and Extension Web should share the same functional information arc
 Routes and navigation must be gated by client configuration and login state:
 
 - When the API base URL is not configured, or `GET /api/client/meta` cannot be loaded, only `Welcome` and `Client Settings` are shown.
-- When server meta is loaded but the user is not logged in, only `Welcome` and `Client Settings` are shown; protected entries such as Libraries, Search, Sync, Transfers, and Native must not appear.
+- When server meta is loaded but there is no current authenticated source, only `Welcome` and `Client Settings` are shown; protected entries such as Libraries, Search, Sync, Transfers, and Native must not appear.
+- “Logged in” does not mean `selectedAuthSource` is non-null, and it does not mean a token field exists. It must be expressed by `AmagiAuthService` deriving the current selected source authenticated predicate and valid authorization header from the SecurityDept registry/service.
 - After login, Dashboard defaults to Libraries, while the extension popup defaults to the Sync / Export primary workspace.
-- Protected route loaders / beforeLoad handlers / wrappers consume the shared auth service / controller state and return to Welcome when the requirement is not met.
+- Protected route loaders / beforeLoad handlers / wrappers consume `AmagiAuthService`. When SecurityDept provides a matching TanStack Router guard, use that guard first; non-React contexts not covered by SecurityDept fetch the service directly from the injector and return to Welcome when the requirement is not met.
 
 The app shell needs at minimum:
 
@@ -99,8 +101,9 @@ Behavior:
 
 - When logged in, redirect or clearly guide to the core workspace. Dashboard goes to Libraries; Extension goes to the Sync / Export primary workspace.
 - When basic client configuration is missing, or the API server meta endpoint cannot be loaded, show a primary `Client Settings` button with short explanatory copy.
-- When configuration and meta are available but the user is not logged in, show login buttons for the currently enabled auth sources. The source list comes from server meta plus client-local enabled-source settings.
-- `Client Settings` remains reachable in this state, but as a lower-prominence “Need more settings?” entry.
+- When configuration and meta are available but there is no current authenticated source, show login buttons for the currently enabled auth sources. The source list comes from server meta plus client-local enabled-source settings.
+- If a source is enabled but unauthenticated, its action is an external login guide. If a source is authenticated but not current, its action clearly switches the current login state.
+- `Client Settings` remains reachable in this state, but as a lower-prominence “Need more settings?” entry; it must not compete visually with the primary login CTA.
 
 ### 4.1 Libraries Page
 
@@ -162,15 +165,15 @@ The current Iter11 baseline only implements the first sync profile management sc
 - selected profile detail: edit profile, list targets, add/delete target, list rules, add/edit/delete rule
 - error panel: display API error code / message
 
-Starting in Iter15, Dashboard / Extension need a shared formal bookmark management UI:
+Dashboard and Extension already share the same `packages/amagi-app-core` composition root and continue to extend bookmark management on top of that baseline:
 
 - Add or refactor `packages/amagi-app-core` / the shared frontend app layer based on shadcn + Tailwind CSS and `injection-js` in non-reflect-metadata mode; bookmark management should no longer be assembled from demo forms or raw native controls inside Dashboard / Extension.
 - The current shared package foundation must evolve into reusable bookmark tree, node editor, create actions, move target picker, delete/restore action entrypoints, HTML import/export panel, native transfer panel, command/search entry, responsive layout primitives, and loading / empty / error / populated / stale states.
 - The HTML import/export panel receives typed callbacks from the container; the shared UI owns file reading, mode selection, target/root selectors, excluded paths/titles, preview summary, apply confirmation, and export download, but not auth, API base URLs, or business clients.
 - The extension popup is the compact form of the full amagi extension SPA. It should carry the main entrypoints for cloud bookmark CRUD, search, sync preview/apply, HTML import/export, and native browser tree transfer. Because width is constrained, the popup can reprioritize hierarchy through navigation menus, tabs, drill-down views, command palette, and bottom actions, but core functionality must not be moved permanently to options-only workflows.
 - Extension options / side panel reuse the same routes, feature components, and data layer. Options mainly carries connection settings, permissions, debugging, long forms, and advanced configuration; side panel provides a wider layout for sustained management. An action may be options-only only when browser capability or file-selection constraints explicitly require it.
-- `apps/dashboard-web` and `apps/extension-web` now mount the same `packages/amagi-app-core` `AppCore` composition root. Dashboard uses browser history; extension popup / options / sidepanel reuse the same route tree and choose default entry flows through host config plus memory history.
-- Because extension host storage such as `browser.storage.local` is asynchronous, the extension host must load local config and create the client runtime before handing the injector to `AppCore`; do not fall back to duplicated router/provider shells per entrypoint.
+- `apps/dashboard-web` and `apps/extension-web` now mount the same `packages/amagi-app-core` `AppCore` composition root. Dashboard uses browser history; extension popup / options / sidepanel reuse the same route tree and choose default entry flows through host config plus memory history. Hosts only assemble host providers, history, and capability adapters, then bind a host-specific `StorageService` in the composition root; `provideSettings()` reads its default seed from that service, and auth client handles also request persistent/session record stores from it instead of flattening domain-internal initialization details into host-specific runtime wiring.
+- Extension host asynchronous storage boundaries should live inside the `StorageService` implementation, which owns `browser.storage.local`, Client Settings persistence, and auth record-store prefix rules; the host only creates the injector, renders the shell, and may call `runAppInitializers()` asynchronously as a provider-initializer dispatch path. Do not turn the host back into the owner of per-domain seed orchestration, do not hang shell render on `runAppInitializers()`, and do not fall back to duplicated router/provider shells per entrypoint or a raw runtime-shaped dependency on the shared UI main path.
 - UI must be responsive for:
   - desktop Dashboard wide screens
   - mobile Web / PWA narrow screens
@@ -213,18 +216,39 @@ Displays:
 
 Client Settings does not carry business CRUD. It answers which server this client connects to, which login sources are enabled, which login state is selected, and what debug log level is active.
 
+Client Settings must follow this structure:
+
+- Basic configuration is a collapsible panel. On narrow screens and in the extension popup, non-critical explanatory copy defaults to collapsed while status summaries and primary actions remain visible.
+- The server API section contains the endpoint input, Save, Reset, explanatory copy, connection status, and Check connection. Input changes only update local draft state; Save commits to client-local persisted settings and triggers one connection check; Reset returns to the last saved value.
+- The auth session management section first shows the current session. When no current session is selected, show “No current selected session.” or equivalent English copy. When a current session exists, show source type, session status, user/subject information, and error message when present.
+- The current session switcher is only enabled after server meta connection succeeds. It lists all enabled sources and their logged-in / logged-out state. Authenticated entries provide switch-current and logout actions; unauthenticated entries provide a login action.
+- The auth source management section is only enabled after server meta connection succeeds. The multi-select list comes from server meta; at least one source remains enabled; disabling a source clears that source’s local login state.
+- Advanced settings is a collapsible panel. Initially it only contains the developer log-level selector and explains that debug/trace levels increase console diagnostics.
+- Dashboard, extension popup, extension side panel, and extension options share the same Client Settings semantics, changing only density and default panel expansion by container width.
+
 ---
 
 ## 5. State Management Strategy
 
 ### 5.0 Client Runtime and Auth State
 
-Cross-component state such as server API source, server meta, enabled auth sources, selected auth source, login sessions, theme, and log level must not be bound to React page-local variables. It should be owned by immutable services/controllers created at the host composition root, then bridged into React through a Jotai vanilla store/atoms or an equivalent adapter.
+Cross-component state such as server API source, server meta, enabled auth sources, selected auth source, login sessions, theme, and log level must not be bound to React page-local variables. It should be owned by immutable domain services/controllers created at the host composition root, then bridged into React through Jotai atoms attached to those services, `atomWithObservable`, or an equivalent read adapter. Future domain services should follow the same style: React is a UI rendering library, not the owner of business state machines, output-local readiness decisions, host capability orchestration, or API/client derivation logic.
+
+`AmagiAuthService` is the standard frontend auth domain service:
+
+- The service object is immutable. Dependencies are injected through `injection-js` tokens, with service internals using `x = inject(TOKEN)` to obtain them.
+- Internally, the service owns the SecurityDept token-set registry, related SecurityDept services, host environment, persistence adapter, callback/location/history/fetch/storage capabilities, and any other necessary host boundary.
+- The SecurityDept registry is the multi-client/source/session truth. Amagi must not maintain a parallel `handles`, `sessions`, `currentAuthSelection`, or custom auth runtime.
+- The service exposes fine-grained Jotai atoms attached to the service object, for example `settingsAtom`, `serverMetaAtom`, `enabledSourcesAtom`, `selectedSourceAtom`, `selectedSessionAtom`, `authorizationHeaderAtom`, `isAuthenticatedAtom`, and `connectionStatusAtom`. These atoms are React read bridges derived from service-owned outputs; whether a given bridge uses Suspense or an initial value depends on the resource semantics of that output rather than a single template.
+- `ready` must always be defined against the concrete output a caller depends on instead of acting as a shared lifecycle stage. If a consumer only needs the first `settings$` value, settings readiness is enough; if it actually gates on `isAuthenticated$`, auth readiness must be defined against that output instead.
+- Common reads may get thin hooks. Other UI should obtain atoms from `AmagiAuthService` and use standard `useAtom` / `useAtomValue`; do not create equivalent context hooks on top.
+- Complex auth events, SecurityDept auth event streams, background/session restore, callback resume, browser runtime messages, and similar flows use RxJS bridges over SecurityDept Observable / Subject-like APIs. Ordinary local UI interaction stays in components or local Jotai atoms.
+- TanStack Router guards, TanStack Query query clients, API client factories, and other non-React contexts fetch `AmagiAuthService` directly from the injector. Do not create React provider / context propagation paths for them.
 
 Requirements:
 
 - Dashboard localStorage and Extension chrome storage are persistence adapters, not state sources read and written directly by page components.
-- Login state is expressed by `packages/amagi-auth-client` / SecurityDept client service via `isAuthenticated()`, snapshots, authorization headers, or equivalent controller state.
+- Login state is expressed by atoms or service methods derived by `AmagiAuthService` from the SecurityDept registry/service.
 - Application components must not inspect `access_token`, `tokens.accessToken`, or localStorage token fields to decide whether a user is logged in.
 - `devBearerToken`, `manualBearerToken`, `fallbackBearerToken`, and similar manually entered bearer fields must not enter formal UI or persisted configuration. Debugging needs should use a development/mock service with the same shape as the formal auth service.
 

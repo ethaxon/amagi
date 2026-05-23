@@ -1,66 +1,49 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+	AppCoreAuthenticatedHomePath,
+	createAppCoreInjector,
+	runAppInitializers,
+} from "../infra/app";
 import {
 	AuthSourceSessionStatus,
-	type ClientRuntime,
-	type ClientRuntimeSnapshot,
 	ConnectionStatus,
 	defaultClientSettings,
-} from "@ethaxon/amagi-auth-client";
-import { describe, expect, it, vi } from "vitest";
+} from "../infra/auth";
 import {
 	redirectAuthenticatedUsers,
 	requireAuthenticatedRoute,
 } from "../infra/auth/guards";
-import {
-	AppCoreAuthenticatedHomePath,
-	createAppCoreInjector,
-} from "../infra/host";
+import { createTestHostProviders, createTestSnapshot } from "./host-fixtures";
 
-function createSnapshot(
-	overrides: Partial<ClientRuntimeSnapshot> = {},
-): ClientRuntimeSnapshot {
-	return {
-		settings: {
-			...defaultClientSettings("http://127.0.0.1:7800"),
-			enabledAuthSources: ["default"],
-			selectedAuthSource: "default",
-		},
-		meta: null,
-		connectionStatus: ConnectionStatus.Unknown,
-		connectionMessage: null,
-		sessions: {},
-		currentAuthSelection: null,
-		...overrides,
-	};
-}
-
-function createRuntimeHarness(snapshot: ClientRuntimeSnapshot) {
-	const refreshMeta = vi.fn(async () => null);
-	const ensureReady = vi.fn(async () => {});
-	const runtime: ClientRuntime = {
-		getSnapshot: () => snapshot,
-		subscribe: () => () => {},
-		getAuthClient: () => null,
-		authorizationHeader: () => null,
-		updateSettings: async () => {},
-		selectSource: () => {},
-		refreshMeta,
-		ensureReady,
-		login: async () => {},
-		logout: async () => {},
-		dispose: () => {},
-	};
-
-	return {
-		runtime,
-		refreshMeta,
-		ensureReady,
-	};
+function createDeferred() {
+	let resolve!: () => void;
+	const promise = new Promise<void>((resolvePromise) => {
+		resolve = resolvePromise;
+	});
+	return { promise, resolve };
 }
 
 describe("AppCore auth guards", () => {
-	it("redirects authenticated users to the configured host home", async () => {
-		const snapshot = createSnapshot({
-			currentAuthSelection: "default",
+	it("redirects authenticated users after only the selected source settles", async () => {
+		const defaultReady = createDeferred();
+		const ensureReady = vi.fn((source: string) => {
+			if (source === "default") {
+				return defaultReady.promise;
+			}
+			return new Promise<void>(() => {});
+		});
+		const snapshot = createTestSnapshot({
+			settings: {
+				...defaultClientSettings("http://127.0.0.1:7800"),
+				enabledAuthSources: ["default", "corp"],
+				selectedAuthSource: "default",
+			},
+			connectionStatus: ConnectionStatus.Reachable,
+			meta: {
+				service: "amagi",
+				defaultOidcSource: "default",
+				oidcSources: [],
+			},
 			sessions: {
 				default: {
 					source: "default",
@@ -72,42 +55,75 @@ describe("AppCore auth guards", () => {
 				},
 			},
 		});
-		const { runtime, refreshMeta, ensureReady } =
-			createRuntimeHarness(snapshot);
 		const injector = createAppCoreInjector({
-			clientRuntime: runtime,
+			hostProviders: createTestHostProviders({
+				snapshot,
+				onEnsureReady: ensureReady,
+			}),
 			hostConfig: {
 				authenticatedHomePath: AppCoreAuthenticatedHomePath.Sync,
 			},
 		});
+		await runAppInitializers(injector);
 
-		await expect(redirectAuthenticatedUsers(injector)).resolves.toBe("/sync");
-		expect(refreshMeta).toHaveBeenCalledOnce();
-		expect(ensureReady).toHaveBeenCalledOnce();
+		const redirectPromise = redirectAuthenticatedUsers(injector);
+		let resolved = false;
+		void redirectPromise.then(() => {
+			resolved = true;
+		});
+		await Promise.resolve();
+		expect(resolved).toBe(false);
+
+		defaultReady.resolve();
+		await expect(redirectPromise).resolves.toBe("/sync");
+		expect(ensureReady).toHaveBeenCalledWith("default");
+		expect(ensureReady).toHaveBeenCalledTimes(1);
 	});
 
 	it("sends protected routes to client settings when the client is not configured", async () => {
-		const snapshot = createSnapshot({
+		const snapshot = createTestSnapshot({
 			settings: defaultClientSettings(""),
 		});
-		const { runtime } = createRuntimeHarness(snapshot);
-		const injector = createAppCoreInjector({ clientRuntime: runtime });
+		const injector = createAppCoreInjector({
+			hostProviders: createTestHostProviders({ snapshot }),
+		});
+		await runAppInitializers(injector);
 
 		await expect(requireAuthenticatedRoute(injector)).resolves.toBe(
 			"/client-settings",
 		);
 	});
 
+	it("does not wait for auth synchronization before sending unconfigured clients to settings", async () => {
+		const ensureReady = vi.fn(() => new Promise<void>(() => {}));
+		const injector = createAppCoreInjector({
+			hostProviders: createTestHostProviders({
+				snapshot: createTestSnapshot({
+					settings: defaultClientSettings(""),
+				}),
+				onEnsureReady: ensureReady,
+			}),
+		});
+		await runAppInitializers(injector);
+
+		await expect(requireAuthenticatedRoute(injector)).resolves.toBe(
+			"/client-settings",
+		);
+		expect(ensureReady).not.toHaveBeenCalled();
+	});
+
 	it("sends configured but unauthenticated users back to welcome", async () => {
-		const { runtime } = createRuntimeHarness(createSnapshot());
-		const injector = createAppCoreInjector({ clientRuntime: runtime });
+		const snapshot = createTestSnapshot();
+		const injector = createAppCoreInjector({
+			hostProviders: createTestHostProviders({ snapshot }),
+		});
+		await runAppInitializers(injector);
 
 		await expect(requireAuthenticatedRoute(injector)).resolves.toBe("/welcome");
 	});
 
 	it("allows configured authenticated users through protected routes", async () => {
-		const snapshot = createSnapshot({
-			currentAuthSelection: "default",
+		const snapshot = createTestSnapshot({
 			sessions: {
 				default: {
 					source: "default",
@@ -119,9 +135,55 @@ describe("AppCore auth guards", () => {
 				},
 			},
 		});
-		const { runtime } = createRuntimeHarness(snapshot);
-		const injector = createAppCoreInjector({ clientRuntime: runtime });
+		const injector = createAppCoreInjector({
+			hostProviders: createTestHostProviders({ snapshot }),
+		});
+		await runAppInitializers(injector);
 
 		await expect(requireAuthenticatedRoute(injector)).resolves.toBeNull();
+	});
+
+	it("treats an authenticated session without authorization header as unauthenticated", async () => {
+		const snapshot = createTestSnapshot({
+			sessions: {
+				default: {
+					source: "default",
+					displayName: "Default",
+					status: AuthSourceSessionStatus.Authenticated,
+					subject: "user-1",
+					message: null,
+					authorizationHeader: null,
+				},
+			},
+		});
+		const injector = createAppCoreInjector({
+			hostProviders: createTestHostProviders({ snapshot }),
+		});
+		await runAppInitializers(injector);
+
+		await expect(requireAuthenticatedRoute(injector)).resolves.toBe("/welcome");
+		await expect(redirectAuthenticatedUsers(injector)).resolves.toBeNull();
+	});
+
+	it("treats an authenticated session with empty-string authorization header as unauthenticated", async () => {
+		const snapshot = createTestSnapshot({
+			sessions: {
+				default: {
+					source: "default",
+					displayName: "Default",
+					status: AuthSourceSessionStatus.Authenticated,
+					subject: "user-1",
+					message: null,
+					authorizationHeader: "   ",
+				},
+			},
+		});
+		const injector = createAppCoreInjector({
+			hostProviders: createTestHostProviders({ snapshot }),
+		});
+		await runAppInitializers(injector);
+
+		await expect(requireAuthenticatedRoute(injector)).resolves.toBe("/welcome");
+		await expect(redirectAuthenticatedUsers(injector)).resolves.toBeNull();
 	});
 });

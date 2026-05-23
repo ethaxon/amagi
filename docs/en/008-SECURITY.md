@@ -172,10 +172,15 @@ Cookie sessions can be an optional later addition for Dashboard same-origin UX, 
 
 Dashboard Web, extension popup, side panel, options, and background sync must share the same SecurityDept token-set semantics. Frontend components must not decide login state by inspecting `access_token`, `tokens.accessToken`, localStorage token fields, or hand-written bearer strings.
 
+Frontend authentication is standardized as an immutable `AmagiAuthService` domain service, not as another amagi-owned multi-client auth runtime. Internally, the service owns the SecurityDept token-set registry, SecurityDept client/service objects, and callback / location / storage / fetch environment, and models settings seeds, session synchronization, callback resume, authorization headers, and authenticated decisions through RxJS resource/decision/effect streams. Jotai atoms attached to the service object are React read bridges over those outputs. Amagi only expresses API base URL, server meta, enabled sources, selected source, log level, and host persistence at the service boundary. `ready` must also be defined against concrete auth outputs such as `isAuthenticated$` or selected-source synchronization results rather than borrowing SettingsService readiness semantics.
+
 Requirements:
 
-- Login state is expressed by `packages/amagi-auth-client` / SecurityDept client service `isAuthenticated()`, snapshots, authorization headers, or equivalent controller state.
-- Route guards, business API clients, and UI status prompts consume the same auth runtime/controller.
+- Dependencies needed by `AmagiAuthService` are injected through `injection-js`, with service internals using `x = inject(TOKEN)` to obtain dependencies; do not wrap an equivalent auth provider through React context.
+- Login state is primarily expressed by RxJS decision outputs derived by `AmagiAuthService` from the SecurityDept registry/service, then bridged into React through Jotai atoms such as selected source, selected session, authorization header, and authenticated predicate. Only the most common reads get thin hooks; other consumers obtain atoms from the service object and use standard `useAtom` / `useAtomValue`. Whether a given bridge keeps an initial value or suspends must follow the resource semantics of that concrete output.
+- Route guards, business API clients, TanStack Query query clients, and UI status prompts consume the same `AmagiAuthService`. When SecurityDept provides a TanStack Router guard adapter, use it first; non-React contexts not covered by SecurityDept fetch `AmagiAuthService` directly from the injector.
+- Complex auth events, SecurityDept auth event streams, callback resume, background/session restore, and similar orchestration use RxJS bridges over SecurityDept Observable / Subject-like event APIs; ordinary local UI interactions should not be over-wrapped in RxJS.
+- React only renders UI and owns small local interaction state. It must not own login restore, readiness checks, header derivation, source registry, callback resume, or similar authentication logic.
 - `devBearerToken`, `manualBearerToken`, `fallbackBearerToken`, and similar manually entered bearer fields must not be formal UI, persisted configuration, or the default happy path.
 - When debugging or tests need a bearer substitute, inject a development/mock service with the same shape as the formal auth service instead of exposing a token textarea in product UI.
 
@@ -297,7 +302,7 @@ Extensions need their own controlled session, related to but not identical to th
 
 The extension authentication baseline should preferentially use the SecurityDept `token-set-context` `backend-oidc` mode product, bound by amagi to the specific browser client / extension instance. Do not treat the Dashboard cookie session as an implicit credential for extension background sync API.
 
-In the current implementation, Dashboard and the extension share `packages/amagi-auth-client` as the frontend auth boundary. The package root only exports platform-neutral types, route builders, and storage-independent helpers; Dashboard/page callback helpers are imported from `@ethaxon/amagi-auth-client/web`, while WebExtension storage adapters and extension auth helpers are imported from `@ethaxon/amagi-auth-client/webext`. The extension adapts SecurityDept record stores onto `browser.storage.local` so popup, options, and background reuse the same token-set state.
+In the current implementation, Dashboard and the extension share `packages/amagi-app-core/src/infra/auth` as the frontend auth boundary. The shared auth domain, route builders, and storage-independent auth adapters live under `@ethaxon/amagi-app-core/infra/auth`; Dashboard/page callback adapters are imported from `@ethaxon/amagi-app-core/infra/auth/web`, while WebExtension auth adapters are imported from `@ethaxon/amagi-app-core/infra/auth/webext`. The extension host then binds `browser.storage.local` through `StorageService` plus the related webext auth storage adapters so popup, options, and background reuse the same token-set state without an extra `amagi-auth-client` wrapper package.
 
 ### 8.2 Minimal Local Storage
 

@@ -1,19 +1,16 @@
 import { AppLayout } from "@ethaxon/amagi-app-core/components/layout/app-layout";
-import { useAppCoreHostConfig } from "@ethaxon/amagi-app-core/infra/host";
-import {
-	isClientRuntimeAuthenticated,
-	useAppCoreClientRuntime,
-} from "@ethaxon/amagi-app-core/infra/runtime";
+import { useAppCoreHostConfig } from "@ethaxon/amagi-app-core/infra/app";
+import { useAppCoreAuthService } from "@ethaxon/amagi-app-core/infra/auth";
 import { createRootRouteWithContext, Outlet } from "@tanstack/react-router";
 import { TanStackRouterDevtools } from "@tanstack/react-router-devtools";
-import type { ReflectiveInjector } from "injection-js";
+import type { Injector } from "injection-js";
 import { useEffect } from "react";
 
 const AUTH_CALLBACK_PATH_PATTERN =
 	/^\/auth\/token-set\/oidc\/source\/[^/]+\/callback$/u;
 
 function AuthCallbackBootstrap() {
-	const runtime = useAppCoreClientRuntime();
+	const authService = useAppCoreAuthService();
 	const hostConfig = useAppCoreHostConfig();
 
 	useEffect(() => {
@@ -21,14 +18,13 @@ function AuthCallbackBootstrap() {
 
 		async function completeCallback() {
 			try {
-				await runtime.ensureReady();
+				await authService.waitForSelectedSessionSynchronization();
 				if (cancelled) {
 					return;
 				}
 
-				const snapshot = runtime.getSnapshot();
 				globalThis.location.replace(
-					isClientRuntimeAuthenticated(snapshot)
+					authService.isAuthenticatedSnapshot()
 						? hostConfig.authenticatedHomePath
 						: "/welcome",
 				);
@@ -44,7 +40,7 @@ function AuthCallbackBootstrap() {
 		return () => {
 			cancelled = true;
 		};
-	}, [hostConfig.authenticatedHomePath, runtime]);
+	}, [authService, hostConfig.authenticatedHomePath]);
 
 	return (
 		<div className="rounded-xl border border-border/70 bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
@@ -72,7 +68,7 @@ const RootLayout = () => (
 );
 
 export interface AppRouterContext {
-	injector: ReflectiveInjector;
+	injector: Injector;
 }
 
 export const Route = createRootRouteWithContext<AppRouterContext>()({

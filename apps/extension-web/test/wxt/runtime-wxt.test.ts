@@ -1,4 +1,4 @@
-import type { AmagiAuthClient } from "@ethaxon/amagi-auth-client/web";
+import type { AmagiAuthClient } from "@ethaxon/amagi-app-core/infra/auth/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { browser } from "wxt/browser";
 import { fakeBrowser } from "wxt/testing/fake-browser";

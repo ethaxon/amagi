@@ -56,13 +56,13 @@ test("loads the MV3 service worker, popup, options, and background status path",
 		}),
 	).toBeVisible();
 	await expect(
-		popupPage.getByText("Connection", { exact: true }),
+		popupPage.getByRole("heading", { name: "Server API settings" }),
 	).toBeVisible();
 	await expect(
-		popupPage.getByText("Auth sources and sessions", { exact: true }),
+		popupPage.getByRole("heading", { name: "Session management" }),
 	).toBeVisible();
 	await expect(
-		popupPage.getByText("Current session", { exact: true }),
+		popupPage.getByRole("heading", { name: "Auth source management" }),
 	).toBeVisible();
 	await expect(popupPage.getByRole("link", { name: /Libraries/u })).toHaveCount(
 		0,
@@ -113,10 +113,10 @@ test("loads the MV3 service worker, popup, options, and background status path",
 		optionsPage.getByRole("textbox", { name: /API base URL/i }),
 	).toHaveValue("http://localhost:7801");
 	await expect(
-		optionsPage.getByText("Connection", { exact: true }),
+		optionsPage.getByRole("heading", { name: "Server API settings" }),
 	).toBeVisible();
 	await expect(
-		optionsPage.getByText("Auth sources and sessions", { exact: true }),
+		optionsPage.getByRole("heading", { name: "Auth source management" }),
 	).toBeVisible();
 	await expect(
 		optionsPage.getByRole("link", { name: /Libraries/u }),

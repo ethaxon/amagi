@@ -8,15 +8,20 @@ import {
 	CardTitle,
 } from "@ethaxon/amagi-app-core/components/ui/card";
 import { Separator } from "@ethaxon/amagi-app-core/components/ui/separator";
-import { useAppCoreHostConfig } from "@ethaxon/amagi-app-core/infra/host";
 import {
 	connectionStatusLabel,
 	connectionStatusTone,
-	isClientRuntimeAuthenticated,
-	selectedRuntimeSession,
-	useAppCoreClientRuntimeSnapshot,
-	useEnsureAppCoreRuntimeReady,
-} from "@ethaxon/amagi-app-core/infra/runtime";
+	useAppCoreHostConfig,
+} from "@ethaxon/amagi-app-core/infra/app";
+import {
+	useAppCoreIsAuthenticated,
+	useAppCoreSelectedAuthSession,
+} from "@ethaxon/amagi-app-core/infra/auth";
+import {
+	useAppCoreConnectionMessage,
+	useAppCoreConnectionStatus,
+} from "@ethaxon/amagi-app-core/infra/endpoints";
+import { useAppCoreSettings } from "@ethaxon/amagi-app-core/infra/settings";
 import { cn } from "@ethaxon/amagi-app-core/infra/utils";
 import { Link, useLocation } from "@tanstack/react-router";
 import {
@@ -92,18 +97,19 @@ const primaryNavigation = [
 export function AppLayout({ children }: { children: React.ReactNode }) {
 	const location = useLocation();
 	const hostConfig = useAppCoreHostConfig();
-	const snapshot = useAppCoreClientRuntimeSnapshot();
-	const authenticated = isClientRuntimeAuthenticated(snapshot);
-	const selectedSession = selectedRuntimeSession(snapshot);
-
-	useEnsureAppCoreRuntimeReady();
+	const connectionStatus = useAppCoreConnectionStatus();
+	const connectionMessage = useAppCoreConnectionMessage();
+	const settings = useAppCoreSettings();
+	const authenticated = useAppCoreIsAuthenticated();
+	const selectedSession = useAppCoreSelectedAuthSession();
+	const activeSession = authenticated ? selectedSession : null;
 
 	const navigation = primaryNavigation.filter(
 		(item) => !item.requiresAuth || authenticated,
 	);
 
 	return (
-		<div className="min-h-dvh min-w-[var(--app-shell-min-width)] bg-[radial-gradient(circle_at_top,_hsl(var(--primary)/0.12),_transparent_32%),linear-gradient(180deg,_hsl(var(--background)),_hsl(var(--muted)/0.35))]">
+		<div className="min-h-dvh bg-[radial-gradient(circle_at_top,_hsl(var(--primary)/0.12),_transparent_32%),linear-gradient(180deg,_hsl(var(--background)),_hsl(var(--muted)/0.35))]">
 			<header className="border-b border-border/60 bg-background/80 backdrop-blur">
 				<div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-5 sm:px-6 lg:flex-row lg:items-end lg:justify-between lg:px-8">
 					<div className="space-y-2">
@@ -120,11 +126,11 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 						</div>
 					</div>
 					<div className="flex flex-wrap items-center gap-2">
-						<Badge variant={connectionStatusTone(snapshot.connectionStatus)}>
-							{connectionStatusLabel(snapshot.connectionStatus)}
+						<Badge variant={connectionStatusTone(connectionStatus)}>
+							{connectionStatusLabel(connectionStatus)}
 						</Badge>
-						{selectedSession ? (
-							<Badge variant="secondary">{selectedSession.displayName}</Badge>
+						{activeSession ? (
+							<Badge variant="secondary">{activeSession.displayName}</Badge>
 						) : null}
 						<Button asChild size="sm" variant="outline">
 							<Link to="/client-settings">Configure client</Link>
@@ -132,8 +138,34 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 					</div>
 				</div>
 			</header>
+			<nav
+				aria-label="Compact navigation"
+				className="mx-auto flex max-w-7xl gap-2 overflow-x-auto px-4 pt-4 pb-2 sm:px-6 lg:hidden"
+				data-slot="compact-nav"
+			>
+				{navigation.map((item) => {
+					const Icon = item.icon;
+					const active =
+						location.pathname === item.to ||
+						location.pathname.startsWith(`${item.to}/`);
+					return (
+						<Button
+							asChild
+							className={cn("shrink-0 gap-2")}
+							key={`compact-${item.id}`}
+							size="sm"
+							variant={active ? "secondary" : "ghost"}
+						>
+							<Link to={item.to}>
+								<Icon className="size-4" />
+								{item.label}
+							</Link>
+						</Button>
+					);
+				})}
+			</nav>
 			<div className="mx-auto grid max-w-7xl gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[17rem_minmax(0,1fr)] lg:px-8">
-				<aside className="min-w-0 space-y-4">
+				<aside className="hidden min-w-0 space-y-4 lg:block">
 					<Card>
 						<CardHeader>
 							<CardTitle>Navigate</CardTitle>
@@ -168,7 +200,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 						<CardHeader>
 							<CardTitle>Runtime status</CardTitle>
 							<CardDescription>
-								{snapshot.connectionMessage ??
+								{connectionMessage ??
 									"Client settings and auth sessions are now modeled as shared runtime state."}
 							</CardDescription>
 						</CardHeader>
@@ -176,20 +208,20 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 							<div className="flex items-center justify-between gap-3">
 								<span className="text-muted-foreground">API base URL</span>
 								<span className="max-w-[11rem] truncate font-medium">
-									{snapshot.settings.apiBaseUrl || "Not configured"}
+									{settings.apiBaseUrl || "Not configured"}
 								</span>
 							</div>
 							<Separator />
 							<div className="flex items-center justify-between gap-3">
 								<span className="text-muted-foreground">Enabled sources</span>
 								<span className="font-medium">
-									{snapshot.settings.enabledAuthSources.length}
+									{settings.enabledAuthSources.length}
 								</span>
 							</div>
 							<div className="flex items-center justify-between gap-3">
-								<span className="text-muted-foreground">Selected source</span>
+								<span className="text-muted-foreground">Active session</span>
 								<span className="font-medium">
-									{selectedSession?.displayName ?? "None"}
+									{activeSession?.displayName ?? "None"}
 								</span>
 							</div>
 						</CardContent>

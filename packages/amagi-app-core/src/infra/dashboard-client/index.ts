@@ -1,8 +1,12 @@
 import type { InjectionToken } from "injection-js";
 import { InjectionToken as InjectionTokenCtor } from "injection-js";
 import { useMemo } from "react";
-import { useAppCoreInjection } from "./injector";
-import { useAppCoreClientRuntimeSnapshot } from "./runtime";
+import { useAppCoreInjection } from "../app";
+import { useAppCoreUsableAuthorizationHeader } from "../auth";
+import {
+	useAppCoreApiBaseUrl,
+	useAppCoreSelectedAuthSource,
+} from "../settings";
 
 export interface AppCoreLibraryView {
 	id: string;
@@ -238,29 +242,23 @@ export const APP_CORE_DASHBOARD_CLIENT_FACTORY: InjectionToken<AppCoreDashboardC
 
 export function useAppCoreDashboardClient(): AppCoreDashboardClient | null {
 	const clientFactory = useAppCoreInjection(APP_CORE_DASHBOARD_CLIENT_FACTORY);
-	const snapshot = useAppCoreClientRuntimeSnapshot();
+	const apiBaseUrl = useAppCoreApiBaseUrl();
+	const selectedAuthSource = useAppCoreSelectedAuthSource();
+	const authorizationHeader = useAppCoreUsableAuthorizationHeader();
 
 	return useMemo(() => {
-		const selectedAuthSource = snapshot.currentAuthSelection;
 		if (!selectedAuthSource) {
 			return null;
 		}
-		const authorizationHeader =
-			snapshot.sessions[selectedAuthSource]?.authorizationHeader ?? null;
 		if (!authorizationHeader) {
 			return null;
 		}
 		return clientFactory({
-			apiBaseUrl: snapshot.settings.apiBaseUrl,
+			apiBaseUrl,
 			selectedAuthSource,
 			authorizationHeader,
 		});
-	}, [
-		clientFactory,
-		snapshot.currentAuthSelection,
-		snapshot.sessions,
-		snapshot.settings.apiBaseUrl,
-	]);
+	}, [apiBaseUrl, authorizationHeader, clientFactory, selectedAuthSource]);
 }
 
 export function dashboardLibrariesQueryKey(options: {

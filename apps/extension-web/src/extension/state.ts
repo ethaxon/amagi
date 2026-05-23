@@ -1,7 +1,7 @@
 import type {
 	ClientLogLevel,
 	ClientSettingsV1,
-} from "@ethaxon/amagi-auth-client";
+} from "@ethaxon/amagi-app-core/infra/auth";
 import type { ManualSyncStatus } from "@ethaxon/amagi-sync-client";
 
 export type ExtensionConfig = ClientSettingsV1;

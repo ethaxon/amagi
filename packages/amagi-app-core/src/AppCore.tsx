@@ -3,16 +3,16 @@ import {
 	type RouterHistory,
 	RouterProvider,
 } from "@tanstack/react-router";
-import type { ReflectiveInjector } from "injection-js";
-import { useMemo } from "react";
+import type { Injector } from "injection-js";
+import { useEffect, useMemo } from "react";
 import { AppNotFoundComponent } from "./components/layout/app-not-found";
-import { AppCoreInjectorProvider } from "./infra/injector";
+import { AppCoreInjectorProvider, disposeAppCoreInjector } from "./infra/app";
 import { routeTree } from "./routeTree.gen";
 
 type AppCoreRouterHistory = RouterHistory;
 
 export interface CreateAppCoreRouterOptions {
-	injector: ReflectiveInjector;
+	injector: Injector;
 	history?: AppCoreRouterHistory;
 }
 
@@ -42,7 +42,7 @@ declare module "@tanstack/react-router" {
 }
 
 export interface AppCoreOptions {
-	injector: ReflectiveInjector;
+	injector: Injector;
 	history?: AppCoreRouterHistory;
 }
 
@@ -51,6 +51,13 @@ export function AppCore({ history, injector }: AppCoreOptions) {
 		() => createAppCoreRouter({ history, injector }),
 		[history, injector],
 	);
+
+	useEffect(() => {
+		return () => {
+			disposeAppCoreInjector(injector);
+		};
+	}, [injector]);
+
 	return (
 		<AppCoreInjectorProvider injector={injector}>
 			<RouterProvider router={router} />

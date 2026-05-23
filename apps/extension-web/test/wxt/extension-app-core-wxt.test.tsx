@@ -27,12 +27,13 @@ describe("extension AppCore host", () => {
 		vi.unstubAllGlobals();
 	});
 
-	it("renders the shared AppCore bootstrap shell before async config bootstrap completes", () => {
+	it("renders the shared AppCore shell immediately before async config bootstrap completes", () => {
 		const markup = renderToStaticMarkup(<ExtensionApp surface="options" />);
 
-		expect(markup).toContain("Amagi Extension");
-		expect(markup).toContain("Loading extension shell");
-		expect(markup).toContain("Loading client settings from browser storage...");
+		expect(markup).not.toContain("Loading extension shell");
+		expect(markup).not.toContain(
+			"Loading client settings from browser storage...",
+		);
 	});
 
 	it("returns no dashboard client until extension auth context is available", () => {

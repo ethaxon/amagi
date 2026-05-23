@@ -4,12 +4,14 @@ import {
 	AuthSourceSessionStatus,
 	CLIENT_SETTINGS_V1_VERSION,
 	ClientLogLevel,
-	ClientMetaFetchError,
 	ClientOidcSourceType,
 	ConnectionStatus,
 	defaultClientSettings,
+} from "../infra/auth";
+import {
+	ClientMetaFetchError,
 	fetchClientMeta,
-} from "../client-meta";
+} from "../infra/auth/client-meta";
 
 describe("client-meta enums", () => {
 	it("declares stable enum members for source types", () => {

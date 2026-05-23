@@ -172,10 +172,15 @@ cookie session 可以作为 Dashboard 同域 UX 的后续可选补充，但不�
 
 Dashboard Web、extension popup、side panel、options 与 background sync 必须共享同一套 SecurityDept token-set 语义。前端组件不得通过检查 `access_token`、`tokens.accessToken`、localStorage token 字段或手写 bearer 字符串判断是否登录。
 
+前端认证标准化为不可变 `AmagiAuthService` 领域服务，而不是在 amagi 中继续维护一套自有 multi-client auth runtime。该服务内部持有 SecurityDept token-set registry、SecurityDept client/service、callback / location / storage / fetch 等 environment，并以 RxJS resource/decision/effect streams 作为核心 runtime：settings seeds、session synchronization、callback resume、authorization header 与 authenticated 判断都在服务内部流中完成。Jotai atoms 和 `atomWithObservable` bridge 只是把这些只读输出桥接到 React；Amagi 只在服务边界表达 API base URL、server meta、启用 source、当前选中 source、日志级别与 host persistence。`ready` 也必须绑定具体 auth 输出定义，例如依赖 `isAuthenticated$` 的下游就应按该流定义 ready，而不是复用 SettingsService 的 ready 含义。
+
 要求：
 
-- 登录状态由 `packages/amagi-auth-client` / SecurityDept client service 的 `isAuthenticated()`、snapshot、authorization header 或等价 controller 状态表达。
-- route guard、业务 API client 与 UI 状态提示都消费同一个 auth runtime/controller。
+- `AmagiAuthService` 所需依赖通过 `injection-js` 注入，服务内部使用 `x = inject(TOKEN)` 获取 dependency；不要再通过 React context 包一层同义 auth provider。
+- 登录状态优先由 `AmagiAuthService` 从 SecurityDept registry/service 派生的 RxJS decision streams 表达，再通过 Jotai bridge atoms 暴露给 React，例如 selected source、selected session、authorization header、authenticated predicate；只为最常用读取提供薄 hooks，其余场景直接从服务对象获取 bridge atom 并使用标准 `useAtom` / `useAtomValue`。bridge 是否带初值、是否进入 Suspense，也应服从具体输出的资源语义。
+- route guard、业务 API client、TanStack Query query client 与 UI 状态提示都消费同一个 `AmagiAuthService`。TanStack Router guard 如有 SecurityDept 官方适配，优先使用 SecurityDept guard；覆盖不到的非 React 上下文直接从 injector 获取 `AmagiAuthService`。
+- 复杂 auth events、SecurityDept auth event stream、callback resume、background/session restore 等并不是外层 host 的 bootstrap 细节，而是 `AmagiAuthService` 内部 RxJS runtime 的一部分；provider bundle 只负责注入 adapter 并投递初始 seeds。普通 UI 局部交互不要过度 RxJS 化，但服务内部订阅必须统一使用 `DestroyRef` / `destroyRef$` 收口。
+- React 只做 UI 渲染和少量局部交互状态，不承载登录恢复、ready 检查、header 派生、source registry、callback resume 等认证逻辑。
 - `devBearerToken`、`manualBearerToken`、`fallbackBearerToken` 等手填 bearer 字段不得作为正式 UI、持久配置或默认 happy path。
 - 调试或测试需要 bearer 替身时，应注入与正式 auth service 同形状的 development/mock service，而不是在产品 UI 中暴露 token textarea。
 
@@ -297,7 +302,7 @@ vault 默认不出现在：
 
 扩展认证基线应优先使用 SecurityDept `token-set-context` 的 `backend-oidc` mode 产物，并由 amagi 绑定到具体 browser client / extension instance。不要把 Dashboard cookie session 当作扩展后台同步 API 的隐含凭据。
 
-当前实现中，Dashboard 与 extension 共享 `packages/amagi-auth-client` 作为前端 auth boundary。该包的根导出只保留 platform-neutral type、route builder 与 storage-independent helper；Dashboard/page callback helper 从 `@ethaxon/amagi-auth-client/web` 导入，WebExtension storage adapter 与 extension auth helper 从 `@ethaxon/amagi-auth-client/webext` 导入。extension 通过 `browser.storage.local` 适配 SecurityDept record store，让 popup / options / background 共享同一份 token-set state。
+当前实现中，Dashboard 与 extension 共享 `packages/amagi-app-core/src/infra/auth` 作为前端 auth boundary。共享 auth domain、route builder 与 storage-independent auth adapter 位于 `@ethaxon/amagi-app-core/infra/auth`；Dashboard/page callback adapter 从 `@ethaxon/amagi-app-core/infra/auth/web` 导入，WebExtension auth adapter 从 `@ethaxon/amagi-app-core/infra/auth/webext` 导入。extension host 则通过 `StorageService` 与相关 webext auth storage adapter 承接 `browser.storage.local` 上的 Client Settings 与 SecurityDept record store，让 popup / options / background 共享同一份 token-set state，而不再保留额外的 `amagi-auth-client` 包装包。
 
 ### 8.2 本地存储最小化
 

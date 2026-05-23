@@ -1,8 +1,5 @@
 import { normalizeBaseUrl } from "./core";
 
-/**
- * Stable enum of remote auth source types surfaced by GET /api/client/meta.
- */
 export const ClientOidcSourceType = {
 	OidcTokenSet: "oidc-token-set",
 } as const;
@@ -23,9 +20,6 @@ export interface ClientMeta {
 	oidcSources: ClientOidcSourceMeta[];
 }
 
-/**
- * Per-source session lifecycle state surfaced to UI by the shared client runtime.
- */
 export const AuthSourceSessionStatus = {
 	Unknown: "unknown",
 	Unauthenticated: "unauthenticated",
@@ -36,9 +30,15 @@ export const AuthSourceSessionStatus = {
 export type AuthSourceSessionStatus =
 	(typeof AuthSourceSessionStatus)[keyof typeof AuthSourceSessionStatus];
 
-/**
- * Server reachability state surfaced to UI by the shared client runtime.
- */
+export interface AuthSourceSessionView {
+	source: string;
+	displayName: string;
+	status: AuthSourceSessionStatus;
+	subject: string | null;
+	message: string | null;
+	authorizationHeader: string | null;
+}
+
 export const ConnectionStatus = {
 	Unknown: "unknown",
 	Checking: "checking",
@@ -48,9 +48,6 @@ export const ConnectionStatus = {
 export type ConnectionStatus =
 	(typeof ConnectionStatus)[keyof typeof ConnectionStatus];
 
-/**
- * UI-facing log level enum mirrored from server-side tracing levels.
- */
 export const ClientLogLevel = {
 	Error: "error",
 	Warn: "warn",
@@ -61,11 +58,6 @@ export const ClientLogLevel = {
 export type ClientLogLevel =
 	(typeof ClientLogLevel)[keyof typeof ClientLogLevel];
 
-/**
- * v1 of the user-editable client connection settings persisted to local storage.
- *
- * Replaces the legacy ad-hoc `{ apiBaseUrl, oidcSource, devBearerToken }` shape.
- */
 export interface ClientSettingsV1 {
 	apiBaseUrl: string;
 	enabledAuthSources: string[];
@@ -104,10 +96,6 @@ export class ClientMetaFetchError extends Error {
 	}
 }
 
-/**
- * Fetches `/api/client/meta` from the API server. The endpoint is public and
- * never requires bearer authentication.
- */
 export async function fetchClientMeta(
 	options: FetchClientMetaOptions,
 ): Promise<ClientMeta> {

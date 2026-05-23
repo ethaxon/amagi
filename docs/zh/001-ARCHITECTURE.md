@@ -205,6 +205,8 @@ Dashboard、extension popup、side panel、background sync API 共享的主认�
 
 auth 配置必须区分 OIDC client / token-set 与 OAuth resource server / access-token substrate，并支持 map-like 多 OIDC 来源。每个 source 应直接对齐 SecurityDept 的 `oidc`、`backend_oidc`、`frontend_oidc` 与 `access_token_substrate` typed config，而不是在 amagi 内再拆一层本地 `provider / oidc_client / *_override` 适配面。
 
+前端 auth 边界同样不得自研 multi-client / source / session runtime。Dashboard、extension popup、options、side panel 与 background 共享的客户端认证事实源是不可变 `AmagiAuthService` 领域服务；它内部持有 SecurityDept token-set registry、相关 SecurityDept service 与宿主 environment，只在外层投影 amagi 的客户端设置、server meta、启用 source 与当前选中 source。SecurityDept registry 负责 client registration、readiness、callback resume、session truth、authorization header 与 authenticated 判断；amagi 不再维护与其平行的 `handles` / `sessions` / `currentAuthSelection` runtime。
+
 amagi auth 模块仍然拥有应用侧职责：`/api/auth/token-set/oidc/source/{source}/start` facade route wiring、token-set state 接收与存储策略、extension/browser client session binding、OIDC account binding、auth user / domain user lookup、vault unlock session、domain authorization 与 audit event writing。SecurityDept token-set authenticated principal 不自动等于 vault access。
 
 协议绑定的认证 endpoint 不使用 `/api/v1` 前缀。OIDC、token-set、WebAuthn / authenticator 等路径主要由 RFC / 安全流程约束；bookmark、library、sync profile、sync preview/apply 等业务资源接口继续使用 `/api/v1`。
@@ -323,14 +325,19 @@ amagi auth 模块仍然拥有应用侧职责：`/api/auth/token-set/oidc/source/
 - React 19+，优先使用 Suspense / concurrent-friendly 数据边界，不用大量 `useEffect` 模拟数据获取与应用状态同步
 - TanStack Router / Query / Form / Table / DB / Virtual（有 TanStack 家族可以使用的尽量使用 TanStack 方案）
 - Jotai，用于跨组件局部共享 UI 状态与复杂客户端状态；服务端数据缓存不放入 Jotai
-- RxJS，用于复杂异步事件流、extension runtime message stream、browser capability / sync progress stream 等场景；普通请求不要用 RxJS 过度封装
+- RxJS，作为前端领域服务的核心状态、事件与副作用 substrate；settings/endpoints/auth 等共享服务优先用 resource stream、trigger stream 和 effect stream 建模。简单的一次性服务端请求仍可停留在 Query/client 层，不必把所有请求都包装成独立 Rx runtime
 - shadcn/ui，默认通过 `pnpm dlx shadcn@latest apply --preset bJMSkfGi` 应用项目 preset
 - Tailwind CSS
 - pnpm 不要使用 npm
 - biomejs
-- API base URL、server meta、启用登录源、当前登录源、登录态、主题/日志级别等客户端共享状态由 host composition root 创建 service/controller，并通过 Jotai store/atoms 或等价 adapter 接入 React；不得散落在页面局部 `useState/useEffect` 中
+- API base URL、server meta、启用登录源、当前登录源、登录态、主题/日志级别等客户端共享状态由领域服务自己持有；host composition root 只负责组合 provider bundle、环境 adapter 与可选 initializer dispatch 路径，不拥有这些状态的 bootstrap 状态机，也不应该把 render 挂在 “初始化完成” 这一前置条件上
+- 具有 restore/start 语义的前端领域必须由领域自己暴露 provider bundle，例如 `provideSettings()` 这类组合：bundle 内注册 service provider，并从宿主注入的 `StorageService` 一类 capability service 读取默认初始 seed。宿主持久化差异应先收敛到 `StorageService`，再由 settings/auth 领域消费，而不是把 `localStorage`、`sessionStorage`、`browser.storage` 细节散落进每个 provider wiring。initializer 只负责显式覆盖默认 seed 来源，不承担领域流程本身；`runAppInitializers()` 在过渡期仍可保留，但不应继续被建模为必须等待完成的特权 bootstrap 阶段
+- host / shell 不应再制造一个全局 bootstrap ready 边界；bridge 是否带初值、是否进入 Suspense，必须由具体输出流的资源语义决定。`ready` 是 output-local 语义，例如 settings 可以按首个 `settings$` 值定义 ready，而依赖 `isAuthenticated$` 的 auth 下游必须按该输出定义 ready；Suspense 只应放在真正需要等待那个具体首值的 route subtree，不能把整个 AppCore shell 包进一个统一等待边界
+- 领域服务统一收敛到 `DestroyRef` / `destroyRef$` 生命周期模式：内部订阅通过 `takeUntil(destroyRef$)` 清理，host/injector 只负责触发 destroy，不继续扩散手工 unsubscribe/dispose 编排
+- 领域服务通过 `injection-js` 注入依赖，服务内部使用 `x = inject(TOKEN)` 获取依赖；React 不是业务逻辑容器，不额外堆叠同义 `XxxProvider` / `useXxxContext` 传递路径
+- `AmagiAuthService` 是前端 auth 的标准领域服务：不可变对象，内部持有 SecurityDept registry/service/environment，并以 RxJS resource/decision/effect streams 作为核心 runtime。Jotai atoms 与 `atomWithObservable` bridge 只负责把这些只读流桥接给 React；复杂 auth events、callback resume、background restore 与 selected-source decision 都属于这套 Rx runtime，而不是 host 或组件层的副作用拼装
 - 路由权限控制默认使用 TanStack Router 的 loader / beforeLoad / route wrapper；未配置或未登录时，Dashboard 与 Extension 只显示 `Welcome` 与 `Client Settings`
-- 认证状态必须来自 `packages/amagi-auth-client` / SecurityDept client service 的状态、`isAuthenticated()`、snapshot 或 authorization header；应用组件不得自行检查 `access_token` / `tokens.accessToken`
+- 认证状态必须来自 `AmagiAuthService` 暴露的 SecurityDept registry-backed atom / service 方法；应用组件不得自行检查 `access_token` / `tokens.accessToken`
 - `devBearerToken` 和同类手填 bearer fallback 不属于正式产品路径；如需调试，只能通过与正式 auth service 同形状的 development/mock service 注入
 
 ### 扩展

@@ -1,4 +1,4 @@
-import type { AmagiAuthClient } from "@ethaxon/amagi-auth-client/web";
+import type { AmagiAuthClient } from "@ethaxon/amagi-app-core/infra/auth/web";
 import { describe, expect, it } from "vitest";
 
 import { ExtensionMessageType } from "../extension/messaging";

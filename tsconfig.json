@@ -2,9 +2,6 @@
 	"files": [],
 	"references": [
 		{
-			"path": "./packages/amagi-auth-client/tsconfig.json"
-		},
-		{
 			"path": "./packages/amagi-sync-client/tsconfig.json"
 		},
 		{

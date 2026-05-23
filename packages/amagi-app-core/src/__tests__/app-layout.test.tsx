@@ -1,16 +1,14 @@
-import {
-	type ClientRuntime,
-	type ClientRuntimeSnapshot,
-	ConnectionStatus,
-	defaultClientSettings,
-} from "@ethaxon/amagi-auth-client";
 import type { AnchorHTMLAttributes, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-
 import { AppLayout } from "../components/layout/app-layout";
-import { createAppCoreInjector } from "../infra/host";
-import { AppCoreInjectorProvider } from "../infra/injector";
+import {
+	AppCoreInjectorProvider,
+	createAppCoreInjector,
+	runAppInitializers,
+} from "../infra/app";
+import { AuthSourceSessionStatus, ConnectionStatus } from "../infra/auth";
+import { createTestHostProviders, createTestSnapshot } from "./host-fixtures";
 
 const { mockLocation } = vi.hoisted(() => ({
 	mockLocation: { pathname: "/welcome" },
@@ -31,48 +29,19 @@ vi.mock("@tanstack/react-router", async () => {
 	};
 });
 
-function createRuntimeStub(
-	snapshot?: Partial<ClientRuntimeSnapshot>,
-): ClientRuntime {
-	const nextSnapshot: ClientRuntimeSnapshot = {
-		settings: {
-			...defaultClientSettings("http://127.0.0.1:7800"),
-			enabledAuthSources: ["default"],
-			selectedAuthSource: "default",
-		},
-		meta: null,
-		connectionStatus: ConnectionStatus.Unknown,
-		connectionMessage: null,
-		sessions: {},
-		currentAuthSelection: null,
-		...snapshot,
-	};
-
-	return {
-		getSnapshot: () => nextSnapshot,
-		subscribe: () => () => {},
-		getAuthClient: () => null,
-		authorizationHeader: () => null,
-		updateSettings: async () => {},
-		selectSource: () => {},
-		refreshMeta: async () => null,
-		ensureReady: async () => {},
-		login: async () => {},
-		logout: async () => {},
-		dispose: () => {},
-	};
-}
-
 describe("AppLayout", () => {
-	it("keeps welcome and client settings visible before sign-in while hiding protected nav", () => {
+	it("keeps welcome and client settings visible before sign-in while hiding protected nav", async () => {
 		mockLocation.pathname = "/welcome";
 		const injector = createAppCoreInjector({
-			clientRuntime: createRuntimeStub(),
+			hostProviders: createTestHostProviders({
+				snapshot: createTestSnapshot(),
+			}),
 			hostConfig: {
 				shellEyebrow: "Extension Popup",
 				shellTitle: "Sync and cloud bookmarks",
 			},
 		});
+		await runAppInitializers(injector);
 
 		const markup = renderToStaticMarkup(
 			<AppCoreInjectorProvider injector={injector}>
@@ -90,5 +59,120 @@ describe("AppLayout", () => {
 		expect(markup).not.toContain('href="/libraries"');
 		expect(markup).not.toContain('href="/search"');
 		expect(markup).not.toContain('href="/sync"');
+	});
+
+	it("shows protected nav and active session badge only after authentication", async () => {
+		mockLocation.pathname = "/libraries";
+		const injector = createAppCoreInjector({
+			hostProviders: createTestHostProviders({
+				snapshot: createTestSnapshot({
+					connectionStatus: ConnectionStatus.Reachable,
+					connectionMessage: "ok",
+					meta: {
+						service: "amagi",
+						defaultOidcSource: "default",
+						oidcSources: [
+							{
+								source: "default",
+								displayName: "Default Tenant",
+								type: "oidc-token-set",
+								loginPath: "/api/auth/start/default",
+								configProjectionPath: "/api/auth/projection/default",
+							},
+						],
+					},
+					sessions: {
+						default: {
+							source: "default",
+							displayName: "Default Tenant",
+							status: AuthSourceSessionStatus.Authenticated,
+							subject: "user-1",
+							message: null,
+							authorizationHeader: "Bearer token-1",
+						},
+					},
+				}),
+			}),
+		});
+		await runAppInitializers(injector);
+
+		const markup = renderToStaticMarkup(
+			<AppCoreInjectorProvider injector={injector}>
+				<AppLayout>
+					<div>Libraries body</div>
+				</AppLayout>
+			</AppCoreInjectorProvider>,
+		);
+
+		expect(markup).toContain('href="/libraries"');
+		expect(markup).toContain('href="/sync"');
+		expect(markup).toContain("Default Tenant");
+	});
+
+	it("does not present an enabled but unauthenticated source as the active session", async () => {
+		mockLocation.pathname = "/welcome";
+		const injector = createAppCoreInjector({
+			hostProviders: createTestHostProviders({
+				snapshot: createTestSnapshot({
+					sessions: {
+						default: {
+							source: "default",
+							displayName: "Default Tenant",
+							status: AuthSourceSessionStatus.Unauthenticated,
+							subject: null,
+							message: null,
+							authorizationHeader: null,
+						},
+					},
+				}),
+			}),
+		});
+		await runAppInitializers(injector);
+
+		const markup = renderToStaticMarkup(
+			<AppCoreInjectorProvider injector={injector}>
+				<AppLayout>
+					<div>Welcome body</div>
+				</AppLayout>
+			</AppCoreInjectorProvider>,
+		);
+
+		expect(markup).not.toContain("Default Tenant");
+		expect(markup).toContain("Active session</span>");
+		expect(markup).toContain(">None</span>");
+	});
+
+	it("hides protected nav when session reports an empty-string authorization header", async () => {
+		mockLocation.pathname = "/welcome";
+		const injector = createAppCoreInjector({
+			hostProviders: createTestHostProviders({
+				snapshot: createTestSnapshot({
+					connectionStatus: ConnectionStatus.Reachable,
+					sessions: {
+						default: {
+							source: "default",
+							displayName: "Default Tenant",
+							status: AuthSourceSessionStatus.Authenticated,
+							subject: "user-1",
+							message: null,
+							authorizationHeader: "   ",
+						},
+					},
+				}),
+			}),
+		});
+		await runAppInitializers(injector);
+
+		const markup = renderToStaticMarkup(
+			<AppCoreInjectorProvider injector={injector}>
+				<AppLayout>
+					<div>Welcome body</div>
+				</AppLayout>
+			</AppCoreInjectorProvider>,
+		);
+
+		expect(markup).not.toContain('href="/libraries"');
+		expect(markup).not.toContain('href="/sync"');
+		expect(markup).not.toContain("Default Tenant");
 	});
 });

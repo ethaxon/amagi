@@ -1,6 +1,6 @@
 import type { InjectionToken } from "injection-js";
 import { InjectionToken as InjectionTokenCtor } from "injection-js";
-import { useAppCoreInjector } from "./injector";
+import { useAppCoreInjector } from "../app";
 
 export interface AppCoreManualSyncPreviewSummary {
 	serverToLocal: number;

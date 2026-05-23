@@ -1,14 +1,14 @@
-import type { InjectionToken, ReflectiveInjector } from "injection-js";
+import type { InjectionToken, Injector } from "injection-js";
 import { createContext, type ReactNode, useContext } from "react";
 
-const AppCoreInjectorContext = createContext<ReflectiveInjector | null>(null);
+const AppCoreInjectorContext = createContext<Injector | null>(null);
 
 export function AppCoreInjectorProvider({
 	children,
 	injector,
 }: {
 	children: ReactNode;
-	injector: ReflectiveInjector;
+	injector: Injector;
 }) {
 	return (
 		<AppCoreInjectorContext.Provider value={injector}>
@@ -17,7 +17,7 @@ export function AppCoreInjectorProvider({
 	);
 }
 
-export function useAppCoreInjector(): ReflectiveInjector {
+export function useAppCoreInjector(): Injector {
 	const injector = useContext(AppCoreInjectorContext);
 	if (!injector) {
 		throw new Error("App core injector is not available in React context.");

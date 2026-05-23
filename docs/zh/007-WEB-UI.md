@@ -18,6 +18,7 @@
 - TanStack Table 用于表格/列表展示
 - Jotai 用于跨组件局部共享 UI 状态或复杂客户端状态
 - RxJS 用于复杂异步事件流，例如 extension runtime messages、browser capability state 与 sync progress stream
+- `injection-js` 用于构造不可变领域服务；React 只消费服务暴露的 atoms、queries、forms 与命令
 
 不再接受把正式用户路径实现成裸 `<button>` / `<select>` / inline style / demo form 的草稿 UI。少量原生元素只能存在于 shadcn 封装内部或不可替代的文件输入等边界。
 
@@ -73,9 +74,10 @@ Dashboard Web 与 Extension Web 应共享同一套功能信息架构，只按容
 路由和导航必须受客户端配置与登录状态约束：
 
 - 未配置 API base URL，或无法从服务端取得 `GET /api/client/meta` 时，只显示 `Welcome` 与 `Client Settings`。
-- 已取得 server meta 但未登录时，只显示 `Welcome` 与 `Client Settings`；不得展示 Libraries / Search / Sync / Transfers / Native 等受保护功能入口。
+- 已取得 server meta 但没有当前已认证 source 时，只显示 `Welcome` 与 `Client Settings`；不得展示 Libraries / Search / Sync / Transfers / Native 等受保护功能入口。
+- “已登录”不是 `selectedAuthSource` 非空，也不是某个 token 字段存在；它必须由 `AmagiAuthService` 基于 SecurityDept registry/service 派生的当前选中 source authenticated predicate 与有效 authorization header 表达。
 - 已登录后，Dashboard 默认进入 Libraries，Extension popup 默认进入 Sync / Export 主操作面。
-- 受保护 route 的 loader / beforeLoad / route wrapper 必须统一消费 auth service / controller 状态，未通过时回到 Welcome。
+- 受保护 route 的 loader / beforeLoad / route wrapper 必须统一消费 `AmagiAuthService`。如果 SecurityDept 已提供对应 TanStack Router guard，优先使用 SecurityDept guard；覆盖不到的非 React 上下文直接从 injector 取服务，未通过时回到 Welcome。
 
 应用 shell 至少需要：
 
@@ -99,8 +101,9 @@ Welcome 是状态引导页，不是 marketing landing page。
 
 - 已登录时自动重定向或清晰引导到核心功能。Dashboard 进入 Libraries；Extension 进入 Sync / Export 主操作面。
 - 未配置客户端基本配置，或无法从 API server 获取 `GET /api/client/meta` 时，显示 `Client Settings` 主按钮和简短说明。
-- 已配置且 meta 成功、但未登录时，展示当前已启用登录源的登录按钮；登录源列表来自 server meta 与客户端启用设置。
-- `Client Settings` 在未登录但 meta 成功时仍可达，但作为低突出度 “Need more settings?” 入口。
+- 已配置且 meta 成功、但没有当前已认证 source 时，展示当前已启用登录源的登录按钮；登录源列表来自 server meta 与客户端启用设置。
+- 如果 source 已启用但未登录，按钮应是外部登录引导；如果 source 已登录但不是当前 source，按钮应明确表达切换当前登录态。
+- `Client Settings` 在未登录但 meta 成功时仍可达，但作为低突出度 “Need more settings?” 入口；不能与主登录 CTA 同突出度竞争。
 
 ### 4.1 Libraries 页面
 
@@ -162,15 +165,15 @@ Welcome 是状态引导页，不是 marketing landing page。
 - selected profile detail：编辑 profile、列出 targets、add/delete target、列出 rules、add/edit/delete rule
 - error panel：显示 API error code / message
 
-Iter15 起 Dashboard / Extension 需要共享正式 bookmark 管理 UI：
+当前 Dashboard / Extension 已共享同一个 `packages/amagi-app-core` 组合根，并继续沿这个基线扩展正式 bookmark 管理 UI：
 
 - 新增或重构 `packages/amagi-app-core` / 前端共享 app 层，基于 shadcn + Tailwind CSS 与 `injection-js` 非 reflect-metadata 模式，不再用 Dashboard / Extension 内 demo form 或裸原生控件拼装书签管理体验。
 - 当前共享包基础必须演进为可复用的 bookmark tree、node editor、create actions、move target picker、delete/restore 操作入口、HTML import/export panel、native transfer panel、command/search entry、responsive layout primitive，以及 loading / empty / error / populated / stale 状态。
 - HTML import/export panel 由容器传入 typed callbacks；共享 UI 负责文件读取、模式选择、target/root selector、exclude paths/titles、preview summary、apply confirmation 与 export download，不直接拥有 auth、API base URL 或业务 client。
 - Extension popup 是完整 amagi extension SPA 的紧凑形态，应承载云端 bookmark CRUD、搜索、sync preview/apply、HTML import/export、native browser tree transfer 的主要入口；由于宽度受限，popup 可以用 navigation menu、tabs、drill-down、command palette 与 bottom actions 重排层级，但不能把核心功能长期转移到 options 才能操作。
 - Extension options / side panel 复用同一套 routes、feature components 与数据层。Options 主要承载连接设置、权限、调试、长表单和高级配置；side panel 提供更适合持续管理的宽布局。只有浏览器能力或文件选择限制明确要求时，某个动作才可以在 options 中作为唯一入口。
-- `apps/dashboard-web` 与 `apps/extension-web` 现在都挂载同一个 `packages/amagi-app-core` `AppCore` 组合根。Dashboard 使用 browser history；extension popup / options / sidepanel 复用同一套路由树，通过 host config 与 memory history 决定默认入口。
-- Extension host 因 `browser.storage.local` 等宿主存储是异步边界，必须先异步加载本地配置并创建 client runtime，再把 injector 交给 `AppCore`；不要回退到每个 entrypoint 各自复制 router/providers 壳。
+- `apps/dashboard-web` 与 `apps/extension-web` 现在都挂载同一个 `packages/amagi-app-core` `AppCore` 组合根。Dashboard 使用 browser history；extension popup / options / sidepanel 复用同一套路由树，通过 host config 与 memory history 决定默认入口。宿主只负责创建 host providers、history 与 capability adapter，并在 composition root 绑定 host-specific `StorageService`；`provideSettings()` 从该 service 读取默认 seed，auth client handle 也从该 service 取得 persistent/session record store，而不是把领域内部初始化细节平铺在 host 里。
+- Extension host 的异步存储边界应封装在 `StorageService` 实现内，由该实现统一接住 `browser.storage.local`、Client Settings 持久化与 auth record store prefix 规则；host 自身只负责创建 injector、显示 shell，并可异步调用 `runAppInitializers()` 分发 provider initializer。不要把 shell render 挂在 `runAppInitializers()` 完成上，也不要把 per-domain seed orchestration 回退到 host 层，更不要回退到每个 entrypoint 各自复制 router/providers 壳或重新引入 runtime 形状的共享 UI 主路径依赖。
 - UI 必须响应式适配：
   - PC Dashboard 宽屏
   - mobile Web / PWA 窄屏
@@ -180,6 +183,7 @@ Iter15 起 Dashboard / Extension 需要共享正式 bookmark 管理 UI：
 - shadcn component 生成物、Tailwind tokens 与设计约束应放在共享包或可复用 theme 层，避免 Dashboard 与 Extension 各自 fork 一套按钮、表格、树节点样式。
 - shadcn preset 的应用命令为 `pnpm dlx shadcn@latest apply --preset bJMSkfGi`。worker 应优先应用该 preset，再围绕产品信息架构补组件和布局，不应根据外部 AI mockup 另起一套视觉风格。
 - feature components 不应长期持有 API fetch、auth header 拼装、URL 拼接、browser API mock 或多层 `useEffect` 数据编排；这些逻辑应下沉到 route loaders、Query hooks、client packages、Jotai atoms 或 RxJS stream 边界。
+- shell 级不应再人为引入一个“全局 bootstrap ready”来挂住整个应用；是否使用 suspense-capable bridge 还是带初值的 bridge，必须由具体输出的资源语义决定。当前 `settings$` 通过 suspense-capable bridge 表达“首个真实 settings 值”这一 ready，而 endpoints/auth 某些 bridge 则保留有意义的 initial value；路由等待必须绑定具体输出，而不是绑定一个假的全局初始化阶段。
 
 ### 4.5 Vault 页面
 
@@ -213,18 +217,40 @@ Iter15 起 Dashboard / Extension 需要共享正式 bookmark 管理 UI：
 
 Client Settings 不承载业务 CRUD。它解决“这个客户端连接哪个服务端、启用哪些登录源、当前用哪个登录态、调试日志级别是什么”。
 
+Client Settings 的结构必须与以下语义一致：
+
+- 基本配置是可折叠面板，默认在窄屏 / extension popup 中收起非关键说明，只保留当前状态摘要与主要动作。
+- 服务端 API 设置区块包含 endpoint 输入框、保存按钮、重置按钮、解释文案、连接状态指示和连接检查按钮。输入只修改本地 draft；只有 Save 会提交到客户端持久配置并触发一次连接性检查；Reset 回到上一次保存值。
+- 登录态管理区块必须先显示当前登录态。无当前选中登录态时显示 “No current selected session.” 或等价英文文案；有当前登录态时展示 source 类型、session status、用户/subject 信息和错误消息。
+- 当前登录态切换器仅在 server meta 连接成功后可用，否则 disabled。它应列出当前所有已启用登录源及其登录/未登录状态；已登录项提供切换为当前 source 与退出按钮，未登录项提供前往登录按钮。
+- 登录源管理区块仅在 server meta 连接成功后可用，否则 disabled。多选列表来自 server meta；至少启用一个 source；取消某 source 时清除该 source 的本地登录态。
+- 高级设置是可折叠面板，初期只包含开发者设置中的日志级别选择器，并说明 debug/trace 会增加控制台诊断输出。
+- Dashboard、extension popup、extension side panel、extension options 必须共享同一 Client Settings 语义，只按容器宽度调整密度和面板默认展开状态。
+
 ---
 
 ## 5. 状态管理策略
 
 ### 5.0 客户端 runtime 与 auth 状态
 
-服务端 API 源、server meta、启用登录源、当前登录源、登录态、主题/日志级别等跨组件状态不得绑定在 React 页面局部变量里。它们应由 host composition root 创建不可变 service/controller，并通过 Jotai vanilla store/atoms 或等价 adapter 与 React 连接。
+服务端 API 源、server meta、启用登录源、当前登录源、登录态、主题/日志级别等跨组件状态不得绑定在 React 页面局部变量里。它们应由领域服务自己持有，并以 RxJS trigger/resource/effect streams 作为核心运行时模型。host composition root 只负责组合不可变领域服务与环境 adapter；React 通过附着在服务对象上的 Jotai atoms、`atomWithObservable` 或等价读桥接消费这些服务输出，不承载业务状态机、resource-local ready 判定或 host capability 编排。
+
+`AmagiAuthService` 是前端 auth 的标准领域服务：
+
+- 服务对象不可变；依赖通过 `injection-js` 的 token 注入，服务内部使用 `x = inject(TOKEN)` 获取 dependency。
+- 服务内部持有 SecurityDept token-set registry、相关 SecurityDept service、host environment、persistence adapter、callback/location/history/fetch/storage 等必要能力，并通过 RxJS streams 统一建模 settings seeds、session decisions、authorization header 和 side effects。
+- SecurityDept registry 是 multi-client/source/session truth；amagi 不再维护平行 `handles`、`sessions`、`currentAuthSelection` 或自有 auth runtime。
+- 服务附着细粒度 Jotai atoms，例如 `settingsAtom`、`serverMetaAtom`、`enabledSourcesAtom`、`selectedSourceAtom`、`selectedSessionAtom`、`authorizationHeaderAtom`、`isAuthenticatedAtom`、`connectionStatusAtom` 等；这些 atoms 是从服务内部的 RxJS resource/decision streams 派生出来的 React 读桥接，而不是领域核心状态源。bridge 是否带初值、是否进入 Suspense，都必须服从对应输出流的资源语义，而不是套用统一模板。
+- `ready` 必须绑定具体输出流定义，而不是当成所有领域共用的一段生命周期。对于 settings，下游若等待首个 `settings$` 值即可视为 ready；对于 auth，下游如果真正依赖的是 `isAuthenticated$`，就应按该输出定义 ready。
+- 常用读取可以提供薄 hooks；其余 UI 直接从 `AmagiAuthService` 取得 atom 并使用标准 `useAtom` / `useAtomValue`，不要再另造同义 context hook。
+- 复杂 auth event、SecurityDept auth event stream、background/session restore、callback resume、browser runtime message 等直接属于服务内部的 RxJS runtime；provider bundle 只负责把外部 options 转成初始 seed 输入，普通局部 UI 交互再保持在组件或 route-local atom controller 中。
+- 领域服务内部订阅统一通过 `DestroyRef` / `destroyRef$` 清理；Jotai bridge 只负责 React 读侧，不额外承担服务生命周期管理。
+- TanStack Router guard、TanStack Query query client、API client factory 等非 React 上下文直接从 injector 获取 `AmagiAuthService`；不要为它们再建立 React provider / context 传递路径。
 
 要求：
 
 - Dashboard localStorage 与 Extension chrome storage 只是 persistence adapter，不是组件直接读写的状态源。
-- 登录状态由 `packages/amagi-auth-client` / SecurityDept client service 提供的 `isAuthenticated()`、snapshot、authorization header 或等价 controller 状态表达。
+- 登录状态由 `AmagiAuthService` 从 SecurityDept registry/service 派生的 atom 或 service 方法表达。
 - 应用组件不得自行读取 `access_token`、`tokens.accessToken` 或 localStorage token 字段判断是否登录。
 - `devBearerToken`、`manualBearerToken`、`fallbackBearerToken` 等手填 bearer 字段不得进入正式 UI 或持久配置。调试需要时只能提供与正式 auth service 同形状的 development/mock service。
 

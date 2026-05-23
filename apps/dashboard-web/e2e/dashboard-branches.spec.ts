@@ -10,25 +10,27 @@ test("unauthenticated dashboard keeps welcome/settings public and persists Clien
 	await expect(
 		page.getByRole("heading", { name: "Get this client ready" }),
 	).toBeVisible();
-	await expect(
-		page.getByText(
-			"The shared app core now decides what the user can see before sign-in.",
-		),
-	).toBeVisible();
 	await expect(page.getByRole("link", { name: "Welcome" })).toBeVisible();
 	await expect(page.getByRole("link", { name: /Libraries/u })).toHaveCount(0);
 	await expect(page.getByRole("link", { name: /Sync/u })).toHaveCount(0);
 
-	await page.getByRole("link", { name: "Open client settings" }).click();
+	await page
+		.getByRole("link", { exact: true, name: "Client Settings" })
+		.first()
+		.click();
 	await page.waitForURL("**/client-settings");
 	await expect(
 		page.getByRole("heading", { name: "Configure the local client runtime" }),
 	).toBeVisible();
-	await expect(page.getByText("Connection", { exact: true })).toBeVisible();
 	await expect(
-		page.getByText("Auth sources and sessions", { exact: true }),
+		page.getByRole("heading", { name: "Server API settings" }),
 	).toBeVisible();
-	await expect(page.getByText("Current session")).toBeVisible();
+	await expect(
+		page.getByRole("heading", { name: "Session management" }),
+	).toBeVisible();
+	await expect(
+		page.getByRole("heading", { name: "Auth source management" }),
+	).toBeVisible();
 	await expect(
 		page.getByRole("button", { name: "Check connection" }),
 	).toBeVisible();

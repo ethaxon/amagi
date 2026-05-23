@@ -3,7 +3,7 @@ import {
 	ClientLogLevel,
 	type ClientSettingsV1,
 	defaultClientSettings,
-} from "@ethaxon/amagi-auth-client";
+} from "@ethaxon/amagi-app-core/infra/auth";
 
 export interface DashboardConnectionConfig {
 	apiBaseUrl: string;

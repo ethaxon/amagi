@@ -1,9 +1,8 @@
-import { AmagiAuthHost } from "@ethaxon/amagi-auth-client";
-import type { AmagiAuthClient } from "@ethaxon/amagi-auth-client/web";
+import { AmagiAuthHost } from "@ethaxon/amagi-app-core/infra/auth";
 import {
+	type AmagiAuthClient,
 	createAmagiAuthClient,
-	createBrowserStorageRecordStore,
-} from "@ethaxon/amagi-auth-client/webext";
+} from "@ethaxon/amagi-app-core/infra/auth/webext";
 import {
 	AmagiApiError,
 	AmagiSyncApiClient,
@@ -19,7 +18,7 @@ import {
 	createWebExtStorage,
 	detectWebExtCapabilities,
 } from "@ethaxon/amagi-webext";
-
+import { createExtensionStorageService } from "../infra/storage/service";
 import {
 	type ExtensionMessage,
 	type ExtensionMessageResponse,
@@ -325,23 +324,14 @@ export function manualSyncResultToViewState(
 export async function loadBrowserExtensionConfig(
 	browser: BrowserLike,
 ): Promise<ExtensionConfig> {
-	return loadExtensionConfig(browser.storage?.local ?? missingStorageArea());
+	return createExtensionStorageService(browser).loadSettings();
 }
 
 export async function saveBrowserExtensionConfig(
 	browser: BrowserLike,
 	config: ExtensionConfig,
 ): Promise<void> {
-	const storageArea = browser.storage?.local;
-	if (!storageArea) {
-		throw new Error("browser storage API is unavailable");
-	}
-	const validatedConfig = validateExtensionConfig(config);
-	if (!validatedConfig.isValid) {
-		throw new Error(validatedConfig.message);
-	}
-	const { saveExtensionConfig } = await import("./state");
-	await saveExtensionConfig(storageArea, validatedConfig.config);
+	await createExtensionStorageService(browser).saveSettings(config);
 }
 
 async function readStatus(syncStorage: ReturnType<typeof createWebExtStorage>) {
@@ -359,7 +349,7 @@ function createExtensionAuthClient(
 	browser: ExtensionAuthBrowserLike,
 	config: ExtensionConfig,
 ) {
-	const storageArea = getExtensionAuthStorageArea(browser);
+	const storageService = createExtensionStorageService(browser);
 	const optionsPageUrl = browser.runtime?.getURL?.("/options.html");
 
 	return createAmagiAuthClient({
@@ -367,14 +357,8 @@ function createExtensionAuthClient(
 		oidcSource: selectedOidcSource(config),
 		host: AmagiAuthHost.Extension,
 		defaultPostAuthRedirectUri: optionsPageUrl,
-		persistentStore: createBrowserStorageRecordStore({
-			storageArea,
-			prefix: "amagi.extension.auth.persistent.",
-		}),
-		sessionStore: createBrowserStorageRecordStore({
-			storageArea,
-			prefix: "amagi.extension.auth.session.",
-		}),
+		persistentStore: storageService.createPersistentRecordStore("auth"),
+		sessionStore: storageService.createSessionRecordStore("auth"),
 	});
 }
 
@@ -422,26 +406,6 @@ function describeManualSyncResult(result: ManualSyncResult): string {
 		case "recovery-required":
 			return "manual sync requires recovery before retry";
 	}
-}
-
-function getExtensionAuthStorageArea(browser: ExtensionAuthBrowserLike) {
-	const storageArea = browser.storage?.local;
-	if (!storageArea) {
-		throw new Error("browser storage API is unavailable");
-	}
-
-	return {
-		get: storageArea.get.bind(storageArea),
-		set: storageArea.set.bind(storageArea),
-		remove:
-			typeof (storageArea as { remove?: unknown }).remove === "function"
-				? (
-						storageArea as unknown as {
-							remove: (keys: string | string[]) => Promise<void>;
-						}
-					).remove.bind(storageArea)
-				: async () => {},
-	};
 }
 
 function stripBearerPrefix(authorizationHeader: string) {

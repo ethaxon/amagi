@@ -6,15 +6,18 @@
 	"exports": {
 		".": "./src/index.ts",
 		"./globals.css": "./src/styles/globals.css",
-		"./infra/utils": "./src/infra/utils/index.ts",
-		"./infra/*": "./src/infra/*.ts",
+		"./infra/auth/web": "./src/infra/auth/web.ts",
+		"./infra/auth/webext": "./src/infra/auth/webext.ts",
+		"./infra/*": "./src/infra/*/index.ts",
 		"./components/*": "./src/components/*.tsx",
 		"./hooks/*": "./src/hooks/*.ts"
 	},
 	"peerDependencies": {
 		"@fontsource-variable/inter": "^5.2.8",
+		"@tanstack/react-form": "^1.32.0",
 		"class-variance-authority": "^0.7.1",
 		"clsx": "^2.1.1",
+		"jotai": "^2.20.0",
 		"lucide-react": "^1.16.0",
 		"radix-ui": "^1.4.3",
 		"react": "^19.2.5",
@@ -39,20 +42,23 @@
 		"test": "vitest run --root ../../ --config vitest.config.ts packages/amagi-app-core/src/__tests__"
 	},
 	"dependencies": {
-		"@ethaxon/amagi-auth-client": "workspace:*",
+		"@base-ui/react": "^1.5.0",
+		"@securitydept/client": "0.3.0-beta.2",
+		"@securitydept/token-set-context-client": "0.3.0-beta.2",
 		"@tanstack/react-query": "^5.100.10",
 		"@tanstack/react-router": "^1.170.4",
 		"@tanstack/react-router-devtools": "^1.167.0",
-		"@base-ui/react": "^1.5.0",
 		"cmdk": "^1.1.1",
 		"date-fns": "^4.2.1",
 		"embla-carousel-react": "^8.6.0",
 		"injection-js": "^2.6.1",
 		"input-otp": "^1.4.2",
 		"next-themes": "^0.4.6",
+		"oauth4webapi": "^3.8.3",
 		"react-day-picker": "^10.0.1",
 		"react-resizable-panels": "^4.11.1",
 		"recharts": "3.8.0",
+		"rxjs": "^7.8.2",
 		"sonner": "^2.0.7",
 		"vaul": "^1.1.2"
 	}

@@ -5,33 +5,30 @@ import {
 	AppCoreAuthenticatedHomePath,
 	type AppCoreHostConfig,
 	type AppCoreManualSyncClient,
+	createAppCoreHostProviders,
 	createAppCoreInjector,
+	provideAuth,
+	provideEndpoints,
+	provideSettings,
+	provideStorageService,
 } from "@ethaxon/amagi-app-core";
-import {
-	AmagiAuthHost,
-	type ClientRuntime,
-	type ClientRuntimeAuthClientHandle,
-	createClientRuntime,
-} from "@ethaxon/amagi-auth-client";
-import {
-	createAmagiAuthClient,
-	createBrowserStorageRecordStore,
-} from "@ethaxon/amagi-auth-client/webext";
+import { runAppInitializers } from "@ethaxon/amagi-app-core/infra/app";
+import { AmagiAuthHost } from "@ethaxon/amagi-app-core/infra/auth";
+import { createAmagiAuthClient } from "@ethaxon/amagi-app-core/infra/auth/webext";
 import type { BrowserLike } from "@ethaxon/amagi-webext";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
 import type { Provider as InjectionProvider } from "injection-js";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { browser } from "wxt/browser";
 import { ExtensionMessageType } from "../extension/messaging";
 import {
-	loadBrowserExtensionConfig,
 	manualSyncResultToViewState,
 	requestExtensionStatus,
 	requestManualSync,
-	saveBrowserExtensionConfig,
 } from "../extension/runtime";
 import type { ExtensionConfig } from "../extension/state";
+import { createExtensionStorageService } from "../infra/storage/service";
 import { extensionDashboardClientFactory } from "./dashboard-client";
 
 export type ExtensionSurface = "popup" | "options" | "sidepanel";
@@ -90,31 +87,11 @@ export function createExtensionManualSyncClient(
 
 const extensionManualSyncClient = createExtensionManualSyncClient();
 
-function getExtensionAuthStorageArea() {
-	const storageArea = browser.storage?.local;
-	if (!storageArea) {
-		throw new Error("browser storage API is unavailable");
-	}
-
-	return {
-		get: storageArea.get.bind(storageArea),
-		set: storageArea.set.bind(storageArea),
-		remove:
-			typeof (storageArea as { remove?: unknown }).remove === "function"
-				? (
-						storageArea as unknown as {
-							remove: (keys: string | string[]) => Promise<void>;
-						}
-					).remove.bind(storageArea)
-				: async () => {},
-	};
-}
-
-function createExtensionRuntimeHandle(options: {
+function createExtensionAuthHandle(options: {
 	settings: ExtensionConfig;
 	source: string;
-}): ClientRuntimeAuthClientHandle {
-	const storageArea = getExtensionAuthStorageArea();
+	storageService: ReturnType<typeof createExtensionStorageService>;
+}) {
 	const optionsPageUrl = browser.runtime?.getURL?.("/options.html");
 
 	return {
@@ -124,41 +101,23 @@ function createExtensionRuntimeHandle(options: {
 			oidcSource: options.source,
 			host: AmagiAuthHost.Extension,
 			defaultPostAuthRedirectUri: optionsPageUrl,
-			persistentStore: createBrowserStorageRecordStore({
-				storageArea,
-				prefix: `amagi.extension.auth.${options.source}.persistent.`,
-			}),
-			sessionStore: createBrowserStorageRecordStore({
-				storageArea,
-				prefix: `amagi.extension.auth.${options.source}.session.`,
-			}),
+			persistentStore: options.storageService.createPersistentRecordStore(
+				`auth.${options.source}`,
+			),
+			sessionStore: options.storageService.createSessionRecordStore(
+				`auth.${options.source}`,
+			),
 		}),
 	};
 }
 
-function createExtensionClientRuntime(initialSettings: ExtensionConfig) {
-	let currentSettings = initialSettings;
-
-	return createClientRuntime({
-		initialSettings,
-		createAuthClient(source) {
-			return createExtensionRuntimeHandle({
-				settings: currentSettings,
-				source,
-			});
-		},
-		persistSettings(settings) {
-			currentSettings = settings;
-			return saveBrowserExtensionConfig(browser, settings);
-		},
-	});
-}
-
-function createExtensionInjector(
-	runtime: ClientRuntime,
-	surface: ExtensionSurface,
-) {
+function createExtensionInjector(surface: ExtensionSurface) {
+	const storageService = createExtensionStorageService(browser);
 	const providers: InjectionProvider[] = [
+		provideStorageService(storageService),
+		...provideSettings(),
+		...provideEndpoints(),
+		...provideAuth(),
 		{
 			provide: APP_CORE_DASHBOARD_CLIENT_FACTORY,
 			useValue: extensionDashboardClientFactory,
@@ -169,11 +128,19 @@ function createExtensionInjector(
 		},
 	];
 
-	return createAppCoreInjector({
-		clientRuntime: runtime,
+	const injector = createAppCoreInjector({
+		hostProviders: createAppCoreHostProviders({
+			createAuthClient: ({ settings, source }) =>
+				createExtensionAuthHandle({
+					settings: settings as ExtensionConfig,
+					source,
+					storageService,
+				}),
+		}),
 		hostConfig: extensionHostConfigBySurface[surface],
 		providers,
 	});
+	return injector;
 }
 
 export function ExtensionApp({ surface }: { surface: ExtensionSurface }) {
@@ -193,69 +160,46 @@ export function ExtensionApp({ surface }: { surface: ExtensionSurface }) {
 			initialEntries: [extensionInitialPathBySurface[surface]],
 		}),
 	);
-	const [runtime, setRuntime] = useState<ClientRuntime | null>(null);
 	const [bootstrapError, setBootstrapError] = useState<string | null>(null);
+	const injector = useMemo(() => createExtensionInjector(surface), [surface]);
+	const initializedInjectorRef = useRef<typeof injector | null>(null);
 
 	useEffect(() => {
-		let cancelled = false;
-		let nextRuntime: ClientRuntime | null = null;
+		if (initializedInjectorRef.current === injector) {
+			return;
+		}
 
-		void loadBrowserExtensionConfig(browser)
-			.then((settings) => {
-				if (cancelled) {
-					return;
-				}
-				setBootstrapError(null);
-				nextRuntime = createExtensionClientRuntime(settings);
-				setRuntime(nextRuntime);
-			})
-			.catch((error: unknown) => {
-				if (cancelled) {
-					return;
-				}
-				setRuntime(null);
+		initializedInjectorRef.current = injector;
+		let cancelled = false;
+		setBootstrapError(null);
+
+		void runAppInitializers(injector).catch((error: unknown) => {
+			if (!cancelled) {
 				setBootstrapError(
 					error instanceof Error ? error.message : String(error),
 				);
-			});
+			}
+		});
 
 		return () => {
 			cancelled = true;
-			nextRuntime?.dispose();
 		};
-	}, []);
-
-	const injector = useMemo(
-		() => (runtime ? createExtensionInjector(runtime, surface) : null),
-		[runtime, surface],
-	);
-
-	if (bootstrapError) {
-		return (
-			<ExtensionBootstrapState
-				message={bootstrapError}
-				title="Extension bootstrap failed"
-			/>
-		);
-	}
-
-	if (!injector) {
-		return (
-			<ExtensionBootstrapState
-				message="Loading client settings from browser storage..."
-				title="Loading extension shell"
-			/>
-		);
-	}
+	}, [injector]);
 
 	return (
 		<QueryClientProvider client={queryClient}>
+			{bootstrapError ? (
+				<ExtensionBootstrapNotice
+					message={bootstrapError}
+					title="Extension bootstrap failed"
+				/>
+			) : null}
 			<AppCore history={history} injector={injector} />
 		</QueryClientProvider>
 	);
 }
 
-function ExtensionBootstrapState({
+function ExtensionBootstrapNotice({
 	message,
 	title,
 }: {
@@ -263,12 +207,12 @@ function ExtensionBootstrapState({
 	title: string;
 }) {
 	return (
-		<div className="flex min-h-dvh min-w-[var(--app-shell-min-width)] items-center justify-center bg-background px-6 py-10 text-foreground">
-			<div className="w-full max-w-md space-y-3 rounded-2xl border border-border/70 bg-card p-6 shadow-sm">
+		<div className="bg-background px-4 py-3 text-foreground">
+			<div className="mx-auto w-full max-w-4xl space-y-2 rounded-2xl border border-destructive/40 bg-destructive/10 p-4 shadow-sm">
 				<p className="font-medium text-[0.72rem] tracking-[0.24em] text-primary uppercase">
 					Amagi Extension
 				</p>
-				<h1 className="font-heading text-2xl tracking-tight">{title}</h1>
+				<h1 className="font-heading text-base tracking-tight">{title}</h1>
 				<p className="text-muted-foreground text-sm">{message}</p>
 			</div>
 		</div>

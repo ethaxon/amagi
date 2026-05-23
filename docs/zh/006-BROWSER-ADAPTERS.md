@@ -174,9 +174,10 @@ WXT 只用于：
 
 - manifest 不引入 `<all_urls>`
 - 本轮默认 host permission 只允许 `http://localhost/*` 与 `http://127.0.0.1/*`
-- options 保存与 background sync 前都要校验 `apiBaseUrl` 与 `enabledAuthSources` / `selectedAuthSource`（统一 `ClientSettingsV1` 形状，由 `@ethaxon/amagi-auth-client` 提供）
+- options 保存与 background sync 前都要校验 `apiBaseUrl` 与 `enabledAuthSources` / `selectedAuthSource`（统一 `ClientSettingsV1` contract 以共享 app-core settings/auth 领域为准，不应在各个 extension 入口重复定义）
+- extension app-core host 应提供一个封装 `browser.storage.local` 的 `StorageService`；Client Settings 的读取/保存，以及 auth 的 persistent/session record store 都统一从该 service 取得，避免在 popup/options/background/runtime 里重复拼接 storage key 与 prefix
 - popup 是 extension 的主操作面，提供登录/清理认证、云端书签 CRUD、搜索、manual sync preview/apply、HTML import/export 与 native browser tree transfer 的主要入口；options 主要承载连接设置、权限、调试、长表单和高级配置，并与 popup/side panel 复用同一套 routes 与 feature components
-- background manual sync 从 shared auth runtime/controller 读取 authorization header；不得依赖手填 bearer token 作为产品路径
+- background manual sync 从 injector 获取 `AmagiAuthService`，并通过 SecurityDept registry-backed authorization header 运行；不得依赖手填 bearer token 或自造 auth runtime 作为产品路径
 - 生产自托管 HTTPS host 与 optional permissions 仍留作后续项
 - WXT dev runner 应将浏览器 profile 持久化到 `temp/chrome-user-data` 与 `temp/firefox-user-data`，保证本地 extension options 和测试书签树在 `just dev` 重启后不被清空。这些目录只属于本地开发，已被 git 忽略。
 
@@ -318,9 +319,9 @@ Iter9 已完成从 `packages/browser-adapter-chromium` 过渡到 `packages/amagi
 - manifest 与入口声明
 - background/popup/options/side panel 的宿主装配
 - 构建、打包、跨浏览器输出
-- 注入共享 UI shell 与调用共享包
+- 挂载共享 `AppCore` shell、host injector 与调用共享包
 
-popup、options 与 side panel 不是三套产品。它们应复用同一 Router / Query / DB / Form / Table / Jotai / RxJS providers 与 feature modules，只按容器宽度、权限和浏览器 capability 改变默认 route、navigation 与布局密度。popup 必须能完成绝大多数 amagi extension 用户路径；options 不是普通功能的唯一操作面。
+popup、options 与 side panel 不是三套产品。它们应复用同一 `AppCore` shell、routes、feature modules、injector-backed domain services 与 React 读桥接，只按容器宽度、权限和浏览器 capability 改变默认 route、navigation 与布局密度。popup 必须能完成绝大多数 amagi extension 用户路径；options 不是普通功能的唯一操作面。
 
 不要在这一层直接沉淀：
 

@@ -39,7 +39,10 @@ import {
 	useAppCoreDashboardClient,
 } from "@ethaxon/amagi-app-core/infra/dashboard-client";
 import { useOptionalAppCoreManualSyncClient } from "@ethaxon/amagi-app-core/infra/manual-sync";
-import { useAppCoreClientRuntimeSnapshot } from "@ethaxon/amagi-app-core/infra/runtime";
+import {
+	useAppCoreApiBaseUrl,
+	useAppCoreSelectedAuthSource,
+} from "@ethaxon/amagi-app-core/infra/settings";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowRight, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
@@ -58,7 +61,8 @@ function SyncRoute() {
 	const queryClient = useQueryClient();
 	const client = useAppCoreDashboardClient();
 	const manualSyncClient = useOptionalAppCoreManualSyncClient();
-	const snapshot = useAppCoreClientRuntimeSnapshot();
+	const apiBaseUrl = useAppCoreApiBaseUrl();
+	const selectedAuthSource = useAppCoreSelectedAuthSource();
 	const search = Route.useSearch();
 	const [statusMessage, setStatusMessage] = useState<string | null>(null);
 	const [actionError, setActionError] = useState<string | null>(null);
@@ -84,10 +88,10 @@ function SyncRoute() {
 	);
 	const connectionOptions = useMemo(
 		() => ({
-			apiBaseUrl: snapshot.settings.apiBaseUrl,
-			selectedAuthSource: snapshot.currentAuthSelection,
+			apiBaseUrl,
+			selectedAuthSource,
 		}),
-		[snapshot.currentAuthSelection, snapshot.settings.apiBaseUrl],
+		[apiBaseUrl, selectedAuthSource],
 	);
 	const profilesKey = dashboardSyncProfilesQueryKey(connectionOptions);
 	const manualSyncKey = [

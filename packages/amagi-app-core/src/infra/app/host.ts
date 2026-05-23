@@ -1,15 +1,20 @@
-import type { ClientRuntime } from "@ethaxon/amagi-auth-client";
 import {
 	InjectionToken,
 	type Injector,
 	type Provider,
 	ReflectiveInjector,
 } from "injection-js";
+import {
+	APP_CORE_AUTH_CLIENT_FACTORY,
+	type AppCoreAuthClientHandle,
+	type CreateAppCoreAuthClientOptions,
+} from "../auth/service";
+import {
+	APP_CORE_DESTROY_REF,
+	type AppCoreDestroyRef,
+	createAppCoreDestroyRef,
+} from "./destroy-ref";
 import { useAppCoreInjection } from "./injector";
-
-export const APP_CORE_CLIENT_RUNTIME = new InjectionToken<ClientRuntime>(
-	"APP_CORE_CLIENT_RUNTIME",
-);
 
 export const AppCoreAuthenticatedHomePath = {
 	Libraries: "/libraries",
@@ -32,7 +37,7 @@ export const DEFAULT_APP_CORE_HOST_CONFIG: AppCoreHostConfig = {
 	shellEyebrow: "Amagi App Core",
 	shellTitle: "Bookmark control plane",
 	shellDescription:
-		"The UI, UX, and routing shell now live in the shared app core. Hosts only provide auth runtime, data adapters, and capabilities.",
+		"The UI, UX, and routing shell now live in the shared app core. Hosts only provide auth client adapters, data adapters, and capabilities.",
 	authenticatedHomePath: AppCoreAuthenticatedHomePath.Libraries,
 	authenticatedHomeLabel: "Go to libraries",
 };
@@ -51,19 +56,39 @@ export function useAppCoreHostConfig(): AppCoreHostConfig {
 	return useAppCoreInjection(APP_CORE_HOST_CONFIG);
 }
 
+export interface CreateAppCoreHostProvidersOptions {
+	createAuthClient(
+		options: CreateAppCoreAuthClientOptions,
+	): AppCoreAuthClientHandle;
+}
+
 export interface CreateAppCoreInjectorOptions {
-	clientRuntime: ClientRuntime;
+	hostProviders: Provider[];
 	hostConfig?: Partial<AppCoreHostConfig>;
 	providers?: Provider[];
 }
 
+export function createAppCoreHostProviders(
+	options: CreateAppCoreHostProvidersOptions,
+): Provider[] {
+	return [
+		{
+			provide: APP_CORE_AUTH_CLIENT_FACTORY,
+			useValue: {
+				createClient: options.createAuthClient,
+			},
+		},
+	];
+}
+
 export function createAppCoreInjector(
 	options: CreateAppCoreInjectorOptions,
-): ReflectiveInjector {
+): Injector {
 	return ReflectiveInjector.resolveAndCreate([
+		...options.hostProviders,
 		{
-			provide: APP_CORE_CLIENT_RUNTIME,
-			useValue: options.clientRuntime,
+			provide: APP_CORE_DESTROY_REF,
+			useValue: createAppCoreDestroyRef(),
 		},
 		{
 			provide: APP_CORE_HOST_CONFIG,
@@ -74,4 +99,8 @@ export function createAppCoreInjector(
 		},
 		...(options.providers ?? []),
 	]);
+}
+
+export function disposeAppCoreInjector(injector: Injector): void {
+	(injector.get(APP_CORE_DESTROY_REF) as AppCoreDestroyRef).destroy();
 }
