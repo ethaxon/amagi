@@ -7,7 +7,9 @@ import {
 	createAppCoreInjector,
 	runAppInitializers,
 } from "../infra/app";
-import { AuthSourceSessionStatus, ConnectionStatus } from "../infra/auth";
+import { AuthSourceSessionStatus } from "../infra/auth";
+import { APP_CORE_AUTH_SERVICE, type AuthService } from "../infra/auth/service";
+import { ConnectionStatus } from "../infra/endpoints";
 import { createTestHostProviders, createTestSnapshot } from "./host-fixtures";
 
 const { mockLocation } = vi.hoisted(() => ({
@@ -34,7 +36,9 @@ describe("AppLayout", () => {
 		mockLocation.pathname = "/welcome";
 		const injector = createAppCoreInjector({
 			hostProviders: createTestHostProviders({
-				snapshot: createTestSnapshot(),
+				snapshot: createTestSnapshot({
+					connectionStatus: ConnectionStatus.Unreachable,
+				}),
 			}),
 			hostConfig: {
 				shellEyebrow: "Extension Popup",
@@ -42,6 +46,9 @@ describe("AppLayout", () => {
 			},
 		});
 		await runAppInitializers(injector);
+		await (
+			injector.get(APP_CORE_AUTH_SERVICE) as AuthService
+		).whenAuthenticatedReady();
 
 		const markup = renderToStaticMarkup(
 			<AppCoreInjectorProvider injector={injector}>
@@ -95,6 +102,9 @@ describe("AppLayout", () => {
 			}),
 		});
 		await runAppInitializers(injector);
+		await (
+			injector.get(APP_CORE_AUTH_SERVICE) as AuthService
+		).whenAuthenticatedReady();
 
 		const markup = renderToStaticMarkup(
 			<AppCoreInjectorProvider injector={injector}>
@@ -114,6 +124,20 @@ describe("AppLayout", () => {
 		const injector = createAppCoreInjector({
 			hostProviders: createTestHostProviders({
 				snapshot: createTestSnapshot({
+					connectionStatus: ConnectionStatus.Reachable,
+					meta: {
+						service: "amagi",
+						defaultOidcSource: "default",
+						oidcSources: [
+							{
+								source: "default",
+								displayName: "Default Tenant",
+								type: "oidc-token-set",
+								loginPath: "/api/auth/start/default",
+								configProjectionPath: "/api/auth/projection/default",
+							},
+						],
+					},
 					sessions: {
 						default: {
 							source: "default",
@@ -128,6 +152,9 @@ describe("AppLayout", () => {
 			}),
 		});
 		await runAppInitializers(injector);
+		await (
+			injector.get(APP_CORE_AUTH_SERVICE) as AuthService
+		).whenAuthenticatedReady();
 
 		const markup = renderToStaticMarkup(
 			<AppCoreInjectorProvider injector={injector}>
@@ -148,6 +175,19 @@ describe("AppLayout", () => {
 			hostProviders: createTestHostProviders({
 				snapshot: createTestSnapshot({
 					connectionStatus: ConnectionStatus.Reachable,
+					meta: {
+						service: "amagi",
+						defaultOidcSource: "default",
+						oidcSources: [
+							{
+								source: "default",
+								displayName: "Default Tenant",
+								type: "oidc-token-set",
+								loginPath: "/api/auth/start/default",
+								configProjectionPath: "/api/auth/projection/default",
+							},
+						],
+					},
 					sessions: {
 						default: {
 							source: "default",
@@ -162,6 +202,9 @@ describe("AppLayout", () => {
 			}),
 		});
 		await runAppInitializers(injector);
+		await (
+			injector.get(APP_CORE_AUTH_SERVICE) as AuthService
+		).whenAuthenticatedReady();
 
 		const markup = renderToStaticMarkup(
 			<AppCoreInjectorProvider injector={injector}>

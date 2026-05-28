@@ -151,18 +151,58 @@ API server 当前在启动阶段组装 `AppState` 时调用 `DatabaseService::in
 
 Dashboard Web、Extension Web 与共享 `packages/amagi-app-core` 的非渲染逻辑应收敛为不可变领域服务。React 只负责 UI 渲染、局部交互和组件组合；不要把业务状态机、output-local ready 判定、host capability 编排、API client 派生、auth/session 判定写进组件树或多层 provider/context 中。
 
+React 组件内的 hooks、局部表单控制、状态提升与 `useEffect` 使用规范，见 `010-FRONTEND-CODING.md`。前端领域服务规范解决“哪些逻辑不应进 React”，`010-FRONTEND-CODING.md` 解决“留在 React 内的逻辑应如何避免过度设计”。
+
 领域服务实现约束：
 
 - 依赖通过 `injection-js` token 注入，服务内部使用 `x = inject(TOKEN)` 取得依赖。
-- host composition root 负责创建 injector、绑定 environment、storage、history、fetch、browser capability、API client factory 与 feature flag。
+- host composition root 负责创建 injector、绑定 environment、storage、history、browser capability、API client factory 与 feature flag。HTTP 能力统一通过 `HttpService` token 绑定；默认推荐宿主组合 `provideFetchHttpService(...)` 与 multi interceptor，并把鉴权 header 注入收敛到 interceptor，而不是散落在各个 API client 或组件里直接 `fetch`。
 - service 对象本身不可变；领域拥有的可变状态优先通过 service-owned RxJS output/trigger/effect streams 表达。附着在服务对象上的 Jotai atoms 只作为 React 读桥接或局部投影边界，不应重新成为领域 source of truth。
-- 公开 API 必须是安全包装器；任何 `_internal` 传染的同步当前值逃生口都必须留在 private 且 `_` 前缀的 helper 中。若公开写操作可能与异步 restore/seed 竞态，它必须等待自己依赖的具体 ready 输出，而不是把不安全操作直接暴露到外层。
+- 公开 API 必须是安全包装器；任何基于 `_internal` 的同步当前值逃生口都只能留在 private helper 中，不得直接暴露给外部调用方。若某个 private helper 本身就是这种同步 escape hatch 或其薄封装，使用 `_` 前缀标记；安全包装器不需要因为内部依赖它而继承 `_` 前缀。
+- 若公开写操作可能与异步 restore/seed 竞态，它必须等待自己依赖的具体 ready 输出，而不是把未 ready 的写入口直接暴露到外层。
+- 私有 helper 可以在封装边界内使用同步 peek 作为快路径，但对外仍必须提供明确 contract：要么返回已 ready 的值，要么等待对应 ready 输出，要么在生命周期结束时以受控错误终止。
 - `ready` 是 output-local / resource-local 语义，不是跨领域共享的固定生命周期标签。每个领域都必须写清楚“谁的 ready 由哪条输出流定义”；例如 SettingsService 的 ready 是首个 `settings$` 值已发出，而依赖 `isAuthenticated$` 的下游应按该判定流定义自己的 ready。
-- 具有 restore/start 语义的领域必须由领域自己暴露 provider bundle，并先从宿主注入的 `StorageService` 一类 capability service 取得默认 seed 来源；initializer 只覆盖 seed 来源，不承担领域流程本身。
+- 具有 restore/start 语义的领域必须由领域自己暴露 provider bundle，并先从宿主注入的 generic `StorageService` 取得默认 seed 来源；各个领域自己拥有 storage key、codec 与 restore 规则。initializer 只覆盖 seed 来源，不承担领域流程本身。
 - 领域服务内部订阅统一收敛到 `DestroyRef` / `destroyRef$` 生命周期模式；host / injector 只负责触发 destroy，不继续扩散手工 unsubscribe / dispose 编排。
 - 应用销毁后的调用属于未定义行为。只要相关异步链路和订阅已经被 `takeUntil(destroyed$)` 等生命周期边界正确约束，就不要再叠加 `isDestroyed()`、`disposed` 一类冗余防御检查；确需保留的销毁后错误语义，应由流完成/取消边界统一表达。
 - 共享服务只暴露少量高频 hooks；其它 React UI 直接从服务对象取得 atom 并使用标准 `useAtom` / `useAtomValue`。
 - TanStack Router guard、TanStack Query query client、API client factory、extension background runtime 等非 React 上下文直接从 injector 获取领域服务，不再建立 React-only 上下文传递路径。
+
+### 4.0.1 TypeScript 对象建模：优先使用 `class` 表达富对象边界
+
+对于 TypeScript 中同时满足以下多数特征的对象，默认直接使用 `class`，不要先抽一层 `interface` 再返回对象字面量，也不要用 `createXxx()` 掩盖它本质上是一个长期存活的对象：
+
+- 有明确的生命周期，例如 `ready`、`start`、`restore`、`dispose`、`destroy`。
+- 拥有私有可变状态、`Subject` / `Observable`、缓存、in-flight promise 或跨方法共享不变量。
+- 对外暴露的方法较多，且方法、字段、getter / setter、静态工厂之间存在强关联。
+- 在仓库内大概率只有一套实现，所谓“interface seam”并不对应真实的多实现边界。
+
+推荐做法：
+
+- 用 constructor、private 字段、private 方法、getter / setter 和静态方法表达依赖、封装和关联创建路径。
+- 只有在真实存在第二实现、跨包边界、host adapter seam，或测试确实需要稳定替身协议时，才抽 public `interface`。
+- `createXxx()` 只用于纯工厂、环境 adapter、provider 组装或真实的多实现边界；不要把 rich lifecycle object 包在 `createXxx()` 里再返回一组 methods。
+- 如果一个对象只有一个常用创建入口，优先直接 `new Xxx(...)`。如果确实存在多种命名创建路径，优先用 `Xxx.from...(...)`、`Xxx.create...(...)` 这类静态方法，而不是额外平级的 `createXxx()`。
+
+例外场景：
+
+- 小型不可变 DTO、纯函数工具模块、无私有状态的简单 adapter、以及真正的 boundary protocol，仍然适合使用函数或 `interface` + object 形状。
+- 不要为了“未来也许会有第二实现”而预先拆出 interface；只有当第二实现已经存在，或边界本身必须独立稳定时再抽象。
+
+### 4.0.2 前端相等性比较：优先按 id 或完整 value 比较
+
+前端代码里的相等性比较默认分三类处理：
+
+- Entity 相等：只比较稳定 id，或承载 entity 身份的稳定 key。
+- 普通 Value 相等：如果语义是“两个值对象内容是否一致”，默认直接用 `isEqual`（`es-toolkit`）。
+- 特殊定制逻辑：只有比较语义既不是 entity id、也不是完整 value 时，才值得保留命名 comparator。
+
+工程约束：
+
+- 不要为普通 value comparison 手写 `areXxxEqual()` 再逐字段比对；直接 `isEqual(left, right)`。
+- 如果一个 comparator 只是 `isEqual` 的薄封装，通常就不该存在；只有当该相等语义本身是稳定领域概念，且被多个位置复用时，才保留命名包装。
+- `distinctUntilChanged(...)`、memoization、selector cache、Jotai / RxJS bridge 里的比较也遵循同一规则：先判断这是 entity、完整 value，还是特殊语义，再决定是否自定义 comparator。
+- 任何“只比较部分字段”的逻辑都必须把原因写清楚，并收敛在拥有该语义的局部模块里，而不是扩散成通用工具。
 
 `AmagiAuthService` 是前端 auth 的标准服务，不是旧 `ClientRuntime` 的厚封装。它必须内部持有 SecurityDept token-set registry、SecurityDept service 与 host environment；SecurityDept registry 负责 multi-client registration、callback resume、session truth、authorization header 与 authenticated predicate 等 auth 决策输出。AmagiAuthService 只负责 Amagi 的 API base URL、server meta、启用 sources、当前选中 source、日志级别、host persistence 与 UI 投影。
 
@@ -232,7 +272,7 @@ popup、options、side panel 必须复用同一套 SPA router、providers、feat
 - 事务内复用 `packages/amagi-bookmarks` 的 transaction-scoped mutation boundary
 - 保持 `apps/api-server` 为 thin app crate，不在 route handler 内写同步业务逻辑
 
-### 5.2 `packages/amagi-webext`
+### 5.2 `packages/amagi-app-core/src/infra/webext`
 
 职责：
 
@@ -243,14 +283,14 @@ popup、options、side panel 必须复用同一套 SPA router、providers、feat
 - platform capability detection
 - 必要的 Chrome/Firefox/Safari compatibility override
 
-当前 Iter9 baseline 已完成从过渡实现到共享包的迁移：
+当前 Iter9 baseline 已完成从过渡实现到 `packages/amagi-app-core` 内部共享 slice 的迁移：
 
 - `src/browser-bookmarks.ts`
 - `src/browser-storage.ts`
 - `src/capabilities.ts`
 - fake `browser` 驱动的 Node 测试
 
-不要再扩张成 Chromium / Firefox / Safari 三套长期维护的 adapter package；后续浏览器差异应继续收敛在 `packages/amagi-webext` 与 WXT target 配置中。
+不要再扩张成 Chromium / Firefox / Safari 三套长期维护的 adapter package；后续浏览器差异应继续收敛在 `packages/amagi-app-core/src/infra/webext` 与 WXT target 配置中。
 
 ### 5.3 Safari 降级 adapter
 
@@ -354,15 +394,15 @@ WXT 支持 Safari 构建不等于 amagi 承诺 Safari 原生书签树完整双�
 
 当前 Iter10 已把该阶段推进到以下 baseline：
 
-- `packages/amagi-sync-client` 已提供 typed Sync API client、local tree normalization、diff baseline、apply plan baseline、manual sync orchestrator 和 Node tests。
-- `packages/amagi-webext` 已提供 WebExtension bookmarks/storage adapter baseline、capability detection 和 fake-browser tests。
+- `packages/amagi-app-core/src/infra/manual-sync` 已提供 typed Sync API client、local tree normalization、diff baseline、apply plan baseline、manual sync orchestrator 和 Node tests。
+- `packages/amagi-app-core/src/infra/webext` 已提供 WebExtension bookmarks/storage adapter baseline、capability detection 和 fake-browser tests。
 - `apps/extension-web` 已提供基于 WXT 的 background/popup/options 构建产物 baseline，并已验证 Chrome MV3 build + real extension load smoke、Firefox build + manifest smoke、Safari build + manifest smoke。
-- server-created local node 的 mapping reconcile 已由 `amagi-sync-client` + `amagi-webext` 回填完成。
+- server-created local node 的 mapping reconcile 已由 `app-core` 内的 manual-sync + webext slices 回填完成。
 - `packages/amagi-app-core/src/infra/auth` 现在承载 platform-neutral auth core，以及共享的 client-meta / session domain types；Dashboard/page 使用 `/infra/auth/web` 子路径，WebExtension storage/auth helper 使用 `/infra/auth/webext` 子路径。
 - 旧 `ClientRuntime` / runtime-atoms 层已经移除。`packages/amagi-app-core` 现在直接拥有 settings/endpoints/auth peer services；宿主只通过 `createAppCoreHostProviders(...)` 提供 auth client adapter，再组合 `provideSettings(...)`、`provideEndpoints(...)`、`provideAuth(...)` 这类 domain provider bundle。`runAppInitializers()` 在过渡期只作为初始 seed dispatcher 使用，不应再被建模为阻塞 shell render 的 bootstrap barrier；服务内部以 RxJS 资源流和 `DestroyRef` 生命周期作为唯一 teardown 模型，宿主销毁只应触发 app-core 的 `DestroyRef`，不要在前端主路径重新引入 runtime 形状的 bridge providers、新的 privileged bootstrap state machine，或额外的 service dispose 链。
 - `apps/dashboard-web` 与 `apps/extension-web` 现在都在挂载时立即渲染共享 `AppCore` shell，再异步触发 `runAppInitializers()` 分发初始 seeds；initializer 失败只显示非阻塞 host notice，不再回退成全屏 loading / bootstrap gate。
-- `SettingsService` 已经把 restore/save 收敛到内部 request streams，并移除了旧的 Idle/Ready resource-state 层；React 读侧通过 suspense-capable 的 `atomWithObservable` bridge 读取 `settings$`，而 settings 领域自己的 ready 语义就是首个 `settings$` 值已发出。`EndpointsService` 从 `settings$` 派生保存的 endpoint snapshot，并通过内部 refresh request queue 执行 reachability / server-meta 刷新；它的 bridge atom 带初值，是因为保存态 snapshot 在 shell render 时存在有意义的 fallback。宿主或 provider initializer 只触发 domain seed / refresh，不再负责编排 settings -> endpoints 的手工订阅与生命周期收尾。
-- `AuthService` 现在同样把 settings/endpoints 变化收敛到服务内部的 RxJS 订阅与同步 request queue：`ensureReady()` / `waitForSelectedSessionSynchronization()`、以及 `login()` / `logout()` 这类 session commands，都只把命令投递到服务内部流中执行；由 `DestroyRef` 驱动的 teardown 必须拒绝 pending synchronization / session command，而不是让等待中的调用悬空。auth 下游的 ready 也必须绑定具体输出，例如 `isAuthenticated$`、`selectedSession$` 或 selected-source synchronization 结果，而不是套用 SettingsService 的 ready 含义。
+- `SettingsService` 已经把 restore/save 收敛到内部 request streams，并移除了旧的 Idle/Ready resource-state 层；React 读侧通过 suspense-capable 的 `atomWithObservable` bridge 读取 `settings$`，而 settings 领域自己的 ready 语义就是首个 `settings$` 值已发出。`EndpointsService` 现在不再接受额外的 endpoint initializer / refresh-on-initialize 语义；当前 `snapshot$` 完全由 `settings.apiBaseUrl` 的变化以及显式 refresh/check/commit 事件驱动，`lastAvailableSnapshot$` 只是从 `snapshot$` 通过 `scan(...)` 派生出的稳定可用视图。它的 bridge atom 带初值，是因为保存态 snapshot 在 shell render 时存在有意义的 fallback。宿主或 provider initializer 只触发 domain seed，不再负责编排 settings -> endpoints 的手工订阅、手动 snapshot 注入或生命周期收尾。共享 `HttpService` 现在负责一次性解析相对 URL 与 `apiBaseUrl`，并把完整解析结果交给 interceptor；dashboard/extension host 的 API client 只传相对 path、`apiBaseUrl` 与业务 header，不再自行判断何时追加 authorization header。
+- `AuthService` 现在改为流原生结构：从 `settings$` 派生 `enabledAuthSources` / `selectedAuthSource` / `apiBaseUrl` selector，再与 `endpoints.lastAvailableSnapshot$` 组合出 source-handle 资源流、selected-handle 决策流，以及 `selectedSession$` / `usableAuthorizationHeader$` / `isAuthenticated$` 等只读输出。SecurityDept client 的 `snapshot$` / authorization-header 输出是 session truth；amagi 只叠加 per-source `idle` / `synchronizing` / `ready` / `authenticating` / `error` overlay 与 UI 投影。`ensureReady()` / `waitForSelectedSessionSynchronization()` / `login()` / `logout()` 只是内部 command stream 的薄包装；由 `DestroyRef` 驱动的 teardown 仍必须拒绝 pending synchronization / session command，而 auth ready 也必须绑定具体输出，而不是套用 SettingsService 的 ready 含义。
 - 路由层只在真正需要 auth 判定的受保护 subtree 上等待 selected-source synchronization；`/welcome` 已去掉 `beforeLoad` 式 bootstrap barrier，改为组件内的响应式跳转。对未配置客户端，protected guard 必须立即回 `/client-settings`，而不是先等待 auth sync。
 
 当前缺口：
@@ -763,7 +803,7 @@ implementation iteration 文档统一命名：Guide 使用 `temp/IMPL_ITERn_GUID
 补充约束：
 
 - 支持从 Firefox / Chrome 原生书签树选择源子树与目标位置，执行覆盖导入、覆盖导出、合并导入、合并导出。
-- Iter17 MVP 已落地：`packages/amagi-sync-client` 提供 neutral transfer tree、Netscape HTML parse/serialize、selector/exclusion/dedupe helper；`packages/amagi-webext` 提供 Chrome / Firefox root/folder discovery、selected subtree load、browser target preview/apply；`apps/extension-web` options 接入两方向 native transfer UI。
+- Iter17 MVP 已落地：`packages/amagi-app-core/src/infra/manual-sync` 提供 neutral transfer tree、Netscape HTML parse/serialize、selector/exclusion/dedupe helper；`packages/amagi-app-core/src/infra/webext` 提供 Chrome / Firefox root/folder discovery、selected subtree load、browser target preview/apply；`apps/extension-web` options 接入两方向 native transfer UI。
 - 常见用例必须覆盖：
   - Firefox “书签工具栏” -> amagi 指定位置 -> Chrome “书签工具栏”
   - Firefox “书签工具栏” -> amagi 指定位置 -> Firefox “移动设备上的书签”

@@ -6,7 +6,7 @@
 	"exports": {
 		".": "./src/index.ts",
 		"./globals.css": "./src/styles/globals.css",
-		"./infra/auth/web": "./src/infra/auth/web.ts",
+		"./infra/auth/client": "./src/infra/auth/client.ts",
 		"./infra/auth/webext": "./src/infra/auth/webext.ts",
 		"./infra/*": "./src/infra/*/index.ts",
 		"./components/*": "./src/components/*.tsx",

@@ -331,7 +331,7 @@ amagi auth 模块仍然拥有应用侧职责：`/api/auth/token-set/oidc/source/
 - pnpm 不要使用 npm
 - biomejs
 - API base URL、server meta、启用登录源、当前登录源、登录态、主题/日志级别等客户端共享状态由领域服务自己持有；host composition root 只负责组合 provider bundle、环境 adapter 与可选 initializer dispatch 路径，不拥有这些状态的 bootstrap 状态机，也不应该把 render 挂在 “初始化完成” 这一前置条件上
-- 具有 restore/start 语义的前端领域必须由领域自己暴露 provider bundle，例如 `provideSettings()` 这类组合：bundle 内注册 service provider，并从宿主注入的 `StorageService` 一类 capability service 读取默认初始 seed。宿主持久化差异应先收敛到 `StorageService`，再由 settings/auth 领域消费，而不是把 `localStorage`、`sessionStorage`、`browser.storage` 细节散落进每个 provider wiring。initializer 只负责显式覆盖默认 seed 来源，不承担领域流程本身；`runAppInitializers()` 在过渡期仍可保留，但不应继续被建模为必须等待完成的特权 bootstrap 阶段
+- 具有 restore/start 语义的前端领域必须由领域自己暴露 provider bundle，例如 `provideSettings()` 这类组合：bundle 内注册 service provider，并从宿主注入的 generic `StorageService` 读取默认初始 seed。领域自己拥有 storage key、codec 与更高层的持久化规则；宿主持久化差异应先收敛到 `StorageService`，而不是把 `localStorage`、`sessionStorage`、`browser.storage` 细节散落进每个 provider wiring。initializer 只负责显式覆盖默认 seed 来源，不承担领域流程本身；`runAppInitializers()` 在过渡期仍可保留，但不应继续被建模为必须等待完成的特权 bootstrap 阶段
 - host / shell 不应再制造一个全局 bootstrap ready 边界；bridge 是否带初值、是否进入 Suspense，必须由具体输出流的资源语义决定。`ready` 是 output-local 语义，例如 settings 可以按首个 `settings$` 值定义 ready，而依赖 `isAuthenticated$` 的 auth 下游必须按该输出定义 ready；Suspense 只应放在真正需要等待那个具体首值的 route subtree，不能把整个 AppCore shell 包进一个统一等待边界
 - 领域服务统一收敛到 `DestroyRef` / `destroyRef$` 生命周期模式：内部订阅通过 `takeUntil(destroyRef$)` 清理，host/injector 只负责触发 destroy，不继续扩散手工 unsubscribe/dispose 编排
 - 领域服务通过 `injection-js` 注入依赖，服务内部使用 `x = inject(TOKEN)` 获取依赖；React 不是业务逻辑容器，不额外堆叠同义 `XxxProvider` / `useXxxContext` 传递路径

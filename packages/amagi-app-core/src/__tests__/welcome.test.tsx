@@ -9,7 +9,9 @@ import {
 	createAppCoreInjector,
 	runAppInitializers,
 } from "../infra/app";
-import { ConnectionStatus, defaultClientSettings } from "../infra/auth";
+import { APP_CORE_AUTH_SERVICE, type AuthService } from "../infra/auth/service";
+import { ConnectionStatus } from "../infra/endpoints";
+import { defaultClientSettings } from "../infra/settings";
 import { resolveWelcomeState, WelcomeRouteComponent } from "../routes/welcome";
 import { createTestHostProviders, createTestSnapshot } from "./host-fixtures";
 
@@ -25,7 +27,8 @@ vi.mock("@tanstack/react-router", async () => {
 		createFileRoute: () => () => ({}),
 		Link: ({ children, to, ...props }: MockLinkProps) =>
 			react.createElement("a", { ...props, href: to }, children),
-		useNavigate: () => vi.fn(),
+		Navigate: ({ to }: { to: string }) =>
+			react.createElement("div", { "data-navigate-to": to }),
 		redirect: (input: unknown) => input,
 	};
 });
@@ -41,6 +44,9 @@ async function renderWelcome(
 		hostProviders: createTestHostProviders({ snapshot: snap }),
 	});
 	await runAppInitializers(injector);
+	await (
+		injector.get(APP_CORE_AUTH_SERVICE) as AuthService
+	).whenAuthenticatedReady();
 	render(
 		<Suspense fallback={<div>Loading welcome route</div>}>
 			<AppCoreInjectorProvider injector={injector}>

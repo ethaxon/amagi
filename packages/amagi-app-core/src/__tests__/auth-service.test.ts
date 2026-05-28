@@ -1,4 +1,13 @@
-import { firstValueFrom, take } from "rxjs";
+import type { AuthSnapshot } from "@securitydept/token-set-context-client/orchestration";
+import { isEqual } from "es-toolkit";
+import {
+	BehaviorSubject,
+	combineLatest,
+	distinctUntilChanged,
+	firstValueFrom,
+	map,
+	take,
+} from "rxjs";
 import { describe, expect, it, vi } from "vitest";
 import {
 	createAppCoreHostProviders,
@@ -9,19 +18,74 @@ import {
 import {
 	AuthSourceSessionStatus,
 	createAmagiAuthRoutePaths,
-	defaultClientSettings,
 } from "../infra/auth";
+import { AmagiAuthClient } from "../infra/auth/client";
 import {
 	APP_CORE_AUTH_SERVICE,
 	type AuthService,
 	provideAuth,
 } from "../infra/auth/service";
+import {
+	AuthSourceRuntimePhase,
+	createIdleRuntimeState,
+	deriveSessionView,
+} from "../infra/auth/utils";
 import { provideEndpoints } from "../infra/endpoints/service";
+import { provideFetchHttpService } from "../infra/http";
+import { defaultClientSettings } from "../infra/settings";
 import {
 	APP_CORE_SETTINGS_SERVICE,
 	provideSettings,
 	type SettingsService,
 } from "../infra/settings/service";
+import {
+	createMemoryStorageService,
+	provideStorageService,
+} from "../infra/storage/service";
+
+function provideTestHttpService() {
+	return provideFetchHttpService({
+		fetchImpl: (async () =>
+			new Response(
+				JSON.stringify({
+					service: "amagi-api-server",
+					defaultOidcSource: "default",
+					oidcSources: [
+						{
+							source: "default",
+							displayName: "Default",
+							type: "oidc-token-set",
+							loginPath: "/api/auth/start/default",
+							configProjectionPath: "/api/auth/projection/default",
+						},
+						{
+							source: "dex",
+							displayName: "Dex",
+							type: "oidc-token-set",
+							loginPath: "/api/auth/start/dex",
+							configProjectionPath: "/api/auth/projection/dex",
+						},
+						{
+							source: "corp",
+							displayName: "Corp",
+							type: "oidc-token-set",
+							loginPath: "/api/auth/start/corp",
+							configProjectionPath: "/api/auth/projection/corp",
+						},
+					],
+				}),
+				{ status: 200, headers: { "content-type": "application/json" } },
+			)) as typeof fetch,
+	});
+}
+
+function provideTestStorageService() {
+	return provideStorageService(createMemoryStorageService());
+}
+
+function provideReadyEndpoints() {
+	return provideEndpoints();
+}
 
 function createDeferred() {
 	let resolve!: () => void;
@@ -32,32 +96,102 @@ function createDeferred() {
 }
 
 function createHandle(source: string) {
+	const snapshot$ = new BehaviorSubject<AuthSnapshot | null>(null);
+	const runtimeState$ = new BehaviorSubject(createIdleRuntimeState());
+	const authorizationHeader$ = snapshot$.pipe(
+		map((snapshot) =>
+			snapshot ? `Bearer ${snapshot.tokens.accessToken}` : null,
+		),
+		distinctUntilChanged(),
+	);
+	const session$ = combineLatest([
+		snapshot$,
+		authorizationHeader$,
+		runtimeState$,
+	]).pipe(
+		map(([snapshot, authorizationHeader, runtimeState]) =>
+			deriveSessionView({
+				source,
+				endpointSnapshot: null,
+				handleState: {
+					source,
+					snapshot,
+					authorizationHeader,
+				},
+				runtimeState,
+			}),
+		),
+		distinctUntilChanged(isEqual),
+	);
 	const login = vi.fn(() => `https://example.test/login/${source}`);
 	const logout = vi.fn(async () => {});
 	const dispose = vi.fn();
 	const ensureReady = vi.fn(async () => null);
-	const client = {
-		baseUrl: "http://localhost:4173",
-		oidcSource: source,
-		paths: createAmagiAuthRoutePaths({ oidcSource: source }),
-		ensureReady,
-		authSnapshot: () => null,
-		authorizationHeader: () => null,
-		isAuthenticated: () => false,
-		createLoginUrl: () => `https://example.test/login/${source}`,
-		login,
-		logout,
-		loadBoundUserInfo: async () => {
-			throw new Error("not implemented in auth-service test");
+	const client = Object.assign(
+		Object.create(AmagiAuthClient.prototype) as AmagiAuthClient,
+		{
+			source,
+			baseUrl: "http://localhost:4173",
+			oidcSource: source,
+			paths: createAmagiAuthRoutePaths({ oidcSource: source }),
+			snapshot$,
+			authorizationHeader$,
+			runtimeState$,
+			session$,
+			isAuthenticated$: snapshot$.pipe(
+				map((snapshot) => snapshot !== null),
+				distinctUntilChanged(),
+			),
+			async ensureReady() {
+				runtimeState$.next({
+					phase: AuthSourceRuntimePhase.Synchronizing,
+					message: null,
+				});
+				try {
+					const result = await ensureReady();
+					runtimeState$.next({
+						phase: AuthSourceRuntimePhase.Ready,
+						message: null,
+					});
+					return result;
+				} catch (error) {
+					runtimeState$.next({
+						phase: AuthSourceRuntimePhase.Error,
+						message: error instanceof Error ? error.message : String(error),
+					});
+					throw error;
+				}
+			},
+			authSnapshot: () => snapshot$.getValue(),
+			authorizationHeader: () => {
+				const snapshot = snapshot$.getValue();
+				return snapshot ? `Bearer ${snapshot.tokens.accessToken}` : null;
+			},
+			isAuthenticated: () => snapshot$.getValue() !== null,
+			createLoginUrl: () => `https://example.test/login/${source}`,
+			login() {
+				runtimeState$.next({
+					phase: AuthSourceRuntimePhase.Authenticating,
+					message: null,
+				});
+				return login();
+			},
+			async logout() {
+				await logout();
+				runtimeState$.next({
+					phase: AuthSourceRuntimePhase.Ready,
+					message: null,
+				});
+			},
+			dispose,
+			loadBoundUserInfo: async () => {
+				throw new Error("not implemented in auth-service test");
+			},
 		},
-	};
+	);
 
 	return {
-		handle: {
-			source,
-			client,
-			dispose,
-		},
+		client,
 		logout,
 		dispose,
 		ensureReady,
@@ -66,7 +200,7 @@ function createHandle(source: string) {
 }
 
 describe("AuthService", () => {
-	it("does not auto-start synchronization before host kickoff and publishes session streams after start", async () => {
+	it("auto-starts selected-source synchronization and publishes session streams after resolution", async () => {
 		const createdHandles = new Map<string, ReturnType<typeof createHandle>[]>();
 		const injector = createAppCoreInjector({
 			hostProviders: createAppCoreHostProviders({
@@ -75,10 +209,11 @@ describe("AuthService", () => {
 					const existing = createdHandles.get(source) ?? [];
 					existing.push(entry);
 					createdHandles.set(source, existing);
-					return entry.handle;
+					return entry.client;
 				},
 			}),
 			providers: [
+				provideTestStorageService(),
 				...provideSettings({
 					initializer: () => ({
 						...defaultClientSettings("http://localhost:4173"),
@@ -86,8 +221,9 @@ describe("AuthService", () => {
 						selectedAuthSource: "dex",
 					}),
 				}),
-				...provideEndpoints({ refreshOnInitialize: false }),
-				...provideAuth({ startOnInitialize: false }),
+				provideTestHttpService(),
+				...provideReadyEndpoints(),
+				...provideAuth(),
 			],
 		});
 		await runAppInitializers(injector);
@@ -110,22 +246,15 @@ describe("AuthService", () => {
 				synchronizingStates.push(sources);
 			});
 
-		expect(createdHandles.size).toBe(0);
-		authService.startSessionSynchronization();
-		await authService.waitForSelectedSessionSynchronization();
+		await authService.whenSelectedSessionReady();
 
+		expect(createdHandles.get("dex")?.length).toBe(1);
 		expect(createdHandles.get("dex")?.[0]?.ensureReady).toHaveBeenCalledTimes(
 			1,
 		);
-		expect(
-			sessionsStates.some(
-				(state) => state.dex?.status === AuthSourceSessionStatus.Unknown,
-			),
-		).toBe(true);
 		expect(sessionsStates.at(-1)).toEqual({
 			dex: { status: AuthSourceSessionStatus.Unauthenticated },
 		});
-		expect(synchronizingStates.some((state) => state.dex === true)).toBe(true);
 		expect(synchronizingStates.at(-1)).toEqual({});
 
 		sessionsSubscription.unsubscribe();
@@ -133,7 +262,7 @@ describe("AuthService", () => {
 		disposeAppCoreInjector(injector);
 	});
 
-	it("waits only for the selected source synchronization", async () => {
+	it("resolves selected-session readiness after only the selected source settles", async () => {
 		const dexReady = createDeferred();
 		const neverReady = new Promise<void>(() => {});
 		const createdHandles = new Map<string, ReturnType<typeof createHandle>[]>();
@@ -141,7 +270,7 @@ describe("AuthService", () => {
 			hostProviders: createAppCoreHostProviders({
 				createAuthClient({ source }) {
 					const entry = createHandle(source);
-					entry.handle.client.ensureReady = vi.fn(async () => {
+					entry.ensureReady.mockImplementation(async () => {
 						if (source === "dex") {
 							await dexReady.promise;
 							return null;
@@ -152,10 +281,11 @@ describe("AuthService", () => {
 					const existing = createdHandles.get(source) ?? [];
 					existing.push(entry);
 					createdHandles.set(source, existing);
-					return entry.handle;
+					return entry.client;
 				},
 			}),
 			providers: [
+				provideTestStorageService(),
 				...provideSettings({
 					initializer: () => ({
 						...defaultClientSettings("http://localhost:4173"),
@@ -163,14 +293,15 @@ describe("AuthService", () => {
 						selectedAuthSource: "dex",
 					}),
 				}),
-				...provideEndpoints({ refreshOnInitialize: false }),
-				...provideAuth({ startOnInitialize: false }),
+				provideTestHttpService(),
+				...provideReadyEndpoints(),
+				...provideAuth(),
 			],
 		});
 		await runAppInitializers(injector);
 
 		const authService = injector.get(APP_CORE_AUTH_SERVICE) as AuthService;
-		const waitForSelected = authService.waitForSelectedSessionSynchronization();
+		const waitForSelected = authService.whenSelectedSessionReady();
 
 		let resolved = false;
 		void waitForSelected.then(() => {
@@ -183,10 +314,13 @@ describe("AuthService", () => {
 		await waitForSelected;
 
 		expect(resolved).toBe(true);
-		expect(
-			createdHandles.get("dex")?.[0]?.handle.client.ensureReady,
-		).toHaveBeenCalledTimes(1);
-		expect(createdHandles.has("corp")).toBe(false);
+		expect(createdHandles.get("dex")?.[0]?.ensureReady).toHaveBeenCalledTimes(
+			1,
+		);
+		expect(createdHandles.has("corp")).toBe(true);
+		expect(createdHandles.get("corp")?.[0]?.ensureReady).toHaveBeenCalledTimes(
+			0,
+		);
 
 		disposeAppCoreInjector(injector);
 	});
@@ -200,10 +334,11 @@ describe("AuthService", () => {
 					const existing = createdHandles.get(source) ?? [];
 					existing.push(entry);
 					createdHandles.set(source, existing);
-					return entry.handle;
+					return entry.client;
 				},
 			}),
 			providers: [
+				provideTestStorageService(),
 				...provideSettings({
 					initializer: () => ({
 						...defaultClientSettings("http://localhost:4173"),
@@ -211,8 +346,9 @@ describe("AuthService", () => {
 						selectedAuthSource: "dex",
 					}),
 				}),
-				...provideEndpoints({ refreshOnInitialize: false }),
-				...provideAuth({ startOnInitialize: false }),
+				provideTestHttpService(),
+				...provideReadyEndpoints(),
+				...provideAuth(),
 			],
 		});
 		await runAppInitializers(injector);
@@ -222,6 +358,7 @@ describe("AuthService", () => {
 			APP_CORE_SETTINGS_SERVICE,
 		) as SettingsService;
 
+		await authService.whenSelectedSessionReady();
 		await authService.ensureReady();
 
 		const initialDexHandle = createdHandles.get("dex")?.[0];
@@ -267,10 +404,11 @@ describe("AuthService", () => {
 					const existing = createdHandles.get(source) ?? [];
 					existing.push(entry);
 					createdHandles.set(source, existing);
-					return entry.handle;
+					return entry.client;
 				},
 			}),
 			providers: [
+				provideTestStorageService(),
 				...provideSettings({
 					initializer: () => ({
 						...defaultClientSettings("http://localhost:4173"),
@@ -278,18 +416,23 @@ describe("AuthService", () => {
 						selectedAuthSource: "dex",
 					}),
 				}),
-				...provideEndpoints({ refreshOnInitialize: false }),
-				...provideAuth({ startOnInitialize: false }),
+				provideTestHttpService(),
+				...provideReadyEndpoints(),
+				...provideAuth(),
 			],
 		});
 		await runAppInitializers(injector);
 
 		const authService = injector.get(APP_CORE_AUTH_SERVICE) as AuthService;
+		await authService.whenSelectedSessionReady();
 
 		await authService.login("dex");
 
 		expect(createdHandles.get("dex")?.[0]?.login).toHaveBeenCalledTimes(1);
-		expect(authService.store.get(authService.sessionsAtom).dex).toMatchObject({
+		const sessions = await Promise.resolve(
+			authService.store.get(authService.sessionsAtom),
+		);
+		expect(sessions.dex).toMatchObject({
 			source: "dex",
 			status: AuthSourceSessionStatus.Authenticating,
 		});
@@ -297,22 +440,23 @@ describe("AuthService", () => {
 		disposeAppCoreInjector(injector);
 	});
 
-	it("rejects pending selected-source synchronization when the injector is destroyed", async () => {
+	it("rejects pending selected-session readiness when the injector is destroyed", async () => {
 		const selectedSyncStarted = createDeferred();
 		const neverReady = new Promise<void>(() => {});
 		const injector = createAppCoreInjector({
 			hostProviders: createAppCoreHostProviders({
 				createAuthClient({ source }) {
 					const entry = createHandle(source);
-					entry.handle.client.ensureReady = vi.fn(async () => {
+					entry.ensureReady.mockImplementation(async () => {
 						selectedSyncStarted.resolve();
 						await neverReady;
 						return null;
 					});
-					return entry.handle;
+					return entry.client;
 				},
 			}),
 			providers: [
+				provideTestStorageService(),
 				...provideSettings({
 					initializer: () => ({
 						...defaultClientSettings("http://localhost:4173"),
@@ -320,14 +464,15 @@ describe("AuthService", () => {
 						selectedAuthSource: "dex",
 					}),
 				}),
-				...provideEndpoints({ refreshOnInitialize: false }),
-				...provideAuth({ startOnInitialize: false }),
+				provideTestHttpService(),
+				...provideReadyEndpoints(),
+				...provideAuth(),
 			],
 		});
 		await runAppInitializers(injector);
 
 		const authService = injector.get(APP_CORE_AUTH_SERVICE) as AuthService;
-		const waitForSelected = authService.waitForSelectedSessionSynchronization();
+		const waitForSelected = authService.whenSelectedSessionReady();
 
 		await selectedSyncStarted.promise;
 		disposeAppCoreInjector(injector);
@@ -344,14 +489,15 @@ describe("AuthService", () => {
 			hostProviders: createAppCoreHostProviders({
 				createAuthClient({ source }) {
 					const entry = createHandle(source);
-					entry.handle.client.logout = vi.fn(async () => {
+					entry.logout.mockImplementation(async () => {
 						logoutStarted.resolve();
 						await neverReady;
 					});
-					return entry.handle;
+					return entry.client;
 				},
 			}),
 			providers: [
+				provideTestStorageService(),
 				...provideSettings({
 					initializer: () => ({
 						...defaultClientSettings("http://localhost:4173"),
@@ -359,13 +505,15 @@ describe("AuthService", () => {
 						selectedAuthSource: "dex",
 					}),
 				}),
-				...provideEndpoints({ refreshOnInitialize: false }),
-				...provideAuth({ startOnInitialize: false }),
+				provideTestHttpService(),
+				...provideReadyEndpoints(),
+				...provideAuth(),
 			],
 		});
 		await runAppInitializers(injector);
 
 		const authService = injector.get(APP_CORE_AUTH_SERVICE) as AuthService;
+		await authService.whenSelectedSessionReady();
 		await authService.login("dex");
 		const logoutPromise = authService.logout("dex");
 		await logoutStarted.promise;

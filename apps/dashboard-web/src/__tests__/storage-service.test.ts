@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createDashboardStorageService } from "../infra/storage/service";
 
 describe("dashboard storage service", () => {
-	it("separates settings persistence from session and persistent record scopes", async () => {
+	it("provides raw and json access over local and session storage scopes", async () => {
 		const persistentStorage = createStorageLike();
 		const sessionStorage = createStorageLike();
 		const storageService = createDashboardStorageService({
@@ -10,31 +10,37 @@ describe("dashboard storage service", () => {
 			sessionStorage,
 		});
 
-		storageService.saveSettings({
+		await storageService.local.setJson("settings", {
 			apiBaseUrl: "https://amagi.example.com",
 			enabledAuthSources: ["default"],
 			selectedAuthSource: "default",
 			logLevel: "info",
 		});
+		await storageService.local.setRaw("auth.token", "persistent-token");
+		await storageService.session.setRaw("auth.token", "session-token");
 
-		const persistentStore =
-			storageService.createPersistentRecordStore("auth.default");
-		const sessionStore =
-			storageService.createSessionRecordStore("auth.default");
-		await persistentStore.set("token", "persistent-token");
-		await sessionStore.set("token", "session-token");
-
-		expect(storageService.loadSettings()).toEqual({
+		expect(await storageService.local.getJson("settings")).toEqual({
 			apiBaseUrl: "https://amagi.example.com",
 			enabledAuthSources: ["default"],
 			selectedAuthSource: "default",
 			logLevel: "info",
 		});
-		expect(await persistentStore.get("token")).toBe("persistent-token");
-		expect(await sessionStore.get("token")).toBe("session-token");
-		expect(await sessionStore.take?.("token")).toBe("session-token");
-		expect(await sessionStore.get("token")).toBeNull();
-		expect(await persistentStore.get("token")).toBe("persistent-token");
+		expect(await storageService.local.getRaw("auth.token")).toBe(
+			"persistent-token",
+		);
+		expect(await storageService.session.getRaw("auth.token")).toBe(
+			"session-token",
+		);
+		expect(await storageService.local.keys()).toEqual([
+			"settings",
+			"auth.token",
+		]);
+		await storageService.session.clear();
+		expect(await storageService.session.keys()).toEqual([]);
+		expect(await storageService.local.keys()).toEqual([
+			"settings",
+			"auth.token",
+		]);
 	});
 });
 
@@ -46,6 +52,15 @@ function createStorageLike() {
 		},
 		setItem(key: string, value: string) {
 			values.set(key, value);
+		},
+		clear() {
+			values.clear();
+		},
+		key(index: number) {
+			return Array.from(values.keys())[index] ?? null;
+		},
+		get length() {
+			return values.size;
 		},
 		removeItem(key: string) {
 			values.delete(key);

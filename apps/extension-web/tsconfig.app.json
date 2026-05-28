@@ -7,6 +7,7 @@
 	"include": [
 		"src/app",
 		"src/extension",
+		"src/infra",
 		"entrypoints",
 		"scripts",
 		".wxt/wxt.d.ts"
@@ -14,12 +15,6 @@
 	"references": [
 		{
 			"path": "../../packages/amagi-app-core/tsconfig.json"
-		},
-		{
-			"path": "../../packages/amagi-sync-client/tsconfig.json"
-		},
-		{
-			"path": "../../packages/amagi-webext/tsconfig.json"
 		}
 	]
 }

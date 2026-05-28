@@ -1,4 +1,5 @@
-import type { AmagiAuthClient } from "@ethaxon/amagi-app-core/infra/auth/web";
+import type { AmagiAuthClient } from "@ethaxon/amagi-app-core/infra/auth/client";
+import { of } from "rxjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { browser } from "wxt/browser";
 import { fakeBrowser } from "wxt/testing/fake-browser";
@@ -322,6 +323,10 @@ function registerBackgroundRuntime(options?: { authenticated?: boolean }) {
 }
 
 function createAuthenticatedAuthClient(): AmagiAuthClient {
+	const snapshot = {
+		metadata: { principal: { subject: "user-1" } },
+	} as Awaited<ReturnType<AmagiAuthClient["ensureReady"]>>;
+
 	return {
 		baseUrl: "http://127.0.0.1:7800",
 		oidcSource: "default",
@@ -332,15 +337,14 @@ function createAuthenticatedAuthClient(): AmagiAuthClient {
 			userInfoPath: "/userinfo",
 			callbackPath: "/callback",
 		},
+		snapshot$: of(snapshot),
+		authorizationHeader$: of("Bearer fake-token"),
+		isAuthenticated$: of(true),
 		async ensureReady() {
-			return { metadata: { principal: { subject: "user-1" } } } as Awaited<
-				ReturnType<AmagiAuthClient["ensureReady"]>
-			>;
+			return snapshot;
 		},
 		authSnapshot() {
-			return { metadata: { principal: { subject: "user-1" } } } as ReturnType<
-				AmagiAuthClient["authSnapshot"]
-			>;
+			return snapshot as ReturnType<AmagiAuthClient["authSnapshot"]>;
 		},
 		authorizationHeader() {
 			return "Bearer fake-token";

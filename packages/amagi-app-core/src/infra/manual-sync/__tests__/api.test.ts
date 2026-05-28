@@ -1,18 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
+import type { HttpRequestOptions, HttpService } from "../../http";
 
 import { AmagiApiError, AmagiSyncApiClient } from "../index";
 
 describe("AmagiSyncApiClient", () => {
-	it("normalizes base URL and sends bearer headers", async () => {
-		let capturedUrl = "";
-		let capturedHeaders = new Headers();
+	it("passes relative sync paths and bearer headers through HttpService", async () => {
+		let capturedRequest: HttpRequestOptions | null = null;
 		const client = new AmagiSyncApiClient({
 			baseUrl: "https://example.com/api",
 			bearerToken: "secret-token",
 			oidcSource: "primary",
-			fetchImpl: async (input, init) => {
-				capturedUrl = String(input);
-				capturedHeaders = new Headers(init?.headers);
+			httpService: createMockHttpService(async (request) => {
+				capturedRequest = request;
 				return new Response(
 					JSON.stringify({
 						device: {
@@ -45,7 +44,7 @@ describe("AmagiSyncApiClient", () => {
 					}),
 					{ status: 201, headers: { "content-type": "application/json" } },
 				);
-			},
+			}),
 		});
 
 		await client.registerClient({
@@ -63,25 +62,36 @@ describe("AmagiSyncApiClient", () => {
 			},
 		});
 
-		expect(capturedUrl).toBe(
-			"https://example.com/api/v1/sync/clients/register",
+		expect(capturedRequest).toMatchObject({
+			url: "/api/v1/sync/clients/register",
+			apiBaseUrl: "https://example.com/api/",
+		});
+		if (!capturedRequest) {
+			throw new Error("expected HttpService request to be captured");
+		}
+		const request = capturedRequest as HttpRequestOptions;
+		expect(new Headers(request.headers).get("authorization")).toBe(
+			"Bearer secret-token",
 		);
-		expect(capturedHeaders.get("authorization")).toBe("Bearer secret-token");
-		expect(capturedHeaders.get("x-amagi-oidc-source")).toBe("primary");
+		expect(new Headers(request.headers).get("x-amagi-oidc-source")).toBe(
+			"primary",
+		);
 	});
 
 	it("redacts bearer tokens from structured errors", async () => {
 		const client = new AmagiSyncApiClient({
 			baseUrl: "https://example.com/",
 			bearerToken: "secret-token",
-			fetchImpl: async () =>
-				new Response(
-					JSON.stringify({
-						code: "unauthenticated",
-						message: "Authorization Bearer secret-token is invalid",
-					}),
-					{ status: 401, headers: { "content-type": "application/json" } },
-				),
+			httpService: createMockHttpService(
+				async () =>
+					new Response(
+						JSON.stringify({
+							code: "unauthenticated",
+							message: "Authorization Bearer secret-token is invalid",
+						}),
+						{ status: 401, headers: { "content-type": "application/json" } },
+					),
+			),
 		});
 
 		const error = await client
@@ -98,7 +108,7 @@ describe("AmagiSyncApiClient", () => {
 		expect((error as Error).message).not.toMatch(/secret-token/u);
 	});
 
-	it("binds the default global fetch to the current global object", async () => {
+	it("uses the default fetch-backed HttpService when no HttpService is provided", async () => {
 		const originalFetch = globalThis.fetch;
 		let capturedThis: typeof globalThis | undefined;
 		const globalFetch = vi.fn(function (
@@ -172,4 +182,10 @@ describe("AmagiSyncApiClient", () => {
 			globalThis.fetch = originalFetch;
 		}
 	});
+
+	function createMockHttpService(
+		request: (options: HttpRequestOptions) => Promise<Response>,
+	): HttpService {
+		return { request };
+	}
 });

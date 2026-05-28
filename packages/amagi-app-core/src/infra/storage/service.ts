@@ -1,15 +1,62 @@
 import { InjectionToken, type Provider } from "injection-js";
-import type { Observable } from "rxjs";
-import type { ClientSettingsV1 } from "../auth/client-meta";
-import type { RecordStore } from "../auth/core";
 
-export type StorageValue<T> = T | Promise<T> | Observable<T>;
+export interface StorageArea {
+	getRaw(key: string): Promise<string | null | undefined>;
+	setRaw(key: string, value: string): Promise<void>;
+	getJson<T>(key: string): Promise<T | null | undefined>;
+	setJson(key: string, value: unknown): Promise<void>;
+	remove(key: string): Promise<void>;
+	clear(): Promise<void>;
+	keys(): Promise<string[]>;
+}
 
 export interface StorageService {
-	loadSettings(): StorageValue<ClientSettingsV1 | null | undefined>;
-	saveSettings(settings: ClientSettingsV1): void | Promise<void>;
-	createPersistentRecordStore(namespace: string): RecordStore;
-	createSessionRecordStore(namespace: string): RecordStore;
+	local: StorageArea;
+	session: StorageArea;
+}
+
+export function createMemoryStorageArea(): StorageArea {
+	const values = new Map<string, string>();
+
+	return {
+		async getRaw(key) {
+			return values.get(key) ?? null;
+		},
+		async setRaw(key, value) {
+			values.set(key, value);
+		},
+		async getJson<T>(key: string) {
+			const rawValue = values.get(key);
+			if (!rawValue) {
+				return null;
+			}
+
+			try {
+				return JSON.parse(rawValue) as T;
+			} catch {
+				return null;
+			}
+		},
+		async setJson(key, value) {
+			values.set(key, JSON.stringify(value) ?? "null");
+		},
+		async remove(key) {
+			values.delete(key);
+		},
+		async clear() {
+			values.clear();
+		},
+		async keys() {
+			return Array.from(values.keys());
+		},
+	};
+}
+
+export function createMemoryStorageService(): StorageService {
+	return {
+		local: createMemoryStorageArea(),
+		session: createMemoryStorageArea(),
+	};
 }
 
 export const APP_CORE_STORAGE_SERVICE = new InjectionToken<StorageService>(

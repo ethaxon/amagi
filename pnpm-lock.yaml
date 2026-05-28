@@ -75,6 +75,9 @@ importers:
       react-dom:
         specifier: ^19.2.5
         version: 19.2.5(react@19.2.5)
+      rxjs:
+        specifier: ^7.8.2
+        version: 7.8.2
       shx:
         specifier: ^0.4.0
         version: 0.4.0
@@ -135,12 +138,6 @@ importers:
       '@ethaxon/amagi-app-core':
         specifier: workspace:*
         version: link:../../packages/amagi-app-core
-      '@ethaxon/amagi-sync-client':
-        specifier: workspace:*
-        version: link:../../packages/amagi-sync-client
-      '@ethaxon/amagi-webext':
-        specifier: workspace:*
-        version: link:../../packages/amagi-webext
       '@tailwindcss/vite':
         specifier: ^4.2.4
         version: 4.2.4(vite@8.0.10(@types/node@25.6.0)(esbuild@0.27.7)(jiti@2.7.0))
@@ -308,14 +305,6 @@ importers:
       tailwindcss:
         specifier: ^4.1.18
         version: 4.3.0
-
-  packages/amagi-sync-client: {}
-
-  packages/amagi-webext:
-    dependencies:
-      '@ethaxon/amagi-sync-client':
-        specifier: workspace:*
-        version: link:../amagi-sync-client
 
 packages:
 

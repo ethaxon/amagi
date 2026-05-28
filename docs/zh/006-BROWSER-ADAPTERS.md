@@ -47,7 +47,7 @@ Safari 是特例。首阶段不应承诺完整原生书签树双向同步。
 
 ## 3. 适配器抽象接口
 
-当前 Iter9 baseline 已落地的共享抽象位于 `packages/amagi-sync-client`：
+当前 Iter9 baseline 已落地的共享抽象位于 `packages/amagi-app-core/src/infra/manual-sync`：
 
 ```typescript
 interface LocalApplyResult {
@@ -96,7 +96,7 @@ interface SyncAdapter {
 
 当前 Iter10 baseline 已实现的是 WXT + WebExtension 基线：
 
-- `packages/amagi-webext`
+- `packages/amagi-app-core/src/infra/webext`
   - `createWebExtBookmarkAdapter({ browser })`
   - `createWebExtStorage({ storageArea: browser.storage.local })`
   - `detectWebExtCapabilities(browserLike)`
@@ -125,9 +125,9 @@ Iter15 之后的 adapter 主线增加以下要求：
 - Chromium / Firefox 的书签工具栏、其他书签、移动设备书签等特殊 root 名称必须通过 adapter 层归一化为稳定 selector，UI 只展示本地化友好名称。
 - extension 侧支持覆盖导入、覆盖导出、合并导入、合并导出四种手动模式，并把同层级去重、排除子树、preview/apply 状态交给共享 sync-client 语义处理。
 - extension popup / options / side panel 与 Dashboard 都应支持 bookmark HTML import/export 的用户入口；popup 是紧凑 SPA，不是 lite 入口。若浏览器文件选择、权限或空间限制使某个流程无法在 popup 内完整完成，popup 必须提供同一 route/context 的 options 或 side panel 继续路径，而不是把功能永久藏到 options。
-- `packages/amagi-sync-client` 维护统一 transfer mode 与 selector/exclusion types，extension adapter 后续原生树模式应复用这些类型。
-- `apps/extension-web` 可以承载 popup/options/side panel 容器，但同步模式、dedupe 与 HTML tree 解析/序列化逻辑必须下沉到共享 package。
-- Iter17 起 `packages/amagi-webext` 暴露 native root/folder discovery、selected subtree load、browser target preview/apply；Chrome / Firefox 的 toolbar、other/unfiled、mobile、root 与普通 folder 会归一化为 `BrowserBookmarkTargetView`。缺少 `browser.bookmarks` API 或不可写 root target 时返回 typed error。
+- `packages/amagi-app-core/src/infra/manual-sync` 维护统一 transfer mode 与 selector/exclusion types，extension adapter 后续原生树模式应复用这些类型。
+- `apps/extension-web` 可以承载 popup/options/side panel 容器，但同步模式、dedupe 与 HTML tree 解析/序列化逻辑必须下沉到 `packages/amagi-app-core` 内的共享 slices。
+- Iter17 起 `packages/amagi-app-core/src/infra/webext` 暴露 native root/folder discovery、selected subtree load、browser target preview/apply；Chrome / Firefox 的 toolbar、other/unfiled、mobile、root 与普通 folder 会归一化为 `BrowserBookmarkTargetView`。缺少 `browser.bookmarks` API 或不可写 root target 时返回 typed error。
 - Amagi -> browser 的 `overwrite_export` 在 preview summary 中计数将删除节点，apply 时对 folder/subtree 优先调用 `removeTree`；separator 不参与 dedupe，也不会作为删除保留 key。
 - conflict resolution UI
 - 真实 extension OIDC / token-set 登录闭环
@@ -148,7 +148,7 @@ WXT 只用于：
 - 产出 Chromium / Firefox 所需构建结果
 - 承载 React / Vite 等 UI 页面容器
 
-真正的同步流程编排应调用共享包和 `packages/amagi-webext`，而不是直接把业务逻辑写死在扩展入口文件里。
+真正的同步流程编排应调用 `packages/amagi-app-core` 内的共享 manual-sync / webext slices，而不是直接把业务逻辑写死在扩展入口文件里。
 
 ### 4.3 本地状态建议存储
 
@@ -175,7 +175,7 @@ WXT 只用于：
 - manifest 不引入 `<all_urls>`
 - 本轮默认 host permission 只允许 `http://localhost/*` 与 `http://127.0.0.1/*`
 - options 保存与 background sync 前都要校验 `apiBaseUrl` 与 `enabledAuthSources` / `selectedAuthSource`（统一 `ClientSettingsV1` contract 以共享 app-core settings/auth 领域为准，不应在各个 extension 入口重复定义）
-- extension app-core host 应提供一个封装 `browser.storage.local` 的 `StorageService`；Client Settings 的读取/保存，以及 auth 的 persistent/session record store 都统一从该 service 取得，避免在 popup/options/background/runtime 里重复拼接 storage key 与 prefix
+- extension app-core host 应提供一套 generic `StorageService`，底层封装 browser local/session storage area；Client Settings、auth 的 persistent/session record store 与其它领域数据都应从这套 raw storage boundary 派生自己的 key 与 codec，避免在 popup/options/background/runtime 里重复拼接 storage key 与 prefix
 - popup 是 extension 的主操作面，提供登录/清理认证、云端书签 CRUD、搜索、manual sync preview/apply、HTML import/export 与 native browser tree transfer 的主要入口；options 主要承载连接设置、权限、调试、长表单和高级配置，并与 popup/side panel 复用同一套 routes 与 feature components
 - background manual sync 从 injector 获取 `AmagiAuthService`，并通过 SecurityDept registry-backed authorization header 运行；不得依赖手填 bearer token 或自造 auth runtime 作为产品路径
 - 生产自托管 HTTPS host 与 optional permissions 仍留作后续项
@@ -290,11 +290,11 @@ Safari 不作为首阶段"原生书签树完整双向同步"平台。
 
 建议建立：
 
-- `packages/amagi-sync-client`
-- `packages/amagi-webext` 或 `apps/extension-web/src/extension`
+- `packages/amagi-app-core/src/infra/manual-sync`
+- `packages/amagi-app-core/src/infra/webext` 或 `apps/extension-web/src/extension`
 - `apps/extension-web`（基于 WXT 的扩展壳层）
 
-Iter9 已完成从 `packages/browser-adapter-chromium` 过渡到 `packages/amagi-webext`。后续不应继续沿着 `browser-adapter-chromium`、`browser-adapter-firefox`、`browser-adapter-safari` 三套包扩张，而应继续收敛在 WXT/WebExtension adapter 加少量平台 capability override。
+Iter9 已完成从 `packages/browser-adapter-chromium` 过渡到当前位于 `packages/amagi-app-core/src/infra/webext` 的 WebExtension adapter slice。后续不应继续沿着 `browser-adapter-chromium`、`browser-adapter-firefox`、`browser-adapter-safari` 三套包扩张，而应继续收敛在 WXT/WebExtension adapter 加少量平台 capability override。
 
 ### 8.1 `sync-client` 负责
 

@@ -293,7 +293,7 @@ apply 应以 preview 结果为基础，不应在客户端自行重算后偷偷�
 
 当前 Iter8 client baseline：
 
-- `packages/amagi-sync-client` 提供 `runManualSync()`，顺序固定为 register -> session -> feed -> preview -> confirm -> apply -> local apply -> ack。
+- `packages/amagi-app-core/src/infra/manual-sync` 提供 `runManualSync()`，顺序固定为 register -> session -> feed -> preview -> confirm -> apply -> local apply -> ack。
 - 若 preview 有 conflict，则保存 pending preview 并返回 `needs-user-resolution`，不会 apply、不会 ack。
 - 若用户未确认 apply，则保存 pending preview 并返回 `awaiting-confirmation`。
 - 若服务端 apply 成功但 local adapter apply 失败，则保存 pending recovery state，不 ack cursor。
@@ -331,7 +331,7 @@ Iter15 之后的 sync 主线先补普通书签同步，不接入加密 vault。
 - 排除规则使用 `excludeNodeIds`、`excludePaths`、`excludeTitles`，path/title 比较前需要 trim + lowercase normalization。
 - 浏览器原生树字段预留为 `browserRootKind`、`browserFolderId`、`browserFolderPath`，由 adapter 负责把平台本地 root/folder 映射成稳定 selector。
 - 当前 HTML import 已落地两阶段 `preview -> apply`：preview 只解析和持久化计划，apply 必须消费 preview id、校验 owner/library/head clock/expiry/confirm 后再写 bookmark mutation。
-- Extension 原生浏览器树 MVP 复用 Netscape HTML 作为 browser 与 backend 之间的 transfer serialization：Browser -> amagi 先由 `packages/amagi-webext` 读取 selected subtree，再由 `packages/amagi-sync-client` 序列化为 HTML 并调用 Dashboard HTML import preview/apply；Amagi -> browser 先调用 Dashboard HTML export，再在 extension 本地解析 HTML 并生成 browser-side preview/apply。
+- Extension 原生浏览器树 MVP 复用 Netscape HTML 作为 browser 与 backend 之间的 transfer serialization：Browser -> amagi 先由 `packages/amagi-app-core/src/infra/webext` 读取 selected subtree，再由 `packages/amagi-app-core/src/infra/manual-sync` 序列化为 HTML 并调用 Dashboard HTML import preview/apply；Amagi -> browser 先调用 Dashboard HTML export，再在 extension 本地解析 HTML 并生成 browser-side preview/apply。
 
 同层级去重规则只承诺在 extension 原生树同步中执行：
 

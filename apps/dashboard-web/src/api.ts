@@ -1,3 +1,5 @@
+import type { HttpService } from "@ethaxon/amagi-app-core";
+
 import type {
 	ConflictPolicy,
 	DefaultDirection,
@@ -219,8 +221,7 @@ export interface UpdateSyncProfileRuleInput {
 
 export interface DashboardApiClientOptions {
 	connection: DashboardConnectionConfig;
-	authorizationHeader?: string | null;
-	fetchImpl?: typeof fetch;
+	httpService: HttpService;
 }
 
 export function createDashboardApiClient(options: DashboardApiClientOptions) {
@@ -232,8 +233,7 @@ export function createDashboardApiClient(options: DashboardApiClientOptions) {
 	}
 
 	const connection = validatedConnection.config;
-	const authorizationHeader = options.authorizationHeader ?? null;
-	const fetchImpl = options.fetchImpl ?? fetch;
+	const httpService = options.httpService;
 
 	return {
 		listLibraries() {
@@ -425,23 +425,19 @@ export function createDashboardApiClient(options: DashboardApiClientOptions) {
 	};
 
 	async function request<T>(path: string, init: RequestInit): Promise<T> {
-		const response = await fetchImpl(
-			new URL(path, normalizeBaseUrl(connection.apiBaseUrl)),
-			{
-				...init,
-				headers: {
-					accept: "application/json",
-					...(authorizationHeader
-						? { authorization: authorizationHeader }
-						: {}),
-					"x-amagi-oidc-source": connection.oidcSource,
-					...(init.method === "GET"
-						? {}
-						: { "content-type": "application/json" }),
-					...(init.headers ?? {}),
-				},
+		const response = await httpService.request({
+			url: path,
+			apiBaseUrl: connection.apiBaseUrl,
+			...init,
+			headers: {
+				accept: "application/json",
+				"x-amagi-oidc-source": connection.oidcSource,
+				...(init.method === "GET"
+					? {}
+					: { "content-type": "application/json" }),
+				...(init.headers ?? {}),
 			},
-		);
+		});
 
 		const text = await response.text();
 		const parsed = text ? tryParseJson(text) : null;
@@ -462,10 +458,6 @@ export function createDashboardApiClient(options: DashboardApiClientOptions) {
 
 		return parsed as T;
 	}
-}
-
-function normalizeBaseUrl(value: string): string {
-	return value.endsWith("/") ? value : `${value}/`;
 }
 
 function tryParseJson(value: string): unknown | null {

@@ -25,6 +25,7 @@ Start with `docs/zh/000-OVERVIEW.md`, then read the topic documents relevant to 
 - Dashboard Web UI: `docs/zh/007-WEB-UI.md`
 - Authentication / vault / WebAuthn: `docs/zh/008-SECURITY.md`
 - Repository layout, engineering rules, milestones: `docs/zh/009-REPOSITORY-AND-DELIVERY.md`
+- Frontend React coding discipline: `docs/zh/010-FRONTEND-CODING.md`
 
 ## Project Rules
 
@@ -53,6 +54,11 @@ mise exec --command "pnpm lint"
 - Comments explain why, not what.
 - Keep boundaries clear: app crates/apps are thin composition layers; reusable logic belongs in `packages/*`.
 - TypeScript public APIs should follow the coding standards in `docs/zh/009-REPOSITORY-AND-DELIVERY.md`, including options-object-first public API shape.
+- For rich, stateful, lifecycleful TypeScript objects that are likely to keep a single implementation, prefer `class` over `interface` + object literal + `createXxx()` factory style. Reserve factory/object style for true adapters, pure composition, and multi-implementation seams. Full guidance: `docs/zh/009-REPOSITORY-AND-DELIVERY.md`.
+- Equality comparison rules: compare entities by stable ids, compare ordinary values with `isEqual` from `es-toolkit`, and keep named comparators only for genuinely special comparison semantics. Full guidance: `docs/zh/009-REPOSITORY-AND-DELIVERY.md`.
+- Frontend React code must avoid single-use custom hook overdesign. Keep route-private form/controller logic with the owning component, and only extract hooks when the same React binding must be reused across multiple distinct components. Full guidance: `docs/zh/010-FRONTEND-CODING.md`.
+- In frontend TypeScript/React code, avoid extracting single-use helper functions, reducers, or type guards when the logic is simple and local. Prefer named inline functions at the call site unless reuse, complexity, or independent testing clearly justifies extraction.
+- Prefer pure functions, derived state, lifted/domain-owned state, and explicit data flow over effect-driven synchronization. `useEffect` is for external side effects and must use named inline effect/cleanup functions when present. Full guidance: `docs/zh/010-FRONTEND-CODING.md`.
 - For enum-like string domains, use `export const Foo = { ... } as const` + `export type Foo = (typeof Foo)[keyof typeof Foo]` as the canonical source of truth. Do not use `['a', 'b'] as const` + `[number]` as the primary domain definition. If stable iteration order is needed for UI or tests, derive a separate ordered array from the object const.
 - Bash scripts should use `set -e`, `[[ ]]`, and quoted variables.
 - YAML uses 2-space indentation and quotes only when necessary.

@@ -3,7 +3,7 @@ import {
 	ClientLogLevel,
 	type ClientSettingsV1,
 	defaultClientSettings,
-} from "@ethaxon/amagi-app-core/infra/auth";
+} from "@ethaxon/amagi-app-core/infra/settings";
 
 export interface DashboardConnectionConfig {
 	apiBaseUrl: string;
@@ -37,6 +37,9 @@ export interface StorageLike {
 	getItem(key: string): string | null;
 	setItem(key: string, value: string): void;
 	removeItem?(key: string): void;
+	clear?(): void;
+	key?(index: number): string | null;
+	readonly length?: number;
 }
 
 export const DASHBOARD_CLIENT_SETTINGS_STORAGE_KEY =

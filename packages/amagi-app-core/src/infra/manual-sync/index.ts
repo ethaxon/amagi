@@ -2,6 +2,18 @@ import type { InjectionToken } from "injection-js";
 import { InjectionToken as InjectionTokenCtor } from "injection-js";
 import { useAppCoreInjector } from "../app";
 
+export * from "./adapter";
+export * from "./api";
+export * from "./apply-plan";
+export * from "./diff";
+export * from "./errors";
+export * from "./local-tree";
+export * from "./normalize";
+export * from "./orchestrator";
+export * from "./storage";
+export * from "./transfer";
+export * from "./types";
+
 export interface AppCoreManualSyncPreviewSummary {
 	serverToLocal: number;
 	localToServerAccepted: number;

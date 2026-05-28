@@ -8,97 +8,218 @@ import {
 } from "injection-js";
 import { atomWithObservable } from "jotai/utils";
 import { atom, createStore } from "jotai/vanilla";
+import { isEqual } from "es-toolkit";
 import {
-	catchError,
 	concatMap,
-	defaultIfEmpty,
 	defer,
 	distinctUntilChanged,
+	filter,
 	firstValueFrom,
 	from,
 	map,
+	merge,
 	type Observable,
 	of,
 	Subject,
+	scan,
 	share,
+	shareReplay,
+	takeLast,
 	takeUntil,
 	throwIfEmpty,
 } from "rxjs";
-import { type InitializerType, initializedToObservable } from "../app";
 import { APP_CORE_DESTROY_REF } from "../app/destroy-ref";
 import { provideAppInitializer } from "../app/initializer";
-import {
-	type ClientMeta,
-	ConnectionStatus,
-	fetchClientMeta,
-} from "../auth/client-meta";
+import { APP_CORE_HTTP_SERVICE, type HttpService } from "../http";
 import {
 	APP_CORE_SETTINGS_SERVICE,
 	type SettingsService,
 } from "../settings/service";
+import { makeSubjectAutoDisposable } from "../utils";
 import {
-	concatCommand,
+	commandResponseData,
 	dispatchLocalCommand$,
 	type ICommand,
-	unwrapCommandResponse,
+	isCommandDataResponse,
+	switchCommand,
 } from "../utils/rx/command";
-import { createPeekableReplaySubject } from "../utils/rx/peekable-replay-subject";
+import { PeekableReplaySubject } from "../utils/rx/peekable-replay-subject";
+import { type ClientMeta, ConnectionStatus, fetchClientMeta } from "./core";
 import {
-	areEndpointsSnapshotsEqual,
 	createInitialEndpointsSnapshot,
 	type EndpointsSnapshot,
 	isEndpointsSnapshotAvailable,
+	normalizeEndpointsSnapshot,
 } from "./utils";
 
-export type AppCoreEndpointsInitializerFn = InitializerType<
-	EndpointsSnapshot | null | undefined
->;
-export type AppCoreEndpointsInitializer = AppCoreEndpointsInitializerFn;
-
-export interface EndpointsInitializationRequest {
-	initializer?: AppCoreEndpointsInitializer;
-	refreshOnInitialize?: boolean;
-}
-
-export interface ProvideEndpointsOptions
-	extends EndpointsInitializationRequest {
-	fetchImpl?: typeof fetch;
-}
-
-export const APP_CORE_FETCH = new InjectionToken<typeof fetch>(
-	"APP_CORE_FETCH",
-);
+export type ProvideEndpointsOptions = Record<string, never>;
 
 export const APP_CORE_ENDPOINTS_SERVICE = new InjectionToken<EndpointsService>(
 	"APP_CORE_ENDPOINTS_SERVICE",
 );
 
-type RefreshServerMetaCommand = ICommand<undefined>;
+interface RefreshServerMetaPayload {
+	readonly apiBaseUrl: string;
+}
+
+type RefreshServerMetaCommand = ICommand<RefreshServerMetaPayload>;
+
+type RefreshServerMetaData =
+	| {
+			kind: "snapshot-event";
+			event: EndpointsSnapshotEvent;
+	  }
+	| {
+			kind: "meta";
+			meta: ClientMeta | null;
+	  };
+
+type EndpointsSnapshotEvent =
+	| {
+			kind: "saved-api-base-changed";
+			apiBaseUrl: string;
+	  }
+	| {
+			kind: "refresh-started";
+			apiBaseUrl: string;
+	  }
+	| {
+			kind: "refresh-completed";
+			snapshot: EndpointsSnapshot;
+	  }
+	| {
+			kind: "commit-probed-snapshot";
+			snapshot: EndpointsSnapshot;
+	  };
 
 export class EndpointsService {
 	private readonly destroyRef = inject(APP_CORE_DESTROY_REF);
+	// Keep the init input for lifecycle symmetry with destroyRef/destroy$ even
+	// though endpoint snapshot state is now fully derived from settings changes
+	// plus explicit user actions such as refresh/check/commit.
+	readonly init$ = makeSubjectAutoDisposable(
+		new Subject<void>(),
+		this.destroyRef,
+	);
 	private readonly settingsService = inject<SettingsService>(
 		APP_CORE_SETTINGS_SERVICE,
 	);
-	private readonly fetchImpl =
-		inject(APP_CORE_FETCH, { optional: true }) ?? fetch;
+	private readonly httpService = inject<HttpService>(APP_CORE_HTTP_SERVICE);
 	private readonly destroy$ = this.destroyRef.destroyed$;
-	readonly init$ = new Subject<EndpointsInitializationRequest | undefined>();
-	private readonly refreshRequestsSubject =
-		new Subject<RefreshServerMetaCommand>();
+	private readonly snapshotEventsSubject = makeSubjectAutoDisposable(
+		new Subject<EndpointsSnapshotEvent>(),
+		this.destroyRef,
+	);
+	private readonly refreshRequestsSubject = makeSubjectAutoDisposable(
+		new Subject<RefreshServerMetaCommand>(),
+		this.destroyRef,
+	);
 	private readonly refreshResponses$ = this.refreshRequestsSubject.pipe(
-		concatCommand(() => this._refreshServerMetaNow()),
+		switchCommand((command) =>
+			this.createRefreshServerMetaFlow(command.payload),
+		),
 		takeUntil(this.destroy$),
 		share(),
 	);
-	private readonly snapshotSubject =
-		createPeekableReplaySubject<EndpointsSnapshot>(1);
-	private readonly lastAvailableSnapshotSubject =
-		createPeekableReplaySubject<EndpointsSnapshot | null>(1);
+	private readonly snapshotSubject = makeSubjectAutoDisposable(
+		new PeekableReplaySubject<EndpointsSnapshot>(1),
+		this.destroyRef,
+	);
+	private readonly savedApiBaseUrl$ = this.settingsService.settings$.pipe(
+		map((settings) => settings.apiBaseUrl.trim()),
+		distinctUntilChanged(),
+		shareReplay({ bufferSize: 1, refCount: true }),
+	);
 	readonly store = createStore();
-	readonly snapshot$ = this.snapshotSubject.observable;
-	readonly lastAvailableSnapshot$ =
-		this.lastAvailableSnapshotSubject.observable;
+	readonly snapshot$ = merge(
+		this.savedApiBaseUrl$.pipe(
+			map(
+				(apiBaseUrl): EndpointsSnapshotEvent => ({
+					kind: "saved-api-base-changed",
+					apiBaseUrl,
+				}),
+			),
+		),
+		this.refreshResponses$.pipe(
+			filter(isCommandDataResponse),
+			map((response) => response.data),
+			filter(function isRefreshSnapshotEventData(data): data is Extract<
+				RefreshServerMetaData,
+				{ kind: "snapshot-event" }
+			> {
+				return data.kind === "snapshot-event";
+			}),
+			map((data) => data.event),
+		),
+		this.snapshotEventsSubject.asObservable(),
+	).pipe(
+		scan(function reduceEndpointsSnapshotEvent(
+			previous: EndpointsSnapshot | undefined,
+			event: EndpointsSnapshotEvent,
+		): EndpointsSnapshot {
+			switch (event.kind) {
+				case "saved-api-base-changed": {
+					if (previous && previous.apiBaseUrl === event.apiBaseUrl) {
+						return previous;
+					}
+
+					return createInitialEndpointsSnapshot(event.apiBaseUrl);
+				}
+
+				case "refresh-started": {
+					const current =
+						previous ?? createInitialEndpointsSnapshot(event.apiBaseUrl);
+					if (current.apiBaseUrl !== event.apiBaseUrl) {
+						return current;
+					}
+
+					return {
+						...current,
+						connectionStatus: ConnectionStatus.Checking,
+						connectionMessage: null,
+					};
+				}
+
+				case "refresh-completed":
+					return event.snapshot;
+
+				case "commit-probed-snapshot":
+					return event.snapshot;
+			}
+		}, undefined),
+		filter((snapshot): snapshot is EndpointsSnapshot => snapshot !== undefined),
+		distinctUntilChanged((left, right) => isEqual(left, right)),
+		shareReplay({ bufferSize: 1, refCount: true }),
+	);
+	readonly lastAvailableSnapshot$ = this.snapshot$.pipe(
+		scan(
+			function resolveNextLastAvailableSnapshot(
+				previous: EndpointsSnapshot | null,
+				current: EndpointsSnapshot,
+			): EndpointsSnapshot {
+				if (previous === null) {
+					return current;
+				}
+
+				if (current.apiBaseUrl !== previous.apiBaseUrl) {
+					return current;
+				}
+
+				if (isEndpointsSnapshotAvailable(current)) {
+					return current;
+				}
+
+				if (!isEndpointsSnapshotAvailable(previous)) {
+					return current;
+				}
+
+				return previous;
+			},
+			null as EndpointsSnapshot | null,
+		),
+		distinctUntilChanged((left, right) => isEqual(left, right)),
+		shareReplay({ bufferSize: 1, refCount: true }),
+	);
 	readonly snapshotAtom = atomWithObservable(() => this.snapshot$, {
 		initialValue: createInitialEndpointsSnapshot(""),
 	});
@@ -118,61 +239,73 @@ export class EndpointsService {
 	);
 
 	constructor() {
-		this.init$
-			.pipe(
-				concatMap((request) => this.createInitialization$(request)),
-				takeUntil(this.destroy$),
-			)
-			.subscribe();
+		this.snapshot$.pipe(takeUntil(this.destroy$)).subscribe((snapshot) => {
+			this.snapshotSubject.next(snapshot);
+		});
 
-		this.settingsService.settings$
+		this.lastAvailableSnapshot$.pipe(takeUntil(this.destroy$)).subscribe();
+
+		this.snapshot$
+			.pipe(takeUntil(this.destroy$))
 			.pipe(
-				map((settings) => settings.apiBaseUrl.trim()),
+				filter(
+					(snapshot) => snapshot.connectionStatus === ConnectionStatus.Unknown,
+				),
+				map((snapshot) => snapshot.apiBaseUrl.trim()),
+				filter((apiBaseUrl) => apiBaseUrl.length > 0),
 				distinctUntilChanged(),
-				takeUntil(this.destroy$),
 			)
 			.subscribe((apiBaseUrl) => {
-				this._applySavedApiBaseUrl(apiBaseUrl);
+				void firstValueFrom(this.refreshServerMetaByApiBase$(apiBaseUrl)).catch(
+					() => undefined,
+				);
 			});
-
-		this.destroyRef.onDestroy(() => {
-			this.refreshRequestsSubject.complete();
-			this.snapshotSubject.complete();
-			this.lastAvailableSnapshotSubject.complete();
-		});
 	}
 
 	refreshServerMeta$(): Observable<ClientMeta | null> {
-		return defer(async () => {
-			await this._waitForSavedSnapshot();
+		return defer(() => from(this.getSnapshotWhenReady())).pipe(
+			map((snapshot) => snapshot.apiBaseUrl.trim()),
+			concatMap((apiBaseUrl) => this.refreshServerMetaByApiBase$(apiBaseUrl)),
+		);
+	}
+
+	private refreshServerMetaByApiBase$(
+		apiBaseUrl: string,
+	): Observable<ClientMeta | null> {
+		return dispatchLocalCommand$({
+			requests$: this.refreshRequestsSubject,
+			responses$: this.refreshResponses$,
+			payload: { apiBaseUrl },
 		}).pipe(
-			concatMap(() =>
-				dispatchLocalCommand$({
-					requests$: this.refreshRequestsSubject,
-					responses$: this.refreshResponses$,
-					payload: undefined,
-				}).pipe(
-					takeUntil(this.destroy$),
-					throwIfEmpty(() => new Error("EndpointsService has been disposed")),
-					map(unwrapCommandResponse),
-				),
-			),
+			takeUntil(this.destroy$),
+			commandResponseData(),
+			filter(function isRefreshMetaData(data): data is Extract<
+				RefreshServerMetaData,
+				{ kind: "meta" }
+			> {
+				return data.kind === "meta";
+			}),
+			map((data) => data.meta),
+			throwIfEmpty(() => new Error("EndpointsService has been disposed")),
+			takeLast(1),
 		);
 	}
 
 	probeServerMeta$(apiBaseUrl: string): Observable<EndpointsSnapshot> {
-		return defer(() => from(this._probeServerMeta(apiBaseUrl)));
+		return defer(() => from(this.probeServerMeta(apiBaseUrl)));
 	}
 
 	commitProbedSnapshot$(snapshot: EndpointsSnapshot): Observable<boolean> {
-		return defer(async () => {
-			await this._waitForSavedSnapshot();
-
-			return this._commitProbedSnapshot(snapshot);
+		return defer(() => {
+			this.snapshotEventsSubject.next({
+				kind: "commit-probed-snapshot",
+				snapshot: normalizeEndpointsSnapshot(snapshot),
+			});
+			return of(true);
 		});
 	}
 
-	private async _probeServerMeta(
+	private async probeServerMeta(
 		apiBaseUrl: string,
 	): Promise<EndpointsSnapshot> {
 		const normalizedApiBaseUrl = apiBaseUrl.trim();
@@ -183,7 +316,7 @@ export class EndpointsService {
 		try {
 			const meta = await fetchClientMeta({
 				baseUrl: normalizedApiBaseUrl,
-				fetchImpl: this.fetchImpl,
+				httpService: this.httpService,
 			});
 			return {
 				apiBaseUrl: normalizedApiBaseUrl,
@@ -202,41 +335,12 @@ export class EndpointsService {
 		}
 	}
 
-	private _hasSavedSnapshot(): boolean {
-		return this.snapshotSubject._internal.hasValue();
-	}
-
-	private _getCurrentSnapshot(): EndpointsSnapshot {
-		return this.snapshotSubject._internal.peek();
-	}
-
-	private _hasLastAvailableSnapshot(): boolean {
-		return this.lastAvailableSnapshotSubject._internal.hasValue();
-	}
-
-	private _applyLastAvailableSnapshot(
-		snapshot: EndpointsSnapshot | null,
-	): void {
-		const currentState =
-			this.lastAvailableSnapshotSubject._internal.peekState();
-		if (currentState.hasValue && currentState.value === snapshot) {
-			return;
-		}
-		if (
-			currentState.hasValue &&
-			currentState.value !== null &&
-			snapshot !== null &&
-			areEndpointsSnapshotsEqual(currentState.value, snapshot)
-		) {
-			return;
-		}
-
-		this.lastAvailableSnapshotSubject.next(snapshot);
-	}
-
-	private async _waitForSavedSnapshot(): Promise<EndpointsSnapshot> {
-		if (this._hasSavedSnapshot()) {
-			return this._getCurrentSnapshot();
+	// Safe wrapper around the synchronous peek escape hatch: return a ready
+	// snapshot immediately or wait for the first saved snapshot to arrive.
+	private async getSnapshotWhenReady(): Promise<EndpointsSnapshot> {
+		const peekSavedSnapshot = this.snapshotSubject._internal.peekState();
+		if (peekSavedSnapshot.hasValue) {
+			return peekSavedSnapshot.value;
 		}
 
 		return firstValueFrom(
@@ -247,151 +351,64 @@ export class EndpointsService {
 		);
 	}
 
-	private async _refreshAfterSettingsReady(): Promise<void> {
-		await this.settingsService.whenSettingsReady();
-
-		await firstValueFrom(this.refreshServerMeta$());
-	}
-
-	private async _refreshServerMetaNow(): Promise<ClientMeta | null> {
-		const apiBaseUrl = this._getCurrentSnapshot().apiBaseUrl.trim();
+	private async *createRefreshServerMetaFlow(
+		payload: RefreshServerMetaPayload,
+	): AsyncGenerator<RefreshServerMetaData> {
+		const apiBaseUrl = payload.apiBaseUrl.trim();
 		if (!apiBaseUrl) {
-			this._applySnapshot(createInitialEndpointsSnapshot(""));
-			return null;
+			yield {
+				kind: "meta",
+				meta: null,
+			};
+			return;
 		}
 
-		const checkingSnapshot: EndpointsSnapshot = {
-			...this._getCurrentSnapshot(),
-			apiBaseUrl,
-			connectionStatus: "checking",
-			connectionMessage: null,
+		yield {
+			kind: "snapshot-event",
+			event: {
+				kind: "refresh-started",
+				apiBaseUrl,
+			},
 		};
-		this._applySnapshot(checkingSnapshot);
 
-		const probedSnapshot = await this._probeServerMeta(apiBaseUrl);
-		this._commitProbedSnapshot(probedSnapshot);
-		return isEndpointsSnapshotAvailable(probedSnapshot)
-			? probedSnapshot.meta
-			: null;
-	}
-
-	private _commitProbedSnapshot(snapshot: EndpointsSnapshot): boolean {
-		const savedApiBaseUrl = this._getCurrentSnapshot().apiBaseUrl.trim();
-		if (snapshot.apiBaseUrl !== savedApiBaseUrl) {
-			return false;
-		}
-
-		this._applySnapshot(snapshot);
-		return true;
-	}
-
-	private _applySavedApiBaseUrl(apiBaseUrl: string) {
-		if (
-			this._hasSavedSnapshot() &&
-			this._getCurrentSnapshot().apiBaseUrl === apiBaseUrl
-		) {
-			return;
-		}
-
-		this._applySnapshot(createInitialEndpointsSnapshot(apiBaseUrl));
-	}
-
-	private applyExternalSnapshot(snapshot: EndpointsSnapshot): void {
-		this._applySnapshot({
-			...snapshot,
-			apiBaseUrl: snapshot.apiBaseUrl.trim(),
-		});
-	}
-
-	private _applySnapshot(snapshot: EndpointsSnapshot) {
-		if (
-			this._hasSavedSnapshot() &&
-			areEndpointsSnapshotsEqual(this._getCurrentSnapshot(), snapshot)
-		) {
-			return;
-		}
-		this.snapshotSubject.next(snapshot);
-		if (isEndpointsSnapshotAvailable(snapshot)) {
-			this._applyLastAvailableSnapshot(snapshot);
-		}
-	}
-
-	private resolveInitializationSnapshot(
-		data: EndpointsSnapshot | null | undefined,
-	): EndpointsSnapshot {
-		const currentState = this.snapshotSubject._internal.peekState();
-		return (
-			data ??
-			(currentState.hasValue ? currentState.value : undefined) ??
-			createInitialEndpointsSnapshot("")
-		);
-	}
-
-	private createInitialization$(
-		request?: EndpointsInitializationRequest,
-	): Observable<void> {
-		const refreshOnInitialize = request?.refreshOnInitialize !== false;
-
-		return initializedToObservable(request?.initializer?.()).pipe(
-			takeUntil(this.destroy$),
-			defaultIfEmpty(undefined),
-			concatMap((data) => {
-				const snapshot = this.resolveInitializationSnapshot(data);
-				this.applyExternalSnapshot(snapshot);
-				if (!this._hasLastAvailableSnapshot()) {
-					this._applyLastAvailableSnapshot(
-						isEndpointsSnapshotAvailable(snapshot) ? snapshot : null,
-					);
-				}
-				if (!refreshOnInitialize) {
-					return of(undefined);
-				}
-				return from(this._refreshAfterSettingsReady()).pipe(
-					map(() => undefined),
-				);
-			}),
-			catchError(() => of(undefined)),
-		);
+		const probedSnapshot = await this.probeServerMeta(apiBaseUrl);
+		yield {
+			kind: "snapshot-event",
+			event: {
+				kind: "refresh-completed",
+				snapshot: normalizeEndpointsSnapshot(probedSnapshot),
+			},
+		};
+		yield {
+			kind: "meta",
+			meta: isEndpointsSnapshotAvailable(probedSnapshot)
+				? probedSnapshot.meta
+				: null,
+		};
 	}
 }
 
 export type { EndpointsSnapshot } from "./utils";
 
-export function createEndpointsServiceInContext(
-	injector: Injector,
-): EndpointsService {
-	return runInInjectionContext(injector, () => new EndpointsService());
-}
-
 export function provideEndpointsService(): FactoryProvider {
 	return {
 		provide: APP_CORE_ENDPOINTS_SERVICE,
 		useFactory: (injector: Injector) =>
-			createEndpointsServiceInContext(injector),
+			runInInjectionContext(injector, () => new EndpointsService()),
 		deps: [Injector],
 	};
 }
 
 export function provideEndpoints(
-	options: ProvideEndpointsOptions = {},
+	_options: ProvideEndpointsOptions = {},
 ): Provider[] {
 	const providers: Provider[] = [];
-
-	if (options.fetchImpl) {
-		providers.push({
-			provide: APP_CORE_FETCH,
-			useValue: options.fetchImpl,
-		});
-	}
 
 	providers.push(provideEndpointsService());
 	providers.push(
 		provideAppInitializer(() => {
 			const service = inject<EndpointsService>(APP_CORE_ENDPOINTS_SERVICE);
-			service.init$.next({
-				initializer: options.initializer,
-				refreshOnInitialize: options.refreshOnInitialize,
-			});
+			service.init$.next();
 		}),
 	);
 

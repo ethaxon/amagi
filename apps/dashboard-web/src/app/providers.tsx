@@ -1,11 +1,15 @@
 import {
 	APP_CORE_DASHBOARD_CLIENT_FACTORY,
+	APP_CORE_HTTP_SERVICE,
 	AppCore,
 	type AppCoreDashboardClientFactory,
 	createAppCoreHostProviders,
 	createAppCoreInjector,
+	type HttpService,
 	provideAuth,
+	provideDefaultAuthHttpInterceptor,
 	provideEndpoints,
+	provideFetchHttpService,
 	provideSettings,
 	provideStorageService,
 } from "@ethaxon/amagi-app-core";
@@ -13,10 +17,11 @@ import { runAppInitializers } from "@ethaxon/amagi-app-core/infra/app";
 import {
 	AmagiAuthHost,
 	createAmagiAuthRoutePaths,
+	createStorageAreaRecordStore,
 } from "@ethaxon/amagi-app-core/infra/auth";
-import { createAmagiAuthClient } from "@ethaxon/amagi-app-core/infra/auth/web";
+import { AmagiAuthClient } from "@ethaxon/amagi-app-core/infra/auth/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { Provider as InjectionProvider } from "injection-js";
+import { type Provider as InjectionProvider, Injector } from "injection-js";
 import { useEffect, useRef, useState } from "react";
 
 import { createDashboardApiClient } from "../api";
@@ -39,10 +44,13 @@ function getDashboardSessionStorage() {
 	return globalThis.sessionStorage;
 }
 
-function createDashboardAuthHandle(options: {
+function createDashboardAuthClient(options: {
 	settings: DashboardClientSettings;
 	source: string;
 	storageService: ReturnType<typeof createDashboardStorageService>;
+	endpointSnapshot$: ConstructorParameters<
+		typeof AmagiAuthClient
+	>[0]["endpointSnapshot$"];
 }) {
 	const defaultPostAuthRedirectUri =
 		typeof globalThis.location?.origin === "string"
@@ -53,60 +61,72 @@ function createDashboardAuthHandle(options: {
 				).toString()
 			: undefined;
 
-	return {
-		source: options.source,
-		client: createAmagiAuthClient({
-			baseUrl: options.settings.apiBaseUrl,
-			host: AmagiAuthHost.Dashboard,
-			oidcSource: options.source,
-			defaultPostAuthRedirectUri,
-			persistentStore: options.storageService.createPersistentRecordStore(
-				`auth.${options.source}`,
-			),
-			sessionStore: options.storageService.createSessionRecordStore(
-				`auth.${options.source}`,
-			),
+	return new AmagiAuthClient({
+		baseUrl: options.settings.apiBaseUrl,
+		host: AmagiAuthHost.Dashboard,
+		oidcSource: options.source,
+		endpointSnapshot$: options.endpointSnapshot$,
+		defaultPostAuthRedirectUri,
+		persistentStore: createStorageAreaRecordStore({
+			storageArea: options.storageService.local,
+			prefix: `amagi.dashboard.auth.${options.source}.`,
 		}),
+		sessionStore: createStorageAreaRecordStore({
+			storageArea: options.storageService.session,
+			prefix: `amagi.dashboard.auth.${options.source}.`,
+		}),
+	});
+}
+
+function createDashboardClientFactory(
+	httpService: HttpService,
+): AppCoreDashboardClientFactory {
+	return (options) => {
+		const { apiBaseUrl, authorizationHeader, selectedAuthSource } = options;
+		if (!selectedAuthSource || !authorizationHeader) {
+			return null;
+		}
+		return createDashboardApiClient({
+			connection: {
+				apiBaseUrl,
+				oidcSource: selectedAuthSource,
+			},
+			httpService,
+		});
 	};
 }
 
-const dashboardClientFactory: AppCoreDashboardClientFactory = (options) => {
-	const { apiBaseUrl, authorizationHeader, selectedAuthSource } = options;
-	if (!selectedAuthSource) {
-		return null;
-	}
-	return createDashboardApiClient({
-		connection: {
-			apiBaseUrl,
-			oidcSource: selectedAuthSource,
-		},
-		authorizationHeader,
-	});
-};
-
 function createDashboardInjector() {
-	const storageService = createDashboardStorageService({
+	const storageOptions = {
 		persistentStorage: getDashboardPersistentStorage(),
 		sessionStorage: getDashboardSessionStorage(),
-	});
+	};
+	const storageService = createDashboardStorageService(storageOptions);
 	const providers: InjectionProvider[] = [
 		provideStorageService(storageService),
+		provideDefaultAuthHttpInterceptor(),
+		provideFetchHttpService(),
 		...provideSettings(),
 		...provideEndpoints(),
 		...provideAuth(),
 		{
 			provide: APP_CORE_DASHBOARD_CLIENT_FACTORY,
-			useValue: dashboardClientFactory,
+			useFactory: (injector: Injector) =>
+				createDashboardClientFactory(
+					injector.get(APP_CORE_HTTP_SERVICE) as HttpService,
+				),
+			deps: [Injector],
 		},
 	];
 
 	const injector = createAppCoreInjector({
 		hostProviders: createAppCoreHostProviders({
-			createAuthClient: ({ settings, source }) =>
-				createDashboardAuthHandle({
+			createAuthClient: ({ settings, source, endpointSnapshot$ }) =>
+				createDashboardAuthClient({
 					settings: settings as DashboardClientSettings,
 					source,
 					storageService,
+					endpointSnapshot$,
 				}),
 		}),
 		providers,

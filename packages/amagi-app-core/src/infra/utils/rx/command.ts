@@ -1,50 +1,74 @@
 /** biome-ignore-all lint/complexity/noBannedTypes: false negative */
 import {
-	defer,
 	firstValueFrom,
 	from,
 	Observable,
+	type ObservableInput,
 	type Observer,
 	type OperatorFunction,
 	type Subscription,
 } from "rxjs";
-import { concatAll, exhaustAll, map, switchAll } from "rxjs/operators";
+import { concatAll, filter, map, takeWhile } from "rxjs/operators";
 
 export type ICommand<Payload = unknown, Extra extends {} = {}> = Extra & {
 	readonly payload: Payload;
 };
 
-export type CommandResponse<TCmd extends ICommand, TResult = unknown> =
-	| {
-			readonly type: "success";
-			readonly command: TCmd;
-			readonly result: TResult;
-	  }
-	| { readonly type: "error"; readonly command: TCmd; readonly error: unknown }
-	| { readonly type: "cancel"; readonly command: TCmd }
-	| {
-			readonly type: "rejected";
-			readonly command: TCmd;
-			readonly reason: string;
-	  };
+export type CommandDataResponse<TCmd extends ICommand, TData = unknown> = {
+	readonly type: "data";
+	readonly command: TCmd;
+	readonly data: TData;
+};
+
+export type CommandSuccessResponse<TCmd extends ICommand> = {
+	readonly type: "success";
+	readonly command: TCmd;
+};
+
+export type CommandErrorResponse<TCmd extends ICommand> = {
+	readonly type: "error";
+	readonly command: TCmd;
+	readonly error: unknown;
+};
+
+export type CommandCancelResponse<TCmd extends ICommand> = {
+	readonly type: "cancel";
+	readonly command: TCmd;
+};
+
+export type CommandRejectedResponse<TCmd extends ICommand> = {
+	readonly type: "rejected";
+	readonly command: TCmd;
+	readonly reason: string;
+};
+
+export type CommandTerminalResponse<TCmd extends ICommand> =
+	| CommandSuccessResponse<TCmd>
+	| CommandErrorResponse<TCmd>
+	| CommandCancelResponse<TCmd>
+	| CommandRejectedResponse<TCmd>;
+
+export type CommandResponse<TCmd extends ICommand, TData = unknown> =
+	| CommandDataResponse<TCmd, TData>
+	| CommandTerminalResponse<TCmd>;
 
 export interface DispatchCommandBaseOptions<
 	TCmd extends ICommand,
-	TResult = unknown,
+	TData = unknown,
 > {
 	readonly requests$: Pick<Observer<TCmd>, "next">;
-	readonly responses$: Observable<CommandResponse<TCmd, TResult>>;
+	readonly responses$: Observable<CommandResponse<TCmd, TData>>;
 }
 
 export interface DispatchLocalCommandOptions<
 	TPayload,
 	TCommandExtra extends {} = {},
-	TResult = unknown,
+	TData = unknown,
 	TCmd extends ICommand<TPayload, TCommandExtra> = ICommand<
 		TPayload,
 		TCommandExtra
 	>,
-> extends DispatchCommandBaseOptions<TCmd, TResult> {
+> extends DispatchCommandBaseOptions<TCmd, TData> {
 	readonly payload: TPayload;
 	readonly createCommandExtra?: (payload: TPayload) => TCommandExtra;
 }
@@ -52,8 +76,8 @@ export interface DispatchLocalCommandOptions<
 export interface DispatchCommandByIdOptions<
 	TCmd extends ICommand,
 	TId,
-	TResult = unknown,
-> extends DispatchCommandBaseOptions<TCmd, TResult> {
+	TData = unknown,
+> extends DispatchCommandBaseOptions<TCmd, TData> {
 	readonly command: TCmd;
 	readonly selectCommandId: (command: TCmd) => TId;
 	readonly areIdsEqual?: (left: TId, right: TId) => boolean;
@@ -80,72 +104,53 @@ function createCommandRejectedError<TCmd extends ICommand>(
 	);
 }
 
-function dispatchCommandResponse$<TCmd extends ICommand, TResult>(options: {
-	readonly responses$: Observable<CommandResponse<TCmd, TResult>>;
-	readonly matches: (response: CommandResponse<TCmd, TResult>) => boolean;
-	readonly dispatch: () => void;
-}): Observable<CommandResponse<TCmd, TResult>> {
-	return new Observable<CommandResponse<TCmd, TResult>>((subscriber) => {
-		let settled = false;
-		let responsesSubscription: Subscription | undefined;
-
-		const cleanup = () => {
-			responsesSubscription?.unsubscribe();
-		};
-
-		const settle = (callback: () => void) => {
-			if (settled) {
-				return;
-			}
-			settled = true;
-			cleanup();
-			callback();
-		};
-
-		responsesSubscription = options.responses$.subscribe({
-			next: (response) => {
-				if (!options.matches(response)) {
-					return;
-				}
-				settle(() => {
-					subscriber.next(response);
-					subscriber.complete();
-				});
-			},
-			error: (error) => {
-				settle(() => {
-					subscriber.error(error);
-				});
-			},
-			complete: () => {
-				settle(() => {
-					subscriber.complete();
-				});
-			},
-		});
-
-		if (settled) {
-			return cleanup;
-		}
-
-		try {
-			options.dispatch();
-		} catch (error) {
-			settle(() => {
-				subscriber.error(error);
-			});
-		}
-
-		return cleanup;
-	});
+export function isCommandDataResponse<TCmd extends ICommand, TData>(
+	response: CommandResponse<TCmd, TData>,
+): response is CommandDataResponse<TCmd, TData> {
+	return response.type === "data";
 }
 
-export function unwrapCommandResponse<TCmd extends ICommand, TResult>(
-	response: CommandResponse<TCmd, TResult>,
-): TResult {
+export function isCommandTerminalResponse<TCmd extends ICommand, TData>(
+	response: CommandResponse<TCmd, TData>,
+): response is CommandTerminalResponse<TCmd> {
+	return response.type !== "data";
+}
+
+function dispatchCommand<TCmd extends ICommand, TData>(
+	dispatch: () => void,
+	matches: (response: CommandResponse<TCmd, TData>) => boolean,
+): OperatorFunction<
+	CommandResponse<TCmd, TData>,
+	CommandResponse<TCmd, TData>
+> {
+	return (source$) =>
+		new Observable<CommandResponse<TCmd, TData>>((subscriber) => {
+			const subscription = source$
+				.pipe(filter(matches), takeWhile(isCommandDataResponse, true))
+				.subscribe(subscriber);
+
+			if (subscription.closed) {
+				return subscription;
+			}
+
+			try {
+				dispatch();
+			} catch (error) {
+				if (!subscription.closed) {
+					subscriber.error(error);
+				}
+			}
+
+			return subscription;
+		});
+}
+
+export function unwrapCommandTerminalResponse<TCmd extends ICommand>(
+	response: CommandTerminalResponse<TCmd>,
+): void {
 	switch (response.type) {
 		case "success":
-			return response.result;
+			return;
 		case "error":
 			throw response.error;
 		case "cancel":
@@ -155,181 +160,292 @@ export function unwrapCommandResponse<TCmd extends ICommand, TResult>(
 	}
 }
 
+export function commandResponseData<
+	TCmd extends ICommand,
+	TData,
+>(): OperatorFunction<CommandResponse<TCmd, TData>, TData> {
+	return (source$) =>
+		source$.pipe(
+			filter((response): response is CommandDataResponse<TCmd, TData> => {
+				if (isCommandDataResponse(response)) {
+					return true;
+				}
+
+				unwrapCommandTerminalResponse(response);
+				return false;
+			}),
+			map((response) => response.data),
+		);
+}
+
 export function dispatchLocalCommand$<
 	TPayload,
 	TCommandExtra extends {} = {},
-	TResult = unknown,
+	TData = unknown,
 	TCmd extends ICommand<TPayload, TCommandExtra> = ICommand<
 		TPayload,
 		TCommandExtra
 	>,
 >(
-	options: DispatchLocalCommandOptions<TPayload, TCommandExtra, TResult, TCmd>,
-): Observable<CommandResponse<TCmd, TResult>> {
+	options: DispatchLocalCommandOptions<TPayload, TCommandExtra, TData, TCmd>,
+): Observable<CommandResponse<TCmd, TData>> {
 	const command = {
 		payload: options.payload,
 		...(options.createCommandExtra?.(options.payload) ?? {}),
 	} as TCmd;
 
-	return dispatchCommandResponse$({
-		responses$: options.responses$,
-		matches: (response) => response.command === command,
-		dispatch: () => {
-			options.requests$.next(command);
-		},
-	});
+	return options.responses$.pipe(
+		dispatchCommand(
+			() => {
+				options.requests$.next(command);
+			},
+			(response) => response.command === command,
+		),
+	);
 }
 
 export function dispatchCommandById$<
 	TCmd extends ICommand,
 	TId,
-	TResult = unknown,
+	TData = unknown,
 >(
-	options: DispatchCommandByIdOptions<TCmd, TId, TResult>,
-): Observable<CommandResponse<TCmd, TResult>> {
+	options: DispatchCommandByIdOptions<TCmd, TId, TData>,
+): Observable<CommandResponse<TCmd, TData>> {
 	const areIdsEqual = options.areIdsEqual ?? Object.is;
 	const commandId = options.selectCommandId(options.command);
 
-	return dispatchCommandResponse$({
-		responses$: options.responses$,
-		matches: (response) =>
-			areIdsEqual(options.selectCommandId(response.command), commandId),
-		dispatch: () => {
-			options.requests$.next(options.command);
-		},
-	});
+	return options.responses$.pipe(
+		dispatchCommand(
+			() => {
+				options.requests$.next(options.command);
+			},
+			(response) =>
+				areIdsEqual(options.selectCommandId(response.command), commandId),
+		),
+	);
 }
 
 export function dispatchLocalCommand<
 	TPayload,
 	TCommandExtra extends {} = {},
-	TResult = unknown,
+	TData = unknown,
 	TCmd extends ICommand<TPayload, TCommandExtra> = ICommand<
 		TPayload,
 		TCommandExtra
 	>,
 >(
-	options: DispatchLocalCommandOptions<TPayload, TCommandExtra, TResult, TCmd>,
-): Promise<TResult> {
+	options: DispatchLocalCommandOptions<TPayload, TCommandExtra, TData, TCmd>,
+): Promise<void> {
 	return firstValueFrom(
-		dispatchLocalCommand$(options).pipe(map(unwrapCommandResponse)),
+		dispatchLocalCommand$(options).pipe(
+			filter(isCommandTerminalResponse),
+			map((response) => unwrapCommandTerminalResponse(response)),
+		),
 	);
 }
 
 export function dispatchCommandById<
 	TCmd extends ICommand,
 	TId,
-	TResult = unknown,
->(options: DispatchCommandByIdOptions<TCmd, TId, TResult>): Promise<TResult> {
+	TData = unknown,
+>(options: DispatchCommandByIdOptions<TCmd, TId, TData>): Promise<void> {
 	return firstValueFrom(
-		dispatchCommandById$(options).pipe(map(unwrapCommandResponse)),
+		dispatchCommandById$(options).pipe(
+			filter(isCommandTerminalResponse),
+			map((response) => unwrapCommandTerminalResponse(response)),
+		),
 	);
 }
 
-function createCommandOperator<TCmd extends ICommand, TResult = unknown>(
-	execute: (command: TCmd) => Promise<TResult> | Observable<TResult>,
-	flattenOperator: () => OperatorFunction<
-		Observable<CommandResponse<TCmd, TResult>>,
-		CommandResponse<TCmd, TResult>
-	>,
-	onStateEnd?: (command: TCmd) => void,
-): OperatorFunction<TCmd, CommandResponse<TCmd, TResult>> {
-	return (source$: Observable<TCmd>) =>
-		source$.pipe(
-			map((command) => {
-				return new Observable<CommandResponse<TCmd, TResult>>((subscriber) => {
-					let isSettled = false;
+function createCommandExecution$<
+	TCmd extends ICommand,
+	TData = unknown,
+>(options: {
+	readonly command: TCmd;
+	readonly execute: (command: TCmd) => ObservableInput<TData>;
+	readonly onStateEnd?: (command: TCmd) => void;
+}): Observable<CommandResponse<TCmd, TData>> {
+	return new Observable<CommandResponse<TCmd, TData>>((subscriber) => {
+		let didEmitTerminal = false;
 
-					const subscription = from(execute(command)).subscribe({
-						next: (res) => {
-							isSettled = true;
-							subscriber.next({ type: "success", command, result: res });
-							subscriber.complete();
+		const emitTerminal = (response: CommandTerminalResponse<TCmd>) => {
+			if (didEmitTerminal) {
+				return;
+			}
+
+			didEmitTerminal = true;
+			subscriber.next(response);
+			subscriber.complete();
+		};
+
+		const subscription = from(options.execute(options.command)).subscribe({
+			next: (data) => {
+				subscriber.next({ type: "data", command: options.command, data });
+			},
+			error: (error) => {
+				emitTerminal({ type: "error", command: options.command, error });
+			},
+			complete: () => {
+				emitTerminal({ type: "success", command: options.command });
+			},
+		});
+
+		return () => {
+			const wasTerminalEmitted = didEmitTerminal;
+			subscription.unsubscribe();
+			options.onStateEnd?.(options.command);
+
+			if (!wasTerminalEmitted) {
+				subscriber.next({ type: "cancel", command: options.command });
+			}
+		};
+	});
+}
+
+export function switchCommand<TCmd extends ICommand, TData = unknown>(
+	execute: (command: TCmd) => ObservableInput<TData>,
+): OperatorFunction<TCmd, CommandResponse<TCmd, TData>> {
+	return (source$) =>
+		new Observable<CommandResponse<TCmd, TData>>((destination) => {
+			let innerSubscription: Subscription | null = null;
+			let currentCommand: TCmd | null = null;
+			let isComplete = false;
+
+			const checkComplete = () => {
+				if (isComplete && !innerSubscription) {
+					destination.complete();
+				}
+			};
+
+			const sourceSubscription = source$.subscribe({
+				next: (command) => {
+					const cancelledCommand = currentCommand;
+
+					innerSubscription?.unsubscribe();
+					innerSubscription = null;
+					currentCommand = null;
+
+					if (cancelledCommand) {
+						destination.next({
+							type: "cancel",
+							command: cancelledCommand,
+						});
+					}
+
+					currentCommand = command;
+					let didCompleteSynchronously = false;
+					const nextInnerSubscription = createCommandExecution$({
+						command,
+						execute,
+					}).subscribe({
+						next: (response) => {
+							destination.next(response);
 						},
-						error: (err) => {
-							isSettled = true;
-							subscriber.next({ type: "error", command, error: err });
-							subscriber.complete();
+						error: (error) => {
+							destination.error(error);
+						},
+						complete: () => {
+							didCompleteSynchronously = true;
+							innerSubscription = null;
+							currentCommand = null;
+							checkComplete();
 						},
 					});
 
-					return () => {
-						subscription.unsubscribe();
+					if (!didCompleteSynchronously) {
+						innerSubscription = nextInnerSubscription;
+					}
+				},
+				error: (error) => {
+					destination.error(error);
+				},
+				complete: () => {
+					isComplete = true;
+					checkComplete();
+				},
+			});
 
-						onStateEnd?.(command);
+			return () => {
+				sourceSubscription.unsubscribe();
+				innerSubscription?.unsubscribe();
+			};
+		});
+}
 
-						if (!isSettled) {
-							subscriber.next({ type: "cancel", command });
-						}
-					};
-				});
-			}),
-			flattenOperator(),
+export function concatCommand<TCmd extends ICommand, TData = unknown>(
+	execute: (command: TCmd) => ObservableInput<TData>,
+): OperatorFunction<TCmd, CommandResponse<TCmd, TData>> {
+	return (source$: Observable<TCmd>) =>
+		source$.pipe(
+			map((command) =>
+				createCommandExecution$({
+					command,
+					execute,
+				}),
+			),
+			concatAll(),
 		);
 }
 
-export function switchCommand<TCmd extends ICommand, TResult = unknown>(
-	execute: (command: TCmd) => Promise<TResult> | Observable<TResult>,
-): OperatorFunction<TCmd, CommandResponse<TCmd, TResult>> {
-	return createCommandOperator(execute, switchAll);
-}
-
-export function concatCommand<TCmd extends ICommand, TResult = unknown>(
-	execute: (command: TCmd) => Promise<TResult> | Observable<TResult>,
-): OperatorFunction<TCmd, CommandResponse<TCmd, TResult>> {
-	return createCommandOperator(execute, concatAll);
-}
-
 export const exhaustCommand =
-	<TCmd extends ICommand, TResult = unknown>(
-		execute: (command: TCmd) => Promise<TResult> | Observable<TResult>,
+	<TCmd extends ICommand, TData = unknown>(
+		execute: (command: TCmd) => ObservableInput<TData>,
 	) =>
 	(source$: Observable<TCmd>) =>
-		defer(() => {
-			let isLocked = false;
+		new Observable<CommandResponse<TCmd, TData>>((destination) => {
+			let innerSubscription: Subscription | null = null;
+			let isComplete = false;
 
-			return source$.pipe(
-				map((command) => {
-					if (isLocked) {
-						return from([
-							{
-								type: "rejected" as const,
-								command,
-								reason: "Pessimistic lock active.",
-							},
-						]);
+			const checkComplete = () => {
+				if (isComplete && !innerSubscription) {
+					destination.complete();
+				}
+			};
+
+			const sourceSubscription = source$.subscribe({
+				next: (command) => {
+					if (innerSubscription) {
+						destination.next({
+							type: "rejected",
+							command,
+							reason: "Pessimistic lock active.",
+						});
+						return;
 					}
 
-					isLocked = true;
-
-					return new Observable<CommandResponse<TCmd, TResult>>(
-						(subscriber) => {
-							let isSettled = false;
-
-							const subscription = from(execute(command)).subscribe({
-								next: (res) => {
-									isSettled = true;
-									subscriber.next({ type: "success", command, result: res });
-									subscriber.complete();
-								},
-								error: (err) => {
-									isSettled = true;
-									subscriber.next({ type: "error", command, error: err });
-									subscriber.complete();
-								},
-							});
-
-							return () => {
-								subscription.unsubscribe();
-								isLocked = false;
-
-								if (!isSettled) {
-									subscriber.next({ type: "cancel", command });
-								}
-							};
+					let didCompleteSynchronously = false;
+					const nextInnerSubscription = createCommandExecution$({
+						command,
+						execute,
+					}).subscribe({
+						next: (response) => {
+							destination.next(response);
 						},
-					);
-				}),
-				exhaustAll(),
-			);
+						error: (error) => {
+							destination.error(error);
+						},
+						complete: () => {
+							didCompleteSynchronously = true;
+							innerSubscription = null;
+							checkComplete();
+						},
+					});
+
+					if (!didCompleteSynchronously) {
+						innerSubscription = nextInnerSubscription;
+					}
+				},
+				error: (error) => {
+					destination.error(error);
+				},
+				complete: () => {
+					isComplete = true;
+					checkComplete();
+				},
+			});
+
+			return () => {
+				sourceSubscription.unsubscribe();
+				innerSubscription?.unsubscribe();
+			};
 		});

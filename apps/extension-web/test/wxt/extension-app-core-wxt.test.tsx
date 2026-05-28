@@ -1,8 +1,9 @@
+import type { HttpRequestOptions, HttpService } from "@ethaxon/amagi-app-core";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeBrowser } from "wxt/testing/fake-browser";
 
-import { extensionDashboardClientFactory } from "../../src/app/dashboard-client";
+import { createExtensionDashboardClientFactory } from "../../src/app/dashboard-client";
 import {
 	createExtensionManualSyncClient,
 	ExtensionApp,
@@ -37,14 +38,18 @@ describe("extension AppCore host", () => {
 	});
 
 	it("returns no dashboard client until extension auth context is available", () => {
+		const clientFactory = createExtensionDashboardClientFactory(
+			createMockHttpService(async () => new Response("", { status: 200 })),
+		);
+
 		expect(
-			extensionDashboardClientFactory({
+			clientFactory({
 				...dashboardClientOptions,
 				authorizationHeader: "",
 			}),
 		).toBeNull();
 		expect(
-			extensionDashboardClientFactory({
+			clientFactory({
 				...dashboardClientOptions,
 				selectedAuthSource: "",
 			}),
@@ -148,20 +153,35 @@ describe("extension AppCore host", () => {
 
 	it("maps library requests through the shared extension dashboard adapter", async () => {
 		const calls: Array<{
+			apiBaseUrl?: string | URL | null;
 			headers: Record<string, string>;
 			method: string | undefined;
 			url: string;
 		}> = [];
-		const fetchImpl: typeof fetch = async (input, init) => {
-			calls.push({
-				headers: headersToRecord(init?.headers),
-				method: init?.method,
-				url: String(input),
-			});
+		const clientFactory = createExtensionDashboardClientFactory(
+			createMockHttpService(async (request) => {
+				calls.push({
+					apiBaseUrl: request.apiBaseUrl,
+					headers: headersToRecord(request.headers),
+					method: request.method,
+					url: String(request.url),
+				});
 
-			if (String(input).endsWith("/api/v1/dashboard/libraries")) {
-				return jsonResponse([
-					{
+				if (String(request.url).endsWith("/api/v1/dashboard/libraries")) {
+					return jsonResponse([
+						{
+							id: "library",
+							kind: "normal",
+							name: "Extension",
+							currentRevisionClock: 1,
+							createdAt: "2026-05-21T00:00:00Z",
+							updatedAt: "2026-05-21T00:00:00Z",
+						},
+					]);
+				}
+
+				return jsonResponse({
+					library: {
 						id: "library",
 						kind: "normal",
 						name: "Extension",
@@ -169,25 +189,12 @@ describe("extension AppCore host", () => {
 						createdAt: "2026-05-21T00:00:00Z",
 						updatedAt: "2026-05-21T00:00:00Z",
 					},
-				]);
-			}
+					nodes: [],
+				});
+			}),
+		);
 
-			return jsonResponse({
-				library: {
-					id: "library",
-					kind: "normal",
-					name: "Extension",
-					currentRevisionClock: 1,
-					createdAt: "2026-05-21T00:00:00Z",
-					updatedAt: "2026-05-21T00:00:00Z",
-				},
-				nodes: [],
-			});
-		};
-
-		vi.stubGlobal("fetch", fetchImpl);
-
-		const client = extensionDashboardClientFactory(dashboardClientOptions);
+		const client = clientFactory(dashboardClientOptions);
 		expect(client).not.toBeNull();
 
 		await expect(client?.listLibraries()).resolves.toHaveLength(1);
@@ -197,57 +204,59 @@ describe("extension AppCore host", () => {
 
 		expect(calls).toEqual([
 			{
+				apiBaseUrl: "http://127.0.0.1:7800",
 				headers: {
 					accept: "application/json",
-					authorization: "Bearer test-token",
 					"x-amagi-oidc-source": "default",
 				},
 				method: "GET",
-				url: "http://127.0.0.1:7800/api/v1/dashboard/libraries",
+				url: "/api/v1/dashboard/libraries",
 			},
 			{
+				apiBaseUrl: "http://127.0.0.1:7800",
 				headers: {
 					accept: "application/json",
-					authorization: "Bearer test-token",
 					"x-amagi-oidc-source": "default",
 				},
 				method: "GET",
-				url: "http://127.0.0.1:7800/api/v1/dashboard/libraries/library/tree",
+				url: "/api/v1/dashboard/libraries/library/tree",
 			},
 		]);
 	});
 
 	it("maps bookmark CRUD methods onto dashboard endpoints", async () => {
 		const calls: Array<{
+			apiBaseUrl?: string | URL | null;
 			body: unknown;
 			method: string | undefined;
 			url: string;
 		}> = [];
-		const fetchImpl: typeof fetch = async (input, init) => {
-			calls.push({
-				body: init?.body ? JSON.parse(String(init.body)) : undefined,
-				method: init?.method,
-				url: String(input),
-			});
+		const clientFactory = createExtensionDashboardClientFactory(
+			createMockHttpService(async (request) => {
+				calls.push({
+					apiBaseUrl: request.apiBaseUrl,
+					body: request.body ? JSON.parse(String(request.body)) : undefined,
+					method: request.method,
+					url: String(request.url),
+				});
 
-			return jsonResponse({
-				id: "bookmark",
-				libraryId: "library",
-				parentId: "root",
-				nodeType: "bookmark",
-				title: "Example",
-				url: "https://example.com",
-				urlNormalized: "https://example.com",
-				sortKey: "a",
-				isDeleted: false,
-				createdAt: "2026-05-21T00:00:00Z",
-				updatedAt: "2026-05-21T00:00:00Z",
-			});
-		};
+				return jsonResponse({
+					id: "bookmark",
+					libraryId: "library",
+					parentId: "root",
+					nodeType: "bookmark",
+					title: "Example",
+					url: "https://example.com",
+					urlNormalized: "https://example.com",
+					sortKey: "a",
+					isDeleted: false,
+					createdAt: "2026-05-21T00:00:00Z",
+					updatedAt: "2026-05-21T00:00:00Z",
+				});
+			}),
+		);
 
-		vi.stubGlobal("fetch", fetchImpl);
-
-		const client = extensionDashboardClientFactory(dashboardClientOptions);
+		const client = clientFactory(dashboardClientOptions);
 		expect(client).not.toBeNull();
 
 		await client?.createNode({
@@ -282,6 +291,7 @@ describe("extension AppCore host", () => {
 
 		expect(calls).toEqual([
 			{
+				apiBaseUrl: "http://127.0.0.1:7800",
 				body: {
 					parentId: "root",
 					nodeType: "bookmark",
@@ -289,60 +299,72 @@ describe("extension AppCore host", () => {
 					url: "https://created.example",
 				},
 				method: "POST",
-				url: "http://127.0.0.1:7800/api/v1/dashboard/libraries/library/nodes",
+				url: "/api/v1/dashboard/libraries/library/nodes",
 			},
 			{
+				apiBaseUrl: "http://127.0.0.1:7800",
 				body: {
 					title: "Updated",
 					sortKey: "updated",
 					url: "https://updated.example",
 				},
 				method: "PATCH",
-				url: "http://127.0.0.1:7800/api/v1/dashboard/nodes/bookmark",
+				url: "/api/v1/dashboard/nodes/bookmark",
 			},
 			{
+				apiBaseUrl: "http://127.0.0.1:7800",
 				body: {
 					parentId: "folder",
 					sortKey: "moved",
 				},
 				method: "POST",
-				url: "http://127.0.0.1:7800/api/v1/dashboard/nodes/bookmark/move",
+				url: "/api/v1/dashboard/nodes/bookmark/move",
 			},
 			{
+				apiBaseUrl: "http://127.0.0.1:7800",
 				body: {
 					recursive: true,
 				},
 				method: "POST",
-				url: "http://127.0.0.1:7800/api/v1/dashboard/nodes/bookmark/delete",
+				url: "/api/v1/dashboard/nodes/bookmark/delete",
 			},
 			{
+				apiBaseUrl: "http://127.0.0.1:7800",
 				body: {},
 				method: "POST",
-				url: "http://127.0.0.1:7800/api/v1/dashboard/nodes/bookmark/restore",
+				url: "/api/v1/dashboard/nodes/bookmark/restore",
 			},
 		]);
 	});
 
 	it("surfaces structured dashboard API errors from the shared host adapter", async () => {
-		const fetchImpl: typeof fetch = async () =>
-			new Response(
-				JSON.stringify({
-					code: "html_import_preview_expired",
-					message: "preview expired",
-					source: null,
-				}),
-				{ status: 409 },
-			);
+		const clientFactory = createExtensionDashboardClientFactory(
+			createMockHttpService(
+				async () =>
+					new Response(
+						JSON.stringify({
+							code: "html_import_preview_expired",
+							message: "preview expired",
+							source: null,
+						}),
+						{ status: 409 },
+					),
+			),
+		);
 
-		vi.stubGlobal("fetch", fetchImpl);
-
-		const client = extensionDashboardClientFactory(dashboardClientOptions);
+		const client = clientFactory(dashboardClientOptions);
 		await expect(client?.listLibraries()).rejects.toMatchObject({
 			code: "html_import_preview_expired",
 			message: "preview expired",
 		});
 	});
 });
+
+function createMockHttpService(
+	request: (options: HttpRequestOptions) => Promise<Response>,
+): HttpService {
+	return { request };
+}
 
 function headersToRecord(headers?: HeadersInit): Record<string, string> {
 	return Object.fromEntries(new Headers(headers).entries());

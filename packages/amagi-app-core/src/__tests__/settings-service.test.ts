@@ -10,8 +10,9 @@ import {
 	ClientLogLevel,
 	type ClientSettingsV1,
 	defaultClientSettings,
-} from "../infra/auth";
+} from "../infra/settings";
 import {
+	APP_CORE_CLIENT_SETTINGS_STORAGE_KEY,
 	APP_CORE_SETTINGS_SERVICE,
 	provideSettings,
 	provideSettingsService,
@@ -70,27 +71,54 @@ function createSettingsHarness(options?: {
 }
 
 function createTestStorageService(options?: {
-	loadSettings?: StorageService["loadSettings"];
-	saveSettings?: StorageService["saveSettings"];
+	loadSettings?: () =>
+		| ClientSettingsV1
+		| Promise<ClientSettingsV1 | null>
+		| null;
+	saveSettings?: (key: string, value: ClientSettingsV1) => void | Promise<void>;
 }): StorageService {
-	return {
-		loadSettings: options?.loadSettings ?? (() => null),
-		saveSettings: options?.saveSettings ?? (() => {}),
-		createPersistentRecordStore: () => createNoopRecordStore(),
-		createSessionRecordStore: () => createNoopRecordStore(),
-	};
-}
+	const getJson = (async (key: string) => {
+		if (key !== APP_CORE_CLIENT_SETTINGS_STORAGE_KEY) {
+			return null;
+		}
+		return options?.loadSettings?.() ?? null;
+	}) as StorageService["local"]["getJson"];
 
-function createNoopRecordStore() {
-	return {
-		async get() {
+	const localArea: StorageService["local"] = {
+		async getRaw() {
 			return null;
 		},
-		async set() {},
-		async take() {
-			return null;
+		async setRaw() {},
+		getJson,
+		async setJson(key: string, value: unknown) {
+			if (key !== APP_CORE_CLIENT_SETTINGS_STORAGE_KEY) {
+				return;
+			}
+			await options?.saveSettings?.(key, value as ClientSettingsV1);
 		},
 		async remove() {},
+		async clear() {},
+		async keys() {
+			return [];
+		},
+	} satisfies StorageService["local"];
+	return {
+		local: localArea,
+		session: {
+			async getRaw() {
+				return null;
+			},
+			async setRaw() {},
+			async getJson() {
+				return null;
+			},
+			async setJson() {},
+			async remove() {},
+			async clear() {},
+			async keys() {
+				return [];
+			},
+		},
 	};
 }
 
@@ -114,12 +142,15 @@ describe("SettingsService", () => {
 			logLevel: ClientLogLevel.Debug,
 		});
 
-		expect(saveSettings).toHaveBeenCalledWith({
-			apiBaseUrl: "http://127.0.0.1:7801/",
-			enabledAuthSources: ["default", "primary"],
-			selectedAuthSource: "default",
-			logLevel: ClientLogLevel.Debug,
-		});
+		expect(saveSettings).toHaveBeenCalledWith(
+			APP_CORE_CLIENT_SETTINGS_STORAGE_KEY,
+			{
+				apiBaseUrl: "http://127.0.0.1:7801/",
+				enabledAuthSources: ["default", "primary"],
+				selectedAuthSource: "default",
+				logLevel: ClientLogLevel.Debug,
+			},
+		);
 		expect(await readCurrentSettings(service)).toEqual({
 			apiBaseUrl: "http://127.0.0.1:7801/",
 			enabledAuthSources: ["default", "primary"],
@@ -321,6 +352,10 @@ describe("SettingsService", () => {
 				provide: APP_CORE_DESTROY_REF,
 				useValue: createAppCoreDestroyRef(),
 			},
+			{
+				provide: APP_CORE_STORAGE_SERVICE,
+				useValue: createTestStorageService(),
+			},
 			...provideSettings({
 				initializer: () =>
 					createInitialSettings({
@@ -379,11 +414,15 @@ describe("SettingsService", () => {
 		});
 	});
 
-	it("falls back to empty client settings when no initializer or storage service exists", async () => {
+	it("falls back to empty client settings when no initializer or stored settings exist", async () => {
 		const injector = ReflectiveInjector.resolveAndCreate([
 			{
 				provide: APP_CORE_DESTROY_REF,
 				useValue: createAppCoreDestroyRef(),
+			},
+			{
+				provide: APP_CORE_STORAGE_SERVICE,
+				useValue: createTestStorageService(),
 			},
 			...provideSettings(),
 		]);
@@ -401,6 +440,10 @@ describe("SettingsService", () => {
 			{
 				provide: APP_CORE_DESTROY_REF,
 				useValue: createAppCoreDestroyRef(),
+			},
+			{
+				provide: APP_CORE_STORAGE_SERVICE,
+				useValue: createTestStorageService(),
 			},
 			...provideSettings({
 				initializer: () => defaultClientSettings(""),
@@ -464,6 +507,10 @@ describe("SettingsService", () => {
 			{
 				provide: APP_CORE_DESTROY_REF,
 				useValue: destroyRef,
+			},
+			{
+				provide: APP_CORE_STORAGE_SERVICE,
+				useValue: createTestStorageService(),
 			},
 			...provideSettings({
 				initializer: async () =>

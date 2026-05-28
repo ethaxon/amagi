@@ -10,9 +10,9 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as WelcomeRouteImport } from './routes/welcome'
-import { Route as ClientSettingsRouteImport } from './routes/client-settings'
 import { Route as R404RouteImport } from './routes/404'
 import { Route as AppRouteRouteImport } from './routes/_app/route'
+import { Route as ClientSettingsIndexRouteImport } from './routes/client-settings/index'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppVaultRouteImport } from './routes/_app/vault'
 import { Route as AppSyncRouteImport } from './routes/_app/sync'
@@ -20,15 +20,11 @@ import { Route as AppSearchRouteImport } from './routes/_app/search'
 import { Route as AppDevicesRouteImport } from './routes/_app/devices'
 import { Route as AppConflictsRouteImport } from './routes/_app/conflicts'
 import { Route as AppLibrariesIndexRouteImport } from './routes/_app/libraries/index'
+import { Route as AuthTokenSetOidcSourceSourceCallbackRouteImport } from './routes/auth/token-set.oidc.source.$source.callback'
 
 const WelcomeRoute = WelcomeRouteImport.update({
   id: '/welcome',
   path: '/welcome',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ClientSettingsRoute = ClientSettingsRouteImport.update({
-  id: '/client-settings',
-  path: '/client-settings',
   getParentRoute: () => rootRouteImport,
 } as any)
 const R404Route = R404RouteImport.update({
@@ -38,6 +34,11 @@ const R404Route = R404RouteImport.update({
 } as any)
 const AppRouteRoute = AppRouteRouteImport.update({
   id: '/_app',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ClientSettingsIndexRoute = ClientSettingsIndexRouteImport.update({
+  id: '/client-settings/',
+  path: '/client-settings/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AppIndexRoute = AppIndexRouteImport.update({
@@ -75,22 +76,28 @@ const AppLibrariesIndexRoute = AppLibrariesIndexRouteImport.update({
   path: '/libraries/',
   getParentRoute: () => AppRouteRoute,
 } as any)
+const AuthTokenSetOidcSourceSourceCallbackRoute =
+  AuthTokenSetOidcSourceSourceCallbackRouteImport.update({
+    id: '/auth/token-set/oidc/source/$source/callback',
+    path: '/auth/token-set/oidc/source/$source/callback',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/404': typeof R404Route
-  '/client-settings': typeof ClientSettingsRoute
   '/welcome': typeof WelcomeRoute
   '/conflicts': typeof AppConflictsRoute
   '/devices': typeof AppDevicesRoute
   '/search': typeof AppSearchRoute
   '/sync': typeof AppSyncRoute
   '/vault': typeof AppVaultRoute
+  '/client-settings/': typeof ClientSettingsIndexRoute
   '/libraries/': typeof AppLibrariesIndexRoute
+  '/auth/token-set/oidc/source/$source/callback': typeof AuthTokenSetOidcSourceSourceCallbackRoute
 }
 export interface FileRoutesByTo {
   '/404': typeof R404Route
-  '/client-settings': typeof ClientSettingsRoute
   '/welcome': typeof WelcomeRoute
   '/conflicts': typeof AppConflictsRoute
   '/devices': typeof AppDevicesRoute
@@ -98,13 +105,14 @@ export interface FileRoutesByTo {
   '/sync': typeof AppSyncRoute
   '/vault': typeof AppVaultRoute
   '/': typeof AppIndexRoute
+  '/client-settings': typeof ClientSettingsIndexRoute
   '/libraries': typeof AppLibrariesIndexRoute
+  '/auth/token-set/oidc/source/$source/callback': typeof AuthTokenSetOidcSourceSourceCallbackRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_app': typeof AppRouteRouteWithChildren
   '/404': typeof R404Route
-  '/client-settings': typeof ClientSettingsRoute
   '/welcome': typeof WelcomeRoute
   '/_app/conflicts': typeof AppConflictsRoute
   '/_app/devices': typeof AppDevicesRoute
@@ -112,25 +120,27 @@ export interface FileRoutesById {
   '/_app/sync': typeof AppSyncRoute
   '/_app/vault': typeof AppVaultRoute
   '/_app/': typeof AppIndexRoute
+  '/client-settings/': typeof ClientSettingsIndexRoute
   '/_app/libraries/': typeof AppLibrariesIndexRoute
+  '/auth/token-set/oidc/source/$source/callback': typeof AuthTokenSetOidcSourceSourceCallbackRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
     | '/404'
-    | '/client-settings'
     | '/welcome'
     | '/conflicts'
     | '/devices'
     | '/search'
     | '/sync'
     | '/vault'
+    | '/client-settings/'
     | '/libraries/'
+    | '/auth/token-set/oidc/source/$source/callback'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/404'
-    | '/client-settings'
     | '/welcome'
     | '/conflicts'
     | '/devices'
@@ -138,12 +148,13 @@ export interface FileRouteTypes {
     | '/sync'
     | '/vault'
     | '/'
+    | '/client-settings'
     | '/libraries'
+    | '/auth/token-set/oidc/source/$source/callback'
   id:
     | '__root__'
     | '/_app'
     | '/404'
-    | '/client-settings'
     | '/welcome'
     | '/_app/conflicts'
     | '/_app/devices'
@@ -151,14 +162,17 @@ export interface FileRouteTypes {
     | '/_app/sync'
     | '/_app/vault'
     | '/_app/'
+    | '/client-settings/'
     | '/_app/libraries/'
+    | '/auth/token-set/oidc/source/$source/callback'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   AppRouteRoute: typeof AppRouteRouteWithChildren
   R404Route: typeof R404Route
-  ClientSettingsRoute: typeof ClientSettingsRoute
   WelcomeRoute: typeof WelcomeRoute
+  ClientSettingsIndexRoute: typeof ClientSettingsIndexRoute
+  AuthTokenSetOidcSourceSourceCallbackRoute: typeof AuthTokenSetOidcSourceSourceCallbackRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -168,13 +182,6 @@ declare module '@tanstack/react-router' {
       path: '/welcome'
       fullPath: '/welcome'
       preLoaderRoute: typeof WelcomeRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/client-settings': {
-      id: '/client-settings'
-      path: '/client-settings'
-      fullPath: '/client-settings'
-      preLoaderRoute: typeof ClientSettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/404': {
@@ -189,6 +196,13 @@ declare module '@tanstack/react-router' {
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof AppRouteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/client-settings/': {
+      id: '/client-settings/'
+      path: '/client-settings'
+      fullPath: '/client-settings/'
+      preLoaderRoute: typeof ClientSettingsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_app/': {
@@ -240,6 +254,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppLibrariesIndexRouteImport
       parentRoute: typeof AppRouteRoute
     }
+    '/auth/token-set/oidc/source/$source/callback': {
+      id: '/auth/token-set/oidc/source/$source/callback'
+      path: '/auth/token-set/oidc/source/$source/callback'
+      fullPath: '/auth/token-set/oidc/source/$source/callback'
+      preLoaderRoute: typeof AuthTokenSetOidcSourceSourceCallbackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -270,8 +291,10 @@ const AppRouteRouteWithChildren = AppRouteRoute._addFileChildren(
 const rootRouteChildren: RootRouteChildren = {
   AppRouteRoute: AppRouteRouteWithChildren,
   R404Route: R404Route,
-  ClientSettingsRoute: ClientSettingsRoute,
   WelcomeRoute: WelcomeRoute,
+  ClientSettingsIndexRoute: ClientSettingsIndexRoute,
+  AuthTokenSetOidcSourceSourceCallbackRoute:
+    AuthTokenSetOidcSourceSourceCallbackRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

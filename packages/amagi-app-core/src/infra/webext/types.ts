@@ -37,12 +37,15 @@ export interface BrowserStorageAreaLike {
 		keys?: string | string[] | Record<string, unknown> | null,
 	): Promise<Record<string, unknown>>;
 	set(items: Record<string, unknown>): Promise<void>;
+	remove?(keys: string | string[]): Promise<void>;
+	clear?(): Promise<void>;
 }
 
 export interface BrowserLike {
 	bookmarks?: BrowserBookmarksLike;
 	storage?: {
 		local?: BrowserStorageAreaLike;
+		session?: BrowserStorageAreaLike;
 	};
 	chrome?: {
 		runtime?: {

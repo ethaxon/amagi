@@ -1,4 +1,4 @@
-import type { ManualSyncResult } from "@ethaxon/amagi-sync-client";
+import type { ManualSyncResult } from "@ethaxon/amagi-app-core/infra/manual-sync";
 
 import type { ExtensionViewState } from "./state";
 

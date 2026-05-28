@@ -1,18 +1,19 @@
+import type { HttpRequestOptions, HttpService } from "@ethaxon/amagi-app-core";
 import { describe, expect, it, vi } from "vitest";
 
 import { createDashboardApiClient } from "../api";
 
 describe("dashboard api client", () => {
-	it("sends camelCase dashboard headers and returns profile data", async () => {
-		const fetchImpl = vi.fn(
-			async (input: URL | RequestInfo, init?: RequestInit) => {
-				expect(String(input)).toBe(
-					"http://127.0.0.1:7800/api/v1/dashboard/sync-profiles",
-				);
-				expect(init?.headers).toMatchObject({
-					authorization: "Bearer sdk-token",
+	it("passes relative dashboard paths and oidc headers through HttpService", async () => {
+		const httpService = createMockHttpService(
+			vi.fn(async (request) => {
+				expect(request.url).toBe("/api/v1/dashboard/sync-profiles");
+				expect(request.apiBaseUrl).toBe("http://127.0.0.1:7800");
+				expect(request.headers).toMatchObject({
+					accept: "application/json",
 					"x-amagi-oidc-source": "default",
 				});
+				expect(new Headers(request.headers).get("authorization")).toBeNull();
 				return new Response(
 					JSON.stringify([
 						{
@@ -28,7 +29,7 @@ describe("dashboard api client", () => {
 					]),
 					{ status: 200 },
 				);
-			},
+			}),
 		);
 
 		const client = createDashboardApiClient({
@@ -36,8 +37,7 @@ describe("dashboard api client", () => {
 				apiBaseUrl: "http://127.0.0.1:7800",
 				oidcSource: "default",
 			},
-			authorizationHeader: "Bearer sdk-token",
-			fetchImpl: fetchImpl as typeof fetch,
+			httpService,
 		});
 
 		await expect(client.listSyncProfiles()).resolves.toHaveLength(1);
@@ -49,15 +49,17 @@ describe("dashboard api client", () => {
 				apiBaseUrl: "http://127.0.0.1:7800",
 				oidcSource: "default",
 			},
-			fetchImpl: (async () =>
-				new Response(
-					JSON.stringify({
-						code: "unauthenticated",
-						message: "missing binding",
-						source: null,
-					}),
-					{ status: 401 },
-				)) as typeof fetch,
+			httpService: createMockHttpService(
+				async () =>
+					new Response(
+						JSON.stringify({
+							code: "unauthenticated",
+							message: "missing binding",
+							source: null,
+						}),
+						{ status: 401 },
+					),
+			),
 		});
 
 		await expect(client.listSyncProfiles()).rejects.toMatchObject({
@@ -73,11 +75,13 @@ describe("dashboard api client", () => {
 				apiBaseUrl: "http://127.0.0.1:7800",
 				oidcSource: "default",
 			},
-			fetchImpl: (async () =>
-				new Response("upstream unavailable", {
-					status: 503,
-					statusText: "Service Unavailable",
-				})) as typeof fetch,
+			httpService: createMockHttpService(
+				async () =>
+					new Response("upstream unavailable", {
+						status: 503,
+						statusText: "Service Unavailable",
+					}),
+			),
 		});
 
 		await expect(
@@ -89,14 +93,15 @@ describe("dashboard api client", () => {
 		});
 	});
 
-	it("does not send Authorization when no auth helper header is provided", async () => {
-		const fetchImpl = vi.fn(
-			async (_input: URL | RequestInfo, init?: RequestInit) => {
-				const headers = init?.headers as Record<string, string> | undefined;
-				expect(headers?.authorization).toBeUndefined();
-				expect(headers?.["x-amagi-oidc-source"]).toBe("default");
+	it("does not send Authorization from the client layer", async () => {
+		const httpService = createMockHttpService(
+			vi.fn(async (request) => {
+				expect(new Headers(request.headers).get("authorization")).toBeNull();
+				expect(request.headers).toMatchObject({
+					"x-amagi-oidc-source": "default",
+				});
 				return new Response(JSON.stringify([]), { status: 200 });
-			},
+			}),
 		);
 
 		const client = createDashboardApiClient({
@@ -104,25 +109,25 @@ describe("dashboard api client", () => {
 				apiBaseUrl: "http://127.0.0.1:7800",
 				oidcSource: "default",
 			},
-			fetchImpl: fetchImpl as typeof fetch,
+			httpService,
 		});
 
 		await expect(client.listSyncProfiles()).resolves.toEqual([]);
 	});
 
-	it("creates a normal library with the SDK authorization header", async () => {
-		const fetchImpl = vi.fn(
-			async (input: URL | RequestInfo, init?: RequestInit) => {
-				expect(String(input)).toBe(
-					"http://127.0.0.1:7800/api/v1/dashboard/libraries",
-				);
-				expect(init?.method).toBe("POST");
-				expect(init?.headers).toMatchObject({
-					authorization: "Bearer sdk-token",
+	it("creates a normal library with typed payload headers through HttpService", async () => {
+		const httpService = createMockHttpService(
+			vi.fn(async (request) => {
+				expect(request.url).toBe("/api/v1/dashboard/libraries");
+				expect(request.apiBaseUrl).toBe("http://127.0.0.1:7800");
+				expect(request.method).toBe("POST");
+				expect(request.headers).toMatchObject({
+					accept: "application/json",
 					"x-amagi-oidc-source": "default",
 					"content-type": "application/json",
 				});
-				expect(init?.body).toBe(
+				expect(new Headers(request.headers).get("authorization")).toBeNull();
+				expect(request.body).toBe(
 					JSON.stringify({ name: "Default", kind: "normal" }),
 				);
 				return new Response(
@@ -139,7 +144,7 @@ describe("dashboard api client", () => {
 					}),
 					{ status: 201 },
 				);
-			},
+			}),
 		);
 
 		const client = createDashboardApiClient({
@@ -147,8 +152,7 @@ describe("dashboard api client", () => {
 				apiBaseUrl: "http://127.0.0.1:7800",
 				oidcSource: "default",
 			},
-			authorizationHeader: "Bearer sdk-token",
-			fetchImpl: fetchImpl as typeof fetch,
+			httpService,
 		});
 
 		await expect(
@@ -159,15 +163,21 @@ describe("dashboard api client", () => {
 	});
 
 	it("calls HTML import preview, apply, and export endpoints with typed payloads", async () => {
-		const calls: Array<{ url: string; method?: string; body?: unknown }> = [];
-		const fetchImpl = vi.fn(
-			async (input: URL | RequestInfo, init?: RequestInit) => {
+		const calls: Array<{
+			apiBaseUrl?: string | URL | null;
+			body?: unknown;
+			method?: string;
+			url: string;
+		}> = [];
+		const httpService = createMockHttpService(
+			vi.fn(async (request) => {
 				calls.push({
-					url: String(input),
-					method: init?.method,
-					body: init?.body ? JSON.parse(String(init.body)) : undefined,
+					url: String(request.url),
+					apiBaseUrl: request.apiBaseUrl,
+					method: request.method,
+					body: request.body ? JSON.parse(String(request.body)) : undefined,
 				});
-				if (String(input).endsWith("/imports/html/preview")) {
+				if (String(request.url).endsWith("/imports/html/preview")) {
 					return new Response(
 						JSON.stringify({
 							previewId: "preview-1",
@@ -180,7 +190,7 @@ describe("dashboard api client", () => {
 						{ status: 200 },
 					);
 				}
-				if (String(input).endsWith("/imports/html/apply")) {
+				if (String(request.url).endsWith("/imports/html/apply")) {
 					return new Response(
 						JSON.stringify({
 							library: {
@@ -211,7 +221,7 @@ describe("dashboard api client", () => {
 					}),
 					{ status: 200 },
 				);
-			},
+			}),
 		);
 
 		const client = createDashboardApiClient({
@@ -219,7 +229,7 @@ describe("dashboard api client", () => {
 				apiBaseUrl: "http://127.0.0.1:7800",
 				oidcSource: "default",
 			},
-			fetchImpl: fetchImpl as typeof fetch,
+			httpService,
 		});
 
 		await client.previewHtmlImport({
@@ -251,7 +261,8 @@ describe("dashboard api client", () => {
 
 		expect(calls).toEqual([
 			{
-				url: "http://127.0.0.1:7800/api/v1/dashboard/libraries/library-1/imports/html/preview",
+				url: "/api/v1/dashboard/libraries/library-1/imports/html/preview",
+				apiBaseUrl: "http://127.0.0.1:7800",
 				method: "POST",
 				body: {
 					targetParentId: "root",
@@ -264,12 +275,14 @@ describe("dashboard api client", () => {
 				},
 			},
 			{
-				url: "http://127.0.0.1:7800/api/v1/dashboard/libraries/library-1/imports/html/apply",
+				url: "/api/v1/dashboard/libraries/library-1/imports/html/apply",
+				apiBaseUrl: "http://127.0.0.1:7800",
 				method: "POST",
 				body: { previewId: "preview-1", confirm: true },
 			},
 			{
-				url: "http://127.0.0.1:7800/api/v1/dashboard/libraries/library-1/exports/html",
+				url: "/api/v1/dashboard/libraries/library-1/exports/html",
+				apiBaseUrl: "http://127.0.0.1:7800",
 				method: "POST",
 				body: {
 					rootNodeId: "root",
@@ -283,7 +296,7 @@ describe("dashboard api client", () => {
 	});
 
 	it("rejects invalid API base URL before sending requests", async () => {
-		const fetchImpl = vi.fn();
+		const request = vi.fn();
 
 		expect(() =>
 			createDashboardApiClient({
@@ -291,14 +304,20 @@ describe("dashboard api client", () => {
 					apiBaseUrl: "http://example.com:7800",
 					oidcSource: "default",
 				},
-				fetchImpl: fetchImpl as typeof fetch,
+				httpService: { request } satisfies HttpService,
 			}),
 		).toThrow(
 			"API Base URL must use https://, http://localhost, or http://127.0.0.1.",
 		);
-		expect(fetchImpl).not.toHaveBeenCalled();
+		expect(request).not.toHaveBeenCalled();
 	});
 });
+
+function createMockHttpService(
+	request: (options: HttpRequestOptions) => Promise<Response>,
+): HttpService {
+	return { request };
+}
 
 function emptyImportSummary() {
 	return {

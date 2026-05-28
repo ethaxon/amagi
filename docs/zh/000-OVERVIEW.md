@@ -16,6 +16,7 @@
 - Web UI：`007-WEB-UI.md`
 - 安全：`008-SECURITY.md`
 - 仓库与交付：`009-REPOSITORY-AND-DELIVERY.md`
+- 前端 React 编码规范：`010-FRONTEND-CODING.md`
 
 ---
 

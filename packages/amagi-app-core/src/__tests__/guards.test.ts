@@ -4,15 +4,14 @@ import {
 	createAppCoreInjector,
 	runAppInitializers,
 } from "../infra/app";
-import {
-	AuthSourceSessionStatus,
-	ConnectionStatus,
-	defaultClientSettings,
-} from "../infra/auth";
+import { AuthSourceSessionStatus } from "../infra/auth";
 import {
 	redirectAuthenticatedUsers,
 	requireAuthenticatedRoute,
+	resolveAuthCallbackRedirect,
 } from "../infra/auth/guards";
+import { ConnectionStatus } from "../infra/endpoints";
+import { defaultClientSettings } from "../infra/settings";
 import { createTestHostProviders, createTestSnapshot } from "./host-fixtures";
 
 function createDeferred() {
@@ -42,7 +41,22 @@ describe("AppCore auth guards", () => {
 			meta: {
 				service: "amagi",
 				defaultOidcSource: "default",
-				oidcSources: [],
+				oidcSources: [
+					{
+						source: "default",
+						displayName: "Default",
+						type: "oidc-token-set",
+						loginPath: "/api/auth/start/default",
+						configProjectionPath: "/api/auth/projection/default",
+					},
+					{
+						source: "corp",
+						displayName: "Corp",
+						type: "oidc-token-set",
+						loginPath: "/api/auth/start/corp",
+						configProjectionPath: "/api/auth/projection/corp",
+					},
+				],
 			},
 			sessions: {
 				default: {
@@ -113,7 +127,9 @@ describe("AppCore auth guards", () => {
 	});
 
 	it("sends configured but unauthenticated users back to welcome", async () => {
-		const snapshot = createTestSnapshot();
+		const snapshot = createTestSnapshot({
+			connectionStatus: ConnectionStatus.Unreachable,
+		});
 		const injector = createAppCoreInjector({
 			hostProviders: createTestHostProviders({ snapshot }),
 		});
@@ -124,6 +140,20 @@ describe("AppCore auth guards", () => {
 
 	it("allows configured authenticated users through protected routes", async () => {
 		const snapshot = createTestSnapshot({
+			connectionStatus: ConnectionStatus.Reachable,
+			meta: {
+				service: "amagi",
+				defaultOidcSource: "default",
+				oidcSources: [
+					{
+						source: "default",
+						displayName: "Default",
+						type: "oidc-token-set",
+						loginPath: "/api/auth/start/default",
+						configProjectionPath: "/api/auth/projection/default",
+					},
+				],
+			},
 			sessions: {
 				default: {
 					source: "default",
@@ -141,10 +171,27 @@ describe("AppCore auth guards", () => {
 		await runAppInitializers(injector);
 
 		await expect(requireAuthenticatedRoute(injector)).resolves.toBeNull();
+		await expect(resolveAuthCallbackRedirect(injector)).resolves.toBe(
+			AppCoreAuthenticatedHomePath.Libraries,
+		);
 	});
 
 	it("treats an authenticated session without authorization header as unauthenticated", async () => {
 		const snapshot = createTestSnapshot({
+			connectionStatus: ConnectionStatus.Reachable,
+			meta: {
+				service: "amagi",
+				defaultOidcSource: "default",
+				oidcSources: [
+					{
+						source: "default",
+						displayName: "Default",
+						type: "oidc-token-set",
+						loginPath: "/api/auth/start/default",
+						configProjectionPath: "/api/auth/projection/default",
+					},
+				],
+			},
 			sessions: {
 				default: {
 					source: "default",
@@ -163,10 +210,27 @@ describe("AppCore auth guards", () => {
 
 		await expect(requireAuthenticatedRoute(injector)).resolves.toBe("/welcome");
 		await expect(redirectAuthenticatedUsers(injector)).resolves.toBeNull();
+		await expect(resolveAuthCallbackRedirect(injector)).resolves.toBe(
+			"/welcome",
+		);
 	});
 
 	it("treats an authenticated session with empty-string authorization header as unauthenticated", async () => {
 		const snapshot = createTestSnapshot({
+			connectionStatus: ConnectionStatus.Reachable,
+			meta: {
+				service: "amagi",
+				defaultOidcSource: "default",
+				oidcSources: [
+					{
+						source: "default",
+						displayName: "Default",
+						type: "oidc-token-set",
+						loginPath: "/api/auth/start/default",
+						configProjectionPath: "/api/auth/projection/default",
+					},
+				],
+			},
 			sessions: {
 				default: {
 					source: "default",
@@ -185,5 +249,8 @@ describe("AppCore auth guards", () => {
 
 		await expect(requireAuthenticatedRoute(injector)).resolves.toBe("/welcome");
 		await expect(redirectAuthenticatedUsers(injector)).resolves.toBeNull();
+		await expect(resolveAuthCallbackRedirect(injector)).resolves.toBe(
+			"/welcome",
+		);
 	});
 });

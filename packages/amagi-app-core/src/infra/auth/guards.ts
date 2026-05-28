@@ -21,8 +21,7 @@ export async function redirectAuthenticatedUsers(injector: Injector) {
 		return null;
 	}
 
-	await authService.waitForSelectedSessionSynchronization();
-	return authService.isAuthenticatedSnapshot()
+	return (await authService.whenAuthenticatedReady())
 		? resolveAppCoreHostConfig(injector).authenticatedHomePath
 		: null;
 }
@@ -34,6 +33,13 @@ export async function requireAuthenticatedRoute(injector: Injector) {
 		return "/client-settings";
 	}
 
-	await authService.waitForSelectedSessionSynchronization();
-	return authService.isAuthenticatedSnapshot() ? null : "/welcome";
+	return (await authService.whenAuthenticatedReady()) ? null : "/welcome";
+}
+
+export async function resolveAuthCallbackRedirect(injector: Injector) {
+	const { authService } = getGuardServices(injector);
+
+	return (await authService.whenAuthenticatedReady())
+		? resolveAppCoreHostConfig(injector).authenticatedHomePath
+		: "/welcome";
 }

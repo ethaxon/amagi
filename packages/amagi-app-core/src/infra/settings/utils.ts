@@ -2,7 +2,7 @@ import {
 	ClientLogLevel,
 	type ClientSettingsV1,
 	defaultClientSettings,
-} from "../auth/client-meta";
+} from "./core";
 
 const allowedLogLevels = new Set<string>(Object.values(ClientLogLevel));
 
@@ -39,21 +39,6 @@ export function isAppCoreClientSettingsConfigured(
 	return (
 		settings.apiBaseUrl.trim().length > 0 &&
 		settings.enabledAuthSources.length > 0
-	);
-}
-
-export function areAppCoreClientSettingsEqual(
-	left: ClientSettingsV1,
-	right: ClientSettingsV1,
-): boolean {
-	return (
-		left.apiBaseUrl === right.apiBaseUrl &&
-		left.selectedAuthSource === right.selectedAuthSource &&
-		left.logLevel === right.logLevel &&
-		left.enabledAuthSources.length === right.enabledAuthSources.length &&
-		left.enabledAuthSources.every(
-			(source, index) => source === right.enabledAuthSources[index],
-		)
 	);
 }
 

@@ -1,12 +1,14 @@
+import { firstValueFrom, take } from "rxjs";
 import { describe, expect, it, vi } from "vitest";
 
 import { AmagiAuthHost, createAmagiAuthRoutePaths } from "../infra/auth";
+import { AmagiAuthClient } from "../infra/auth/client";
 import {
 	AMAGI_DEFAULT_OIDC_SOURCE,
 	createMemoryRecordStore,
 } from "../infra/auth/core";
-import { createAmagiAuthClient } from "../infra/auth/web";
 import { createBrowserStorageRecordStore } from "../infra/auth/webext";
+import type { HttpRequestOptions, HttpService } from "../infra/http";
 
 describe("amagi auth client", () => {
 	it("uses default source-aware route paths", () => {
@@ -22,7 +24,7 @@ describe("amagi auth client", () => {
 	});
 
 	it("bootstraps empty state when no callback fragment or persisted state exists", async () => {
-		const client = createAmagiAuthClient({
+		const client = new AmagiAuthClient({
 			baseUrl: "https://auth.example.com",
 			host: AmagiAuthHost.Test,
 			persistentStore: createMemoryRecordStore({ prefix: "persistent:" }),
@@ -56,7 +58,7 @@ describe("amagi auth client", () => {
 				this.replacedUrl = url ?? "";
 			},
 		};
-		const client = createAmagiAuthClient({
+		const client = new AmagiAuthClient({
 			baseUrl: "https://auth.example.com",
 			host: AmagiAuthHost.Test,
 			persistentStore: createMemoryRecordStore({ prefix: "persistent:" }),
@@ -93,7 +95,7 @@ describe("amagi auth client", () => {
 	it("restores persisted state when history is unavailable", async () => {
 		const persistentStore = createMemoryRecordStore({ prefix: "persistent:" });
 		const sessionStore = createMemoryRecordStore({ prefix: "session:" });
-		const client = createAmagiAuthClient({
+		const client = new AmagiAuthClient({
 			baseUrl: "https://auth.example.com",
 			host: AmagiAuthHost.Test,
 			persistentStore,
@@ -119,7 +121,7 @@ describe("amagi auth client", () => {
 			history: { replaceState() {} },
 		});
 
-		const backgroundClient = createAmagiAuthClient({
+		const backgroundClient = new AmagiAuthClient({
 			baseUrl: "https://auth.example.com",
 			host: AmagiAuthHost.Test,
 			persistentStore,
@@ -149,7 +151,7 @@ describe("amagi auth client", () => {
 	});
 
 	it("clears persisted auth state on logout", async () => {
-		const client = createAmagiAuthClient({
+		const client = new AmagiAuthClient({
 			baseUrl: "https://auth.example.com",
 			host: AmagiAuthHost.Test,
 			persistentStore: createMemoryRecordStore({ prefix: "persistent:" }),
@@ -181,8 +183,63 @@ describe("amagi auth client", () => {
 		expect(client.authSnapshot()).toBeNull();
 	});
 
+	it("replays snapshot-derived auth streams", async () => {
+		const client = new AmagiAuthClient({
+			baseUrl: "https://auth.example.com",
+			host: AmagiAuthHost.Test,
+			persistentStore: createMemoryRecordStore({ prefix: "persistent:" }),
+			sessionStore: createMemoryRecordStore({ prefix: "session:" }),
+			transport: {
+				async execute() {
+					return { status: 500, headers: {}, body: null };
+				},
+			},
+			scheduler: {
+				setTimeout() {
+					return { cancel() {} };
+				},
+			},
+			clock: { now: () => Date.now() },
+		});
+
+		await client.ensureReady({
+			location: {
+				href: "https://app.example.com/auth/token-set/oidc/source/default/callback#access_token=callback-at&id_token=callback-idt&refresh_token=callback-rt&expires_at=2026-01-01T00%3A05%3A00Z",
+				hash: "#access_token=callback-at&id_token=callback-idt&refresh_token=callback-rt&expires_at=2026-01-01T00%3A05%3A00Z",
+			},
+			history: { replaceState() {} },
+		});
+
+		await expect(
+			firstValueFrom(client.snapshot$.pipe(take(1))),
+		).resolves.toMatchObject({
+			tokens: expect.objectContaining({
+				accessToken: "callback-at",
+				idToken: "callback-idt",
+			}),
+		});
+		await expect(
+			firstValueFrom(client.authorizationHeader$.pipe(take(1))),
+		).resolves.toBe("Bearer callback-at");
+		await expect(
+			firstValueFrom(client.isAuthenticated$.pipe(take(1))),
+		).resolves.toBe(true);
+
+		await client.logout();
+
+		await expect(
+			firstValueFrom(client.snapshot$.pipe(take(1))),
+		).resolves.toBeNull();
+		await expect(
+			firstValueFrom(client.authorizationHeader$.pipe(take(1))),
+		).resolves.toBeNull();
+		await expect(
+			firstValueFrom(client.isAuthenticated$.pipe(take(1))),
+		).resolves.toBe(false);
+	});
+
 	it("prefers defaultPostAuthRedirectUri over the current page when building login URLs", () => {
-		const client = createAmagiAuthClient({
+		const client = new AmagiAuthClient({
 			baseUrl: "https://auth.example.com",
 			host: AmagiAuthHost.Test,
 			defaultPostAuthRedirectUri: "chrome-extension://example/options.html",
@@ -212,7 +269,7 @@ describe("amagi auth client", () => {
 	});
 
 	it("lets an explicit postAuthRedirectUri override the default redirect", () => {
-		const client = createAmagiAuthClient({
+		const client = new AmagiAuthClient({
 			baseUrl: "https://auth.example.com",
 			host: AmagiAuthHost.Test,
 			defaultPostAuthRedirectUri: "chrome-extension://example/options.html",
@@ -242,14 +299,13 @@ describe("amagi auth client", () => {
 		expect(redirect).toBe("chrome-extension://example/override.html");
 	});
 
-	it("loads bound user info with idToken and bearer authorization", async () => {
-		const fetchImpl = vi.fn(
-			async (_input: URL | RequestInfo, init?: RequestInit) => {
-				expect(init?.headers).toMatchObject({
-					authorization: "Bearer callback-at",
-					"content-type": "application/json",
-				});
-				expect(init?.body).toBe(JSON.stringify({ id_token: "callback-idt" }));
+	it("loads bound user info with idToken and bearer authorization through HttpService", async () => {
+		const httpService = createMockHttpService(
+			vi.fn(async (request) => {
+				const headers = new Headers(request.headers);
+				expect(headers.get("authorization")).toBe("Bearer callback-at");
+				expect(headers.get("content-type")).toBe("application/json");
+				expect(request.body).toBe(JSON.stringify({ id_token: "callback-idt" }));
 				return new Response(
 					JSON.stringify({
 						source: "default",
@@ -258,9 +314,9 @@ describe("amagi auth client", () => {
 					}),
 					{ status: 200 },
 				);
-			},
+			}),
 		);
-		const client = createAmagiAuthClient({
+		const client = new AmagiAuthClient({
 			baseUrl: "https://auth.example.com",
 			host: AmagiAuthHost.Test,
 			persistentStore: createMemoryRecordStore({ prefix: "persistent:" }),
@@ -276,7 +332,7 @@ describe("amagi auth client", () => {
 				},
 			},
 			clock: { now: () => Date.now() },
-			fetchImpl: fetchImpl as typeof fetch,
+			httpService,
 		});
 
 		await client.ensureReady({
@@ -317,7 +373,7 @@ describe("amagi auth client", () => {
 		globalThis.fetch = globalFetch as typeof fetch;
 
 		try {
-			const client = createAmagiAuthClient({
+			const client = new AmagiAuthClient({
 				baseUrl: "https://auth.example.com",
 				host: AmagiAuthHost.Test,
 				persistentStore: createMemoryRecordStore({ prefix: "persistent:" }),
@@ -353,6 +409,12 @@ describe("amagi auth client", () => {
 			globalThis.fetch = originalFetch;
 		}
 	});
+
+	function createMockHttpService(
+		request: (options: HttpRequestOptions) => Promise<Response>,
+	): HttpService {
+		return { request };
+	}
 
 	it("adapts browser storage into a record store with take semantics", async () => {
 		const bucket: Record<string, unknown> = {};

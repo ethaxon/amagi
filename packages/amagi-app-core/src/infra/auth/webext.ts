@@ -1,14 +1,5 @@
 import type { RecordStore } from "./core";
 
-export type {
-	AmagiAuthClient,
-	CreateAmagiAuthClientOptions,
-	EnsureAmagiAuthReadyOptions,
-	LoadAmagiBoundUserInfoOptions,
-	LoginToAmagiOptions,
-} from "./web";
-export { createAmagiAuthClient } from "./web";
-
 export interface BrowserStorageAreaLike {
 	get(
 		keys?: string | string[] | Record<string, unknown> | null,

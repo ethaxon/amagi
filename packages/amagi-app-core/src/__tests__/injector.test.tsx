@@ -9,7 +9,7 @@ import {
 	resolveAppCoreHostConfig,
 	useAppCoreInjection,
 } from "../infra/app";
-import { defaultClientSettings } from "../infra/auth";
+import { defaultClientSettings } from "../infra/settings";
 import { createTestHostProviders, createTestSnapshot } from "./host-fixtures";
 
 const APP_CORE_TEST_TOKEN = new InjectionToken<string>("APP_CORE_TEST_TOKEN");

@@ -1,4 +1,4 @@
-import { type ClientMeta, ConnectionStatus } from "../auth/client-meta";
+import { type ClientMeta, ConnectionStatus } from "./core";
 
 export interface EndpointsSnapshot {
 	apiBaseUrl: string;
@@ -18,18 +18,6 @@ export function createInitialEndpointsSnapshot(
 	};
 }
 
-export function areEndpointsSnapshotsEqual(
-	left: EndpointsSnapshot,
-	right: EndpointsSnapshot,
-): boolean {
-	return (
-		left.apiBaseUrl === right.apiBaseUrl &&
-		left.meta === right.meta &&
-		left.connectionStatus === right.connectionStatus &&
-		left.connectionMessage === right.connectionMessage
-	);
-}
-
 export function isEndpointsSnapshotAvailable(
 	snapshot: EndpointsSnapshot,
 ): snapshot is EndpointsSnapshot & { meta: ClientMeta } {
@@ -37,4 +25,13 @@ export function isEndpointsSnapshotAvailable(
 		snapshot.connectionStatus === ConnectionStatus.Reachable &&
 		snapshot.meta !== null
 	);
+}
+
+export function normalizeEndpointsSnapshot(
+	snapshot: EndpointsSnapshot,
+): EndpointsSnapshot {
+	return {
+		...snapshot,
+		apiBaseUrl: snapshot.apiBaseUrl.trim(),
+	};
 }

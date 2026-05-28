@@ -1,3 +1,4 @@
+import { createFetchHttpService, type HttpService } from "../http/service";
 import { AmagiApiError, redactSensitiveText, SyncClientError } from "./errors";
 import type {
 	AmagiSyncApi,
@@ -19,7 +20,7 @@ export interface AmagiSyncApiClientOptions {
 	baseUrl: string;
 	bearerToken: string;
 	oidcSource?: string | null;
-	fetchImpl?: typeof fetch;
+	httpService?: HttpService;
 }
 
 interface ApiErrorBody {
@@ -32,13 +33,13 @@ export class AmagiSyncApiClient implements AmagiSyncApi {
 	private readonly baseUrl: string;
 	private readonly bearerToken: string;
 	private readonly oidcSource: string | null;
-	private readonly fetchImpl: typeof fetch;
+	private readonly httpService: HttpService;
 
 	public constructor(options: AmagiSyncApiClientOptions) {
 		this.baseUrl = normalizeBaseUrl(options.baseUrl);
 		this.bearerToken = options.bearerToken.trim();
 		this.oidcSource = options.oidcSource?.trim() || null;
-		this.fetchImpl = options.fetchImpl ?? getDefaultFetch();
+		this.httpService = options.httpService ?? createFetchHttpService();
 		if (!this.bearerToken) {
 			throw new SyncClientError(
 				"bearer token is required for sync API requests",
@@ -103,7 +104,9 @@ export class AmagiSyncApiClient implements AmagiSyncApi {
 	}
 
 	private async request<T>(path: string, init: RequestInit): Promise<T> {
-		const response = await this.fetchImpl(new URL(path, this.baseUrl), {
+		const response = await this.httpService.request({
+			url: path,
+			apiBaseUrl: this.baseUrl,
 			...init,
 			headers: {
 				accept: "application/json",
@@ -148,16 +151,6 @@ function normalizeBaseUrl(baseUrl: string): string {
 		throw new SyncClientError("baseUrl is required for sync API client");
 	}
 	return trimmed.endsWith("/") ? trimmed : `${trimmed}/`;
-}
-
-function getDefaultFetch(): typeof fetch {
-	if (typeof globalThis.fetch !== "function") {
-		throw new SyncClientError(
-			"fetch is not available in the current environment",
-		);
-	}
-
-	return globalThis.fetch.bind(globalThis);
 }
 
 function tryParseJson(value: string): unknown | null {

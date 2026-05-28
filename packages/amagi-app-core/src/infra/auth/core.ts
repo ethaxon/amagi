@@ -2,6 +2,7 @@ import {
 	createInMemoryRecordStore,
 	type RecordStore,
 } from "@securitydept/client";
+import type { StorageArea } from "../storage/service";
 
 export type { RecordStore } from "@securitydept/client";
 
@@ -24,6 +25,11 @@ export interface AmagiAuthRoutePaths {
 }
 
 export interface CreateMemoryRecordStoreOptions {
+	prefix?: string;
+}
+
+export interface CreateStorageAreaRecordStoreOptions {
+	storageArea: StorageArea;
 	prefix?: string;
 }
 
@@ -60,6 +66,30 @@ export function createMemoryRecordStore(
 		},
 		remove(key) {
 			return delegate.remove(options.prefix + key);
+		},
+	};
+}
+
+export function createStorageAreaRecordStore(
+	options: CreateStorageAreaRecordStoreOptions,
+): RecordStore {
+	const { prefix = "", storageArea } = options;
+	return {
+		async get(key) {
+			const value = await storageArea.getRaw(prefix + key);
+			return typeof value === "string" ? value : null;
+		},
+		async set(key, value) {
+			await storageArea.setRaw(prefix + key, value);
+		},
+		async take(key) {
+			const storageKey = prefix + key;
+			const value = await storageArea.getRaw(storageKey);
+			await storageArea.remove(storageKey);
+			return typeof value === "string" ? value : null;
+		},
+		async remove(key) {
+			await storageArea.remove(prefix + key);
 		},
 	};
 }

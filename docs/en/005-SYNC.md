@@ -293,7 +293,7 @@ An already `applied` preview must be idempotently replayable and must not create
 
 Current Iter8 client baseline:
 
-- `packages/amagi-sync-client` provides `runManualSync()`, with a fixed sequence of register -> session -> feed -> preview -> confirm -> apply -> local apply -> ack.
+- `packages/amagi-app-core/src/infra/manual-sync` provides `runManualSync()`, with a fixed sequence of register -> session -> feed -> preview -> confirm -> apply -> local apply -> ack.
 - If preview has conflicts, saves the pending preview and returns `needs-user-resolution`; does not apply, does not ack.
 - If the user has not confirmed apply, saves the pending preview and returns `awaiting-confirmation`.
 - If server-side apply succeeds but local adapter apply fails, saves pending recovery state, does not ack cursor.
@@ -331,7 +331,7 @@ Unified selector / exclusion fields:
 - Exclusions use `excludeNodeIds`, `excludePaths`, and `excludeTitles`; paths/titles are trimmed and lowercased before comparison.
 - Native browser tree fields are reserved as `browserRootKind`, `browserFolderId`, and `browserFolderPath`; adapters map platform-local roots/folders into stable selectors.
 - The current HTML import path has a two-phase `preview -> apply` implementation: preview only parses and persists the plan, while apply must consume the preview id and verify owner/library/head clock/expiry/confirm before writing bookmark mutations.
-- The Extension native browser-tree MVP reuses Netscape HTML as the transfer serialization between browser and backend: Browser -> amagi reads the selected subtree through `packages/amagi-webext`, serializes it in `packages/amagi-sync-client`, and calls the Dashboard HTML import preview/apply endpoints; Amagi -> browser calls the Dashboard HTML export endpoint, then the extension parses the HTML locally and runs browser-side preview/apply.
+- The Extension native browser-tree MVP reuses Netscape HTML as the transfer serialization between browser and backend: Browser -> amagi reads the selected subtree through `packages/amagi-app-core/src/infra/webext`, serializes it in `packages/amagi-app-core/src/infra/manual-sync`, and calls the Dashboard HTML import preview/apply endpoints; Amagi -> browser calls the Dashboard HTML export endpoint, then the extension parses the HTML locally and runs browser-side preview/apply.
 
 Same-level deduplication is only promised for extension native-tree sync:
 

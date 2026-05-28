@@ -9,7 +9,7 @@ import type {
 	LocalApplyOp,
 	LocalBookmarkNode,
 	SyncAdapter,
-} from "@ethaxon/amagi-sync-client";
+} from "../manual-sync";
 import {
 	BookmarkTransferMode as BookmarkTransferModeDomain,
 	BrowserBookmarkRootKind as BrowserBookmarkRootKindDomain,
@@ -21,7 +21,7 @@ import {
 	normalizeTransferTitle,
 	normalizeTransferUrl,
 	validateTransferSelector,
-} from "@ethaxon/amagi-sync-client";
+} from "../manual-sync";
 
 import { detectWebExtCapabilities } from "./capabilities";
 import type { BrowserBookmarkNodeLike, BrowserLike } from "./types";

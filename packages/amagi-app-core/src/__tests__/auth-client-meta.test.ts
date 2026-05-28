@@ -1,17 +1,18 @@
 import { describe, expect, it } from "vitest";
 
-import {
-	AuthSourceSessionStatus,
-	CLIENT_SETTINGS_V1_VERSION,
-	ClientLogLevel,
-	ClientOidcSourceType,
-	ConnectionStatus,
-	defaultClientSettings,
-} from "../infra/auth";
+import { AuthSourceSessionStatus } from "../infra/auth";
 import {
 	ClientMetaFetchError,
+	ClientOidcSourceType,
+	ConnectionStatus,
 	fetchClientMeta,
-} from "../infra/auth/client-meta";
+} from "../infra/endpoints";
+import type { HttpService } from "../infra/http";
+import {
+	CLIENT_SETTINGS_V1_VERSION,
+	ClientLogLevel,
+	defaultClientSettings,
+} from "../infra/settings";
 
 describe("client-meta enums", () => {
 	it("declares stable enum members for source types", () => {
@@ -36,28 +37,30 @@ describe("client-meta enums", () => {
 
 describe("fetchClientMeta", () => {
 	it("resolves the public meta payload", async () => {
-		const fetchImpl = async () =>
-			new Response(
-				JSON.stringify({
-					service: "amagi-api-server",
-					defaultOidcSource: "primary",
-					oidcSources: [
-						{
-							source: "primary",
-							displayName: "primary",
-							type: ClientOidcSourceType.OidcTokenSet,
-							loginPath: "/api/auth/token-set/oidc/source/primary/start",
-							configProjectionPath:
-								"/api/auth/token-set/oidc/source/primary/config",
-						},
-					],
-				}),
-				{ status: 200, headers: { "content-type": "application/json" } },
-			);
+		const httpService = {
+			request: async () =>
+				new Response(
+					JSON.stringify({
+						service: "amagi-api-server",
+						defaultOidcSource: "primary",
+						oidcSources: [
+							{
+								source: "primary",
+								displayName: "primary",
+								type: ClientOidcSourceType.OidcTokenSet,
+								loginPath: "/api/auth/token-set/oidc/source/primary/start",
+								configProjectionPath:
+									"/api/auth/token-set/oidc/source/primary/config",
+							},
+						],
+					}),
+					{ status: 200, headers: { "content-type": "application/json" } },
+				),
+		} satisfies HttpService;
 
 		const meta = await fetchClientMeta({
 			baseUrl: "http://localhost:4173",
-			fetchImpl,
+			httpService,
 		});
 		expect(meta.service).toBe("amagi-api-server");
 		expect(meta.defaultOidcSource).toBe("primary");
@@ -67,45 +70,67 @@ describe("fetchClientMeta", () => {
 
 	it("never sends an Authorization header", async () => {
 		const seen: Record<string, string> = {};
-		const fetchImpl = async (_url: RequestInfo | URL, init?: RequestInit) => {
-			for (const [key, value] of new Headers(init?.headers).entries()) {
-				seen[key.toLowerCase()] = value;
-			}
-			return new Response(
-				JSON.stringify({
-					service: "amagi-api-server",
-					defaultOidcSource: null,
-					oidcSources: [],
-				}),
-				{ status: 200 },
-			);
-		};
+		const seenRequests: Array<{
+			url: string | URL;
+			apiBaseUrl?: string | URL | null;
+		}> = [];
+		const httpService = {
+			request: async ({ url, apiBaseUrl, ...init }) => {
+				seenRequests.push({ url, apiBaseUrl });
+				for (const [key, value] of new Headers(init?.headers).entries()) {
+					seen[key.toLowerCase()] = value;
+				}
+				return new Response(
+					JSON.stringify({
+						service: "amagi-api-server",
+						defaultOidcSource: null,
+						oidcSources: [],
+					}),
+					{ status: 200 },
+				);
+			},
+		} satisfies HttpService;
 
-		await fetchClientMeta({ baseUrl: "http://localhost:4173", fetchImpl });
+		await fetchClientMeta({
+			baseUrl: "http://localhost:4173",
+			httpService,
+		});
+		expect(seenRequests).toEqual([
+			{
+				url: "api/client/meta",
+				apiBaseUrl: "http://localhost:4173/",
+			},
+		]);
 		expect(seen.authorization).toBeUndefined();
 	});
 
 	it("throws on non-2xx status", async () => {
-		const fetchImpl = async () => new Response("", { status: 500 });
+		const httpService = {
+			request: async () => new Response("", { status: 500 }),
+		} satisfies HttpService;
 		await expect(
-			fetchClientMeta({ baseUrl: "http://localhost:4173", fetchImpl }),
+			fetchClientMeta({ baseUrl: "http://localhost:4173", httpService }),
 		).rejects.toBeInstanceOf(ClientMetaFetchError);
 	});
 
 	it("throws on malformed payload", async () => {
-		const fetchImpl = async () =>
-			new Response(JSON.stringify({ service: "x" }), { status: 200 });
+		const httpService = {
+			request: async () =>
+				new Response(JSON.stringify({ service: "x" }), { status: 200 }),
+		} satisfies HttpService;
 		await expect(
-			fetchClientMeta({ baseUrl: "http://localhost:4173", fetchImpl }),
+			fetchClientMeta({ baseUrl: "http://localhost:4173", httpService }),
 		).rejects.toBeInstanceOf(ClientMetaFetchError);
 	});
 
 	it("wraps network errors", async () => {
-		const fetchImpl = async () => {
-			throw new TypeError("Failed to fetch");
-		};
+		const httpService = {
+			request: async () => {
+				throw new TypeError("Failed to fetch");
+			},
+		} satisfies HttpService;
 		await expect(
-			fetchClientMeta({ baseUrl: "http://localhost:4173", fetchImpl }),
+			fetchClientMeta({ baseUrl: "http://localhost:4173", httpService }),
 		).rejects.toBeInstanceOf(ClientMetaFetchError);
 	});
 });

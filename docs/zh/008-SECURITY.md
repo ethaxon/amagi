@@ -302,7 +302,7 @@ vault 默认不出现在：
 
 扩展认证基线应优先使用 SecurityDept `token-set-context` 的 `backend-oidc` mode 产物，并由 amagi 绑定到具体 browser client / extension instance。不要把 Dashboard cookie session 当作扩展后台同步 API 的隐含凭据。
 
-当前实现中，Dashboard 与 extension 共享 `packages/amagi-app-core/src/infra/auth` 作为前端 auth boundary。共享 auth domain、route builder 与 storage-independent auth adapter 位于 `@ethaxon/amagi-app-core/infra/auth`；Dashboard/page callback adapter 从 `@ethaxon/amagi-app-core/infra/auth/web` 导入，WebExtension auth adapter 从 `@ethaxon/amagi-app-core/infra/auth/webext` 导入。extension host 则通过 `StorageService` 与相关 webext auth storage adapter 承接 `browser.storage.local` 上的 Client Settings 与 SecurityDept record store，让 popup / options / background 共享同一份 token-set state，而不再保留额外的 `amagi-auth-client` 包装包。
+当前实现中，Dashboard 与 extension 共享 `packages/amagi-app-core/src/infra/auth` 作为前端 auth boundary。共享 auth domain、route builder 与 storage-independent auth adapter 位于 `@ethaxon/amagi-app-core/infra/auth`；Dashboard/page callback adapter 从 `@ethaxon/amagi-app-core/infra/auth/web` 导入，WebExtension auth adapter 从 `@ethaxon/amagi-app-core/infra/auth/webext` 导入。extension host 再通过 generic `StorageService` 承接 browser local/session storage，而 auth 领域从这套 raw storage boundary 派生自己的 prefixed SecurityDept record store，让 popup / options / background 共享同一份 token-set state，而不再保留额外的 `amagi-auth-client` 包装包。
 
 ### 8.2 本地存储最小化
 

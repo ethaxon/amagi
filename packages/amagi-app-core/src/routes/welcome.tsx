@@ -18,15 +18,16 @@ import {
 	useAppCoreIsAuthenticated,
 	useAppCoreSelectedAuthSession,
 } from "@ethaxon/amagi-app-core/infra/auth";
-import { useAppCoreEndpointSnapshot } from "@ethaxon/amagi-app-core/infra/endpoints";
-import { useAppCoreSettings } from "@ethaxon/amagi-app-core/infra/settings";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { ArrowRight, LogIn, Settings2 } from "lucide-react";
-import { useEffect } from "react";
+import {
+	ConnectionStatus,
+	useAppCoreEndpointSnapshot,
+} from "@ethaxon/amagi-app-core/infra/endpoints";
 import {
 	type ClientSettingsV1,
-	ConnectionStatus,
-} from "../infra/auth/client-meta";
+	useAppCoreSettings,
+} from "@ethaxon/amagi-app-core/infra/settings";
+import { createFileRoute, Link, Navigate } from "@tanstack/react-router";
+import { ArrowRight, LogIn, Settings2 } from "lucide-react";
 import { isAppCoreClientSettingsConfigured } from "../infra/settings/utils";
 
 export const Route = createFileRoute("/welcome")({
@@ -58,22 +59,14 @@ export function resolveWelcomeState(options: {
 export function WelcomeRouteComponent() {
 	const hostConfig = useAppCoreHostConfig();
 	const authService = useAppCoreAuthService();
-	const navigate = useNavigate({ from: "/welcome" });
 	const settings = useAppCoreSettings();
 	const endpointSnapshot = useAppCoreEndpointSnapshot();
 	const authenticated = useAppCoreIsAuthenticated();
 	const selectedSession = useAppCoreSelectedAuthSession();
 
-	useEffect(() => {
-		if (!authenticated) {
-			return;
-		}
-
-		void navigate({
-			to: hostConfig.authenticatedHomePath,
-			replace: true,
-		});
-	}, [authenticated, hostConfig.authenticatedHomePath, navigate]);
+	if (authenticated) {
+		return <Navigate replace to={hostConfig.authenticatedHomePath} />;
+	}
 
 	const state = resolveWelcomeState({
 		authenticated,

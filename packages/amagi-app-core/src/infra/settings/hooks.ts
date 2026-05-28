@@ -1,7 +1,7 @@
 import { useAtomValue } from "jotai";
 import { use } from "react";
 import { useAppCoreInjection } from "../app";
-import type { ClientSettingsV1 } from "../auth/client-meta";
+import type { ClientSettingsV1 } from "./core";
 import { APP_CORE_SETTINGS_SERVICE, type SettingsService } from "./service";
 
 export function useAppCoreSettingsService(): SettingsService {

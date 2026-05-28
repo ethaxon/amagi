@@ -4,9 +4,9 @@ import {
 	type Provider,
 	ReflectiveInjector,
 } from "injection-js";
+import type { AmagiAuthClient } from "../auth/client";
 import {
 	APP_CORE_AUTH_CLIENT_FACTORY,
-	type AppCoreAuthClientHandle,
 	type CreateAppCoreAuthClientOptions,
 } from "../auth/service";
 import {
@@ -57,9 +57,7 @@ export function useAppCoreHostConfig(): AppCoreHostConfig {
 }
 
 export interface CreateAppCoreHostProvidersOptions {
-	createAuthClient(
-		options: CreateAppCoreAuthClientOptions,
-	): AppCoreAuthClientHandle;
+	createAuthClient(options: CreateAppCoreAuthClientOptions): AmagiAuthClient;
 }
 
 export interface CreateAppCoreInjectorOptions {

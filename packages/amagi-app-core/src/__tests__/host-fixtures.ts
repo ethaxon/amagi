@@ -1,17 +1,39 @@
+import {
+	BehaviorSubject,
+	combineLatest,
+	distinctUntilChanged,
+	map,
+} from "rxjs";
+import { isEqual } from "es-toolkit";
+
 import { createAppCoreHostProviders } from "../infra/app";
 import {
 	AuthSourceSessionStatus,
 	type AuthSourceSessionView,
-	type ClientMeta,
-	type ClientSettingsV1,
-	ConnectionStatus,
 	createAmagiAuthRoutePaths,
-	defaultClientSettings,
 } from "../infra/auth";
+import { AmagiAuthClient } from "../infra/auth/client";
 import { provideAuth } from "../infra/auth/service";
-import type { AmagiAuthClient } from "../infra/auth/web";
-import { provideEndpoints } from "../infra/endpoints/service";
-import { provideSettings } from "../infra/settings/service";
+import {
+	AuthSourceRuntimePhase,
+	createIdleRuntimeState,
+	deriveSessionView,
+} from "../infra/auth/utils";
+import {
+	type ClientMeta,
+	ConnectionStatus,
+	provideEndpoints,
+} from "../infra/endpoints";
+import { provideFetchHttpService } from "../infra/http";
+import {
+	type ClientSettingsV1,
+	defaultClientSettings,
+	provideSettings,
+} from "../infra/settings";
+import {
+	createMemoryStorageService,
+	provideStorageService,
+} from "../infra/storage/service";
 
 export interface AppCoreTestSnapshot {
 	settings: ClientSettingsV1;
@@ -50,71 +72,126 @@ export function createTestHostProviders(options: {
 
 	return [
 		...createAppCoreHostProviders({
-			createAuthClient: ({ source, settings }) => {
-				const client: AmagiAuthClient = {
-					baseUrl: settings.apiBaseUrl,
-					oidcSource: source,
-					paths: createAmagiAuthRoutePaths({ oidcSource: source }),
-					async ensureReady() {
-						await options.onEnsureReady?.(source);
-						return authSnapshotForSession(options.snapshot.sessions[source]);
-					},
-					authSnapshot() {
-						return authSnapshotForSession(options.snapshot.sessions[source]);
-					},
-					authorizationHeader() {
-						return (
-							options.snapshot.sessions[source]?.authorizationHeader ?? null
-						);
-					},
-					isAuthenticated() {
-						const session = options.snapshot.sessions[source];
-						return (
-							session?.status === AuthSourceSessionStatus.Authenticated &&
-							typeof session.authorizationHeader === "string" &&
-							session.authorizationHeader.trim().length > 0
-						);
-					},
-					createLoginUrl() {
-						return `https://example.test/login/${source}`;
-					},
-					login() {
-						options.onLogin?.(source);
-						return `https://example.test/login/${source}`;
-					},
-					async logout() {
-						await options.onLogout?.(source);
-					},
-					async loadBoundUserInfo() {
-						throw new Error(
-							"test auth client does not implement loadBoundUserInfo",
-						);
-					},
+			createAuthClient: ({ source, settings, endpointSnapshot$ }) => {
+				const readSnapshot = () =>
+					authSnapshotForSession(options.snapshot.sessions[source]);
+				const snapshot$ = new BehaviorSubject(
+					typeof options.onEnsureReady === "function" ? null : readSnapshot(),
+				);
+				const runtimeState$ = new BehaviorSubject(createIdleRuntimeState());
+				const syncSnapshot = () => {
+					snapshot$.next(readSnapshot());
 				};
+				const getAuthorizationHeader = () => {
+					const snapshot = snapshot$.getValue();
+					return snapshot ? `Bearer ${snapshot.tokens.accessToken}` : null;
+				};
+				const getIsAuthenticated = () => snapshot$.getValue() !== null;
 
-				return {
-					source,
-					client,
-				};
+				const client = Object.assign(
+					Object.create(AmagiAuthClient.prototype) as AmagiAuthClient,
+					{
+						source,
+						baseUrl: settings.apiBaseUrl,
+						oidcSource: source,
+						paths: createAmagiAuthRoutePaths({ oidcSource: source }),
+						snapshot$,
+						authorizationHeader$: snapshot$.pipe(
+							map((snapshot) =>
+								snapshot ? `Bearer ${snapshot.tokens.accessToken}` : null,
+							),
+							distinctUntilChanged(),
+						),
+						isAuthenticated$: snapshot$.pipe(
+							map((snapshot) => snapshot !== null),
+							distinctUntilChanged(),
+						),
+						runtimeState$,
+						session$: combineLatest([
+							snapshot$,
+							snapshot$.pipe(
+								map((snapshot) =>
+									snapshot ? `Bearer ${snapshot.tokens.accessToken}` : null,
+								),
+								distinctUntilChanged(),
+							),
+							runtimeState$,
+							endpointSnapshot$,
+						]).pipe(
+							map(
+								([
+									snapshot,
+									authorizationHeader,
+									runtimeState,
+									endpointSnapshot,
+								]) =>
+									deriveSessionView({
+										source,
+										endpointSnapshot,
+										handleState: {
+											source,
+											snapshot,
+											authorizationHeader,
+										},
+										runtimeState,
+									}),
+							),
+							distinctUntilChanged(isEqual),
+						),
+						async ensureReady() {
+							runtimeState$.next({
+								phase: AuthSourceRuntimePhase.Synchronizing,
+								message: null,
+							});
+							await options.onEnsureReady?.(source);
+							syncSnapshot();
+							runtimeState$.next({
+								phase: AuthSourceRuntimePhase.Ready,
+								message: null,
+							});
+							return snapshot$.getValue();
+						},
+						authSnapshot: () => snapshot$.getValue(),
+						authorizationHeader: getAuthorizationHeader,
+						isAuthenticated: getIsAuthenticated,
+						createLoginUrl() {
+							return `https://example.test/login/${source}`;
+						},
+						login() {
+							options.onLogin?.(source);
+							runtimeState$.next({
+								phase: AuthSourceRuntimePhase.Authenticating,
+								message: null,
+							});
+							syncSnapshot();
+							return `https://example.test/login/${source}`;
+						},
+						async logout() {
+							await options.onLogout?.(source);
+							syncSnapshot();
+							runtimeState$.next({
+								phase: AuthSourceRuntimePhase.Ready,
+								message: null,
+							});
+						},
+						async loadBoundUserInfo() {
+							throw new Error(
+								"test auth client does not implement loadBoundUserInfo",
+							);
+						},
+					},
+				);
+
+				return client;
 			},
 		}),
+		provideStorageService(createMemoryStorageService()),
 		...provideSettings({
 			initializer: () => options.snapshot.settings,
 		}),
-		...provideEndpoints({
-			fetchImpl,
-			initializer: () => ({
-				apiBaseUrl: options.snapshot.settings.apiBaseUrl,
-				meta: options.snapshot.meta,
-				connectionStatus: options.snapshot.connectionStatus,
-				connectionMessage: options.snapshot.connectionMessage,
-			}),
-			refreshOnInitialize: false,
-		}),
-		...provideAuth({
-			initialSessions: options.snapshot.sessions,
-			startOnInitialize: false,
-		}),
+		provideFetchHttpService({ fetchImpl }),
+		...provideEndpoints(),
+		...provideAuth(),
 	];
 }
 

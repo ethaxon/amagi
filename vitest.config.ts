@@ -12,9 +12,12 @@ export default defineConfig({
 		include: [
 			"apps/**/__tests__/**/*.{ts,tsx}",
 			"packages/**/__tests__/**/*.{ts,tsx}",
-			"!**/node_modules/**",
-			"!**/dist/**",
-			"!**/dist-tsc/**",
+		],
+		exclude: [
+			"**/node_modules/**",
+			"**/dist/**",
+			"**/dist-tsc/**",
+			"packages/amagi-app-core/src/__tests__/host-fixtures.ts",
 		],
 		testTimeout: isCi ? ciTestTimeoutMs : undefined,
 	},

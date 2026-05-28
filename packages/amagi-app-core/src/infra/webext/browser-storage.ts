@@ -2,7 +2,7 @@ import {
 	createEmptySyncState,
 	type SyncState,
 	type SyncStorage,
-} from "@ethaxon/amagi-sync-client";
+} from "../manual-sync";
 
 import type { BrowserStorageAreaLike } from "./types";
 

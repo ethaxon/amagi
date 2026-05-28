@@ -16,6 +16,7 @@ For detailed technical content, continue reading:
 - Web UI: `007-WEB-UI.md`
 - Security: `008-SECURITY.md`
 - Repository & Delivery: `009-REPOSITORY-AND-DELIVERY.md`
+- Frontend React Coding Discipline: `010-FRONTEND-CODING.md`
 
 ---
 

@@ -1,7 +1,5 @@
 packages:
   - packages/amagi-app-core
-  - packages/amagi-webext
-  - packages/amagi-sync-client
   - apps/dashboard-web
   - apps/extension-web
 allowBuilds:

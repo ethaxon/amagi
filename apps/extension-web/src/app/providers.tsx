@@ -1,5 +1,6 @@
 import {
 	APP_CORE_DASHBOARD_CLIENT_FACTORY,
+	APP_CORE_HTTP_SERVICE,
 	APP_CORE_MANUAL_SYNC_CLIENT,
 	AppCore,
 	AppCoreAuthenticatedHomePath,
@@ -7,18 +8,24 @@ import {
 	type AppCoreManualSyncClient,
 	createAppCoreHostProviders,
 	createAppCoreInjector,
+	type HttpService,
 	provideAuth,
+	provideDefaultAuthHttpInterceptor,
 	provideEndpoints,
+	provideFetchHttpService,
 	provideSettings,
 	provideStorageService,
 } from "@ethaxon/amagi-app-core";
 import { runAppInitializers } from "@ethaxon/amagi-app-core/infra/app";
-import { AmagiAuthHost } from "@ethaxon/amagi-app-core/infra/auth";
-import { createAmagiAuthClient } from "@ethaxon/amagi-app-core/infra/auth/webext";
-import type { BrowserLike } from "@ethaxon/amagi-webext";
+import {
+	AmagiAuthHost,
+	createStorageAreaRecordStore,
+} from "@ethaxon/amagi-app-core/infra/auth";
+import { AmagiAuthClient } from "@ethaxon/amagi-app-core/infra/auth/client";
+import type { BrowserLike } from "@ethaxon/amagi-app-core/infra/webext";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory } from "@tanstack/react-router";
-import type { Provider as InjectionProvider } from "injection-js";
+import { type Provider as InjectionProvider, Injector } from "injection-js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { browser } from "wxt/browser";
 import { ExtensionMessageType } from "../extension/messaging";
@@ -29,7 +36,7 @@ import {
 } from "../extension/runtime";
 import type { ExtensionConfig } from "../extension/state";
 import { createExtensionStorageService } from "../infra/storage/service";
-import { extensionDashboardClientFactory } from "./dashboard-client";
+import { createExtensionDashboardClientFactory } from "./dashboard-client";
 
 export type ExtensionSurface = "popup" | "options" | "sidepanel";
 
@@ -87,40 +94,49 @@ export function createExtensionManualSyncClient(
 
 const extensionManualSyncClient = createExtensionManualSyncClient();
 
-function createExtensionAuthHandle(options: {
+function createExtensionAuthClient(options: {
 	settings: ExtensionConfig;
 	source: string;
 	storageService: ReturnType<typeof createExtensionStorageService>;
+	endpointSnapshot$: ConstructorParameters<
+		typeof AmagiAuthClient
+	>[0]["endpointSnapshot$"];
 }) {
 	const optionsPageUrl = browser.runtime?.getURL?.("/options.html");
 
-	return {
-		source: options.source,
-		client: createAmagiAuthClient({
-			baseUrl: options.settings.apiBaseUrl,
-			oidcSource: options.source,
-			host: AmagiAuthHost.Extension,
-			defaultPostAuthRedirectUri: optionsPageUrl,
-			persistentStore: options.storageService.createPersistentRecordStore(
-				`auth.${options.source}`,
-			),
-			sessionStore: options.storageService.createSessionRecordStore(
-				`auth.${options.source}`,
-			),
+	return new AmagiAuthClient({
+		baseUrl: options.settings.apiBaseUrl,
+		oidcSource: options.source,
+		endpointSnapshot$: options.endpointSnapshot$,
+		host: AmagiAuthHost.Extension,
+		defaultPostAuthRedirectUri: optionsPageUrl,
+		persistentStore: createStorageAreaRecordStore({
+			storageArea: options.storageService.local,
+			prefix: `amagi.extension.auth.${options.source}.`,
 		}),
-	};
+		sessionStore: createStorageAreaRecordStore({
+			storageArea: options.storageService.session,
+			prefix: `amagi.extension.auth.${options.source}.`,
+		}),
+	});
 }
 
 function createExtensionInjector(surface: ExtensionSurface) {
 	const storageService = createExtensionStorageService(browser);
 	const providers: InjectionProvider[] = [
 		provideStorageService(storageService),
+		provideDefaultAuthHttpInterceptor(),
+		provideFetchHttpService(),
 		...provideSettings(),
 		...provideEndpoints(),
 		...provideAuth(),
 		{
 			provide: APP_CORE_DASHBOARD_CLIENT_FACTORY,
-			useValue: extensionDashboardClientFactory,
+			useFactory: (injector: Injector) =>
+				createExtensionDashboardClientFactory(
+					injector.get(APP_CORE_HTTP_SERVICE) as HttpService,
+				),
+			deps: [Injector],
 		},
 		{
 			provide: APP_CORE_MANUAL_SYNC_CLIENT,
@@ -130,11 +146,12 @@ function createExtensionInjector(surface: ExtensionSurface) {
 
 	const injector = createAppCoreInjector({
 		hostProviders: createAppCoreHostProviders({
-			createAuthClient: ({ settings, source }) =>
-				createExtensionAuthHandle({
+			createAuthClient: ({ settings, source, endpointSnapshot$ }) =>
+				createExtensionAuthClient({
 					settings: settings as ExtensionConfig,
 					source,
 					storageService,
+					endpointSnapshot$,
 				}),
 		}),
 		hostConfig: extensionHostConfigBySurface[surface],

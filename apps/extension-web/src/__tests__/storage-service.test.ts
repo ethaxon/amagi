@@ -2,27 +2,44 @@ import { describe, expect, it } from "vitest";
 import { createExtensionStorageService } from "../infra/storage/service";
 
 describe("extension storage service", () => {
-	it("uses distinct namespace prefixes for persistent and session record stores", async () => {
-		const storageArea = createBrowserStorageArea();
+	it("provides raw and json access over local and session storage scopes", async () => {
+		const localStorageArea = createBrowserStorageArea();
+		const sessionStorageArea = createBrowserStorageArea();
 		const storageService = createExtensionStorageService({
-			storage: { local: storageArea },
+			storage: { local: localStorageArea, session: sessionStorageArea },
 		} as never);
 
-		const persistentStore =
-			storageService.createPersistentRecordStore("auth.default");
-		const sessionStore =
-			storageService.createSessionRecordStore("auth.default");
-		await persistentStore.set("token", "persistent-token");
-		await sessionStore.set("token", "session-token");
+		await storageService.local.setJson("settings", {
+			apiBaseUrl: "http://localhost:7800",
+			enabledAuthSources: ["default"],
+			selectedAuthSource: "default",
+			logLevel: "info",
+		});
+		await storageService.local.setRaw("auth.token", "persistent-token");
+		await storageService.session.setRaw("auth.token", "session-token");
 
-		expect(await persistentStore.get("token")).toBe("persistent-token");
-		expect(await sessionStore.get("token")).toBe("session-token");
-		expect(
-			storageArea.values.get("amagi.extension.auth.default.persistent.token"),
-		).toBe("persistent-token");
-		expect(
-			storageArea.values.get("amagi.extension.auth.default.session.token"),
-		).toBe("session-token");
+		expect(await storageService.local.getJson("settings")).toEqual({
+			apiBaseUrl: "http://localhost:7800",
+			enabledAuthSources: ["default"],
+			selectedAuthSource: "default",
+			logLevel: "info",
+		});
+		expect(await storageService.local.getRaw("auth.token")).toBe(
+			"persistent-token",
+		);
+		expect(await storageService.session.getRaw("auth.token")).toBe(
+			"session-token",
+		);
+		expect(await storageService.local.keys()).toEqual([
+			"settings",
+			"auth.token",
+		]);
+		await storageService.session.clear();
+		expect(await storageService.session.keys()).toEqual([]);
+		expect(await storageService.local.keys()).toEqual([
+			"settings",
+			"auth.token",
+		]);
 	});
 });
 
@@ -53,6 +70,9 @@ function createBrowserStorageArea() {
 			for (const [key, value] of Object.entries(items)) {
 				values.set(key, value);
 			}
+		},
+		async clear() {
+			values.clear();
 		},
 		async remove(keys: string | string[]) {
 			for (const key of Array.isArray(keys) ? keys : [keys]) {

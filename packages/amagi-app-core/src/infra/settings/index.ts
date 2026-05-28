@@ -1,14 +1,21 @@
 export {
+	CLIENT_SETTINGS_V1_VERSION,
+	ClientLogLevel,
+	type ClientSettingsV1,
+	defaultClientSettings,
+	type PersistedClientSettingsV1,
+} from "./core";
+export {
 	useAppCoreApiBaseUrl,
 	useAppCoreSelectedAuthSource,
 	useAppCoreSettings,
 	useAppCoreSettingsService,
 } from "./hooks";
 export {
+	APP_CORE_CLIENT_SETTINGS_STORAGE_KEY,
 	APP_CORE_SETTINGS_SERVICE,
 	type AppCoreSettingsInitializer,
-	type AppCoreSettingsInitializerFn,
-	createSettingsServiceInContext,
+	type AppCoreSettingsInitializer as AppCoreSettingsInitializerFn,
 	type ProvideSettingsOptions,
 	provideSettings,
 	provideSettingsService,
@@ -16,7 +23,6 @@ export {
 	SettingsService,
 } from "./service";
 export {
-	areAppCoreClientSettingsEqual,
 	emptyClientSettings,
 	isAppCoreClientSettingsConfigured,
 	normalizeAppCoreClientSettings,

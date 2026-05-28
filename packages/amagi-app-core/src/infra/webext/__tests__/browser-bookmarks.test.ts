@@ -1,5 +1,5 @@
-import type { LocalApplyOp } from "@ethaxon/amagi-sync-client";
 import { describe, expect, it } from "vitest";
+import type { LocalApplyOp } from "../../manual-sync";
 
 import {
 	applyBrowserTransfer,

@@ -24,17 +24,15 @@ export {
 	useAppCoreAuthSessions,
 	useAppCoreIsAuthenticated,
 	useAppCoreSelectedAuthSession,
+	useAppCoreSelectedAuthSessionReady,
 	useAppCoreUsableAuthorizationHeader,
 } from "./infra/auth";
 export {
 	APP_CORE_AUTH_CLIENT_FACTORY,
 	APP_CORE_AUTH_SERVICE,
-	APP_CORE_INITIAL_AUTH_SESSIONS,
 	type AppCoreAuthClientFactory,
-	type AppCoreAuthClientHandle,
 	AuthService,
 	type CreateAppCoreAuthClientOptions,
-	createAuthServiceInContext,
 	type ProvideAuthOptions,
 	provideAuth,
 	provideAuthService,
@@ -67,11 +65,6 @@ export {
 } from "./infra/dashboard-client";
 export {
 	APP_CORE_ENDPOINTS_SERVICE,
-	APP_CORE_FETCH,
-	type AppCoreEndpointsInitializer,
-	type AppCoreEndpointsInitializerFn,
-	createEndpointsServiceInContext,
-	type EndpointsInitializationRequest,
 	EndpointsService,
 	type EndpointsSnapshot,
 	type ProvideEndpointsOptions,
@@ -83,6 +76,28 @@ export {
 	useAppCoreEndpointsService,
 } from "./infra/endpoints";
 export {
+	APP_CORE_DEFAULT_AUTH_HTTP_INTERCEPTOR,
+	APP_CORE_HTTP_INTERCEPTOR,
+	APP_CORE_HTTP_SERVICE,
+	type CreateFetchHttpServiceOptions,
+	createDefaultAuthHttpInterceptor,
+	createFetchHttpService,
+	DEFAULT_AUTHENTICATED_API_PATH_PREFIXES,
+	type DefaultAuthenticatedApiPathPrefix,
+	type HttpInterceptor,
+	type HttpInterceptorNext,
+	type HttpRequestOptions,
+	type HttpResolvedRequest,
+	type HttpService,
+	normalizeHttpApiBaseUrl,
+	type ProvideDefaultAuthHttpInterceptorOptions,
+	type ProvideFetchHttpServiceOptions,
+	provideDefaultAuthHttpInterceptor,
+	provideFetchHttpService,
+	provideHttpInterceptor,
+	resolveHttpRequestTarget,
+} from "./infra/http";
+export {
 	APP_CORE_MANUAL_SYNC_CLIENT,
 	type AppCoreManualSyncClient,
 	type AppCoreManualSyncPreviewSummary,
@@ -90,11 +105,10 @@ export {
 	useOptionalAppCoreManualSyncClient,
 } from "./infra/manual-sync";
 export {
+	APP_CORE_CLIENT_SETTINGS_STORAGE_KEY,
 	APP_CORE_SETTINGS_SERVICE,
 	type AppCoreSettingsInitializer,
 	type AppCoreSettingsInitializerFn,
-	areAppCoreClientSettingsEqual,
-	createSettingsServiceInContext,
 	emptyClientSettings,
 	isAppCoreClientSettingsConfigured,
 	normalizeAppCoreClientSettings,
@@ -110,9 +124,11 @@ export {
 } from "./infra/settings";
 export {
 	APP_CORE_STORAGE_SERVICE,
+	createMemoryStorageArea,
+	createMemoryStorageService,
 	provideStorageService,
+	type StorageArea,
 	type StorageService,
-	type StorageValue,
 } from "./infra/storage";
 export {
 	createPeekableReplaySubject,

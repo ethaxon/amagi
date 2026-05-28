@@ -2,13 +2,7 @@
 	"files": [],
 	"references": [
 		{
-			"path": "./packages/amagi-sync-client/tsconfig.json"
-		},
-		{
 			"path": "./packages/amagi-app-core/tsconfig.json"
-		},
-		{
-			"path": "./packages/amagi-webext/tsconfig.json"
 		},
 		{
 			"path": "./tsconfig.scripts.json"

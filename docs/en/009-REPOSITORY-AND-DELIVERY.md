@@ -151,18 +151,58 @@ Integration testing conventions continue to use crate-local `tests/integration/m
 
 Non-rendering logic in Dashboard Web, Extension Web, and shared `packages/amagi-app-core` should converge into immutable domain services. React is responsible for UI rendering, local interaction, and component composition only; business state machines, output-local readiness decisions, host capability orchestration, API client derivation, and auth/session decisions must not live in the component tree or stacked provider/context layers.
 
+For hook count, local form control, state lifting, and `useEffect` discipline inside React code, see `010-FRONTEND-CODING.md`. The domain service rules answer which logic should not enter React; `010-FRONTEND-CODING.md` answers how the logic that remains in React should avoid overdesign.
+
 Domain service implementation constraints:
 
 - Dependencies are injected through `injection-js` tokens, with service internals using `x = inject(TOKEN)` to obtain them.
-- The host composition root creates the injector and binds environment, storage, history, fetch, browser capabilities, API client factories, and feature flags.
+- The host composition root creates the injector and binds environment, storage, history, browser capabilities, API client factories, and feature flags. HTTP capability is bound through a shared `HttpService` token; hosts should normally compose `provideFetchHttpService(...)` with multi interceptors, and authorization header injection should converge inside interceptors instead of being scattered across API clients or component-level `fetch` calls.
 - The service object itself is immutable. Domain-owned mutable state should primarily live in service-owned RxJS output/trigger/effect streams. Jotai atoms attached to the service object are React read bridges or local projection boundaries, not the domain source of truth.
-- Public APIs must be safe wrappers. Any `_internal`-tainted synchronous current-value escape hatch must stay inside private `_`-prefixed helpers. If a public write can race with async restore/seed work, it must wait on the concrete ready output it depends on instead of exposing unsafe operations directly.
+- Public APIs must be safe wrappers. Any synchronous current-value escape hatch built on `_internal` must stay inside private helpers and must not be exposed directly to external callers. If a private helper is itself such a synchronous escape hatch, or only a thin wrapper around it, mark that helper with a leading `_`; safe wrappers do not need to inherit the `_` prefix just because they depend on it internally.
+- If a public write can race with async restore/seed work, it must wait on the concrete ready output it depends on instead of exposing a not-yet-ready write entrypoint.
+- Private helpers may use synchronous peek as a fast path inside the encapsulation boundary, but their outward contract must still be explicit: return a ready value, wait for the corresponding ready output, or fail in a controlled way when the lifecycle ends.
 - `ready` is output-local / resource-local semantics, not a shared cross-domain lifecycle label. Each domain must document which output defines readiness for a given caller; for example, SettingsService readiness is the first `settings$` emission, while downstream callers that actually gate on `isAuthenticated$` must define readiness against that output instead.
-- Frontend domains with restore/start semantics must expose their own provider bundles and read their default seed source from a host-injected capability service such as `StorageService`; an initializer only overrides the seed source and does not become the domain flow itself.
+- Frontend domains with restore/start semantics must expose their own provider bundles and read their default seed source from a host-injected generic `StorageService`; each domain owns its storage keys, codecs, and restore rules on top of that raw capability. An initializer only overrides the seed source and does not become the domain flow itself.
 - Internal subscriptions in domain services must converge on the `DestroyRef` / `destroyRef$` lifecycle pattern; the host / injector only triggers destroy and must not keep spreading manual unsubscribe / dispose orchestration.
 - Calls made after app destruction are undefined behavior. Once the relevant async chains and subscriptions are already bounded by lifecycle operators such as `takeUntil(destroyed$)`, do not layer on redundant `isDestroyed()` / `disposed` defensive checks; if a post-destroy error contract is still needed, express it through the stream completion/cancellation boundary instead.
 - Shared services expose only a small set of high-frequency hooks. Other React UI obtains atoms from the service object and uses standard `useAtom` / `useAtomValue`.
 - TanStack Router guards, TanStack Query query clients, API client factories, extension background runtime, and other non-React contexts fetch domain services directly from the injector instead of using React-only context propagation paths.
+
+### 4.0.1 TypeScript object modeling: prefer `class` for rich object boundaries
+
+For TypeScript objects that match most of the following traits, default to a `class`. Do not split out an `interface` first and then return an object literal, and do not hide what is effectively a long-lived object behind `createXxx()`:
+
+- The object has explicit lifecycle semantics such as `ready`, `start`, `restore`, `dispose`, or `destroy`.
+- It owns private mutable state, `Subject` / `Observable` instances, caches, in-flight promises, or invariants shared across methods.
+- It exposes many methods, and those methods, fields, getters / setters, and static factories are strongly related.
+- The repository is very likely to keep a single implementation, so the supposed `interface` seam does not correspond to a real multi-implementation boundary.
+
+Recommended approach:
+
+- Use constructors, private fields, private methods, getters / setters, and static methods to express dependencies, encapsulation, and related creation paths.
+- Only extract a public `interface` when there is an actual second implementation, a cross-package boundary, a host adapter seam, or a stable test double contract that genuinely needs it.
+- Reserve `createXxx()` for pure factories, environment adapters, provider composition, or real multi-implementation boundaries; do not wrap a rich lifecycle object in `createXxx()` and return a bag of methods.
+- If an object has one common creation path, prefer direct `new Xxx(...)`. If it truly has multiple named creation paths, prefer static methods such as `Xxx.from...(...)` or `Xxx.create...(...)` instead of an extra top-level `createXxx()`.
+
+Exception cases:
+
+- Small immutable DTOs, pure utility modules, simple adapters with no private state, and genuine boundary protocols still fit function style or `interface` + object shapes.
+- Do not pre-extract an interface for "future flexibility". Only abstract when the second implementation already exists or the boundary itself must remain independently stable.
+
+### 4.0.2 Frontend equality comparison: prefer ids or full-value equality
+
+Frontend equality comparisons should default to three categories:
+
+- Entity equality: compare only stable ids, or the stable key that carries entity identity.
+- Ordinary value equality: when the semantics are "do these two value objects contain the same data", default to `isEqual` from `es-toolkit`.
+- Special custom equality: keep a named comparator only when the semantics are neither entity identity nor full-value equality.
+
+Engineering constraints:
+
+- Do not write `areXxxEqual()` helpers for ordinary value comparison and then manually compare fields; use `isEqual(left, right)` directly.
+- If a comparator is only a thin wrapper around `isEqual`, it usually should not exist; keep a named wrapper only when that equality semantics is itself a stable reusable domain concept.
+- Comparators used in `distinctUntilChanged(...)`, memoization, selector caches, and Jotai / RxJS bridges follow the same rule: decide whether the comparison is about entity identity, full value equality, or special semantics first.
+- Any logic that intentionally compares only a subset of fields must make that reason explicit and should stay local to the module that owns that semantics instead of spreading into generic utilities.
 
 `AmagiAuthService` is the standard frontend auth service, not a thick wrapper preserving the old `ClientRuntime` shape. Internally it must own the SecurityDept token-set registry, SecurityDept services, and host environment. The SecurityDept registry owns multi-client registration, callback resume, session truth, authorization headers, authenticated predicates, and related auth decision outputs. AmagiAuthService only owns Amagi API base URL, server meta, enabled sources, selected source, log level, host persistence, and UI projection.
 
@@ -232,7 +272,7 @@ Responsibilities:
 - In-transaction reuse of `packages/amagi-bookmarks`'s transaction-scoped mutation boundary
 - Keep `apps/api-server` as a thin app crate; sync business logic is not written in route handlers
 
-### 5.2 `packages/amagi-webext`
+### 5.2 `packages/amagi-app-core/src/infra/webext`
 
 Responsibilities:
 
@@ -243,14 +283,14 @@ Responsibilities:
 - Platform capability detection
 - Necessary Chrome/Firefox/Safari compatibility overrides
 
-The current Iter9 baseline completes the migration from the transitional implementation to a shared package:
+The current Iter9 baseline completes the migration from the transitional implementation to shared slices inside `packages/amagi-app-core`:
 
 - `src/browser-bookmarks.ts`
 - `src/browser-storage.ts`
 - `src/capabilities.ts`
 - Fake `browser`-driven Node tests
 
-Do not expand this back into three long-term maintained adapter packages for Chromium / Firefox / Safari; future browser differences should continue to converge inside `packages/amagi-webext` and WXT target configuration.
+Do not expand this back into three long-term maintained adapter packages for Chromium / Firefox / Safari; future browser differences should continue to converge inside `packages/amagi-app-core/src/infra/webext` and WXT target configuration.
 
 ### 5.3 Safari Degraded Adapter
 
@@ -354,15 +394,15 @@ Deliverables:
 
 Current Iter10 has advanced this phase to the following baseline:
 
-- `packages/amagi-sync-client` provides typed Sync API client, local tree normalization, diff baseline, apply plan baseline, manual sync orchestrator, and Node tests.
-- `packages/amagi-webext` provides the WebExtension bookmarks/storage adapter baseline, capability detection, and fake-browser tests.
+- `packages/amagi-app-core/src/infra/manual-sync` provides typed Sync API client, local tree normalization, diff baseline, apply plan baseline, manual sync orchestrator, and Node tests.
+- `packages/amagi-app-core/src/infra/webext` provides the WebExtension bookmarks/storage adapter baseline, capability detection, and fake-browser tests.
 - `apps/extension-web` now provides the WXT-based background/popup/options build output baseline, validated for Chrome MV3 build + real extension load smoke, Firefox build + manifest smoke, and Safari build + manifest smoke.
-- Mapping reconciliation for server-created local nodes is now completed by `amagi-sync-client` + `amagi-webext`.
+- Mapping reconciliation for server-created local nodes is now completed by the manual-sync + webext slices inside `app-core`.
 - `packages/amagi-app-core/src/infra/auth` now carries the platform-neutral auth core plus shared client-meta/session domain types; Dashboard/page uses the `/infra/auth/web` subpath, and WebExtension storage/auth helpers use the `/infra/auth/webext` subpath.
 - The old `ClientRuntime` / runtime-atoms layer is removed. `packages/amagi-app-core` now owns settings/endpoints/auth peer services directly, while hosts compose them through `createAppCoreHostProviders(...)`; service internals use `DestroyRef` as the only teardown model, and host shutdown should only trigger the app-core `DestroyRef` instead of rebuilding service-specific dispose chains or runtime-shaped bridge providers on the frontend main path.
 - `apps/dashboard-web` and `apps/extension-web` now mount the shared `AppCore` shell immediately and trigger `runAppInitializers()` asynchronously only to dispatch initial seeds; initializer failures surface as non-blocking host notices instead of restoring a fullscreen loading/bootstrap gate.
-- `SettingsService` now owns restore/save through internal request streams and has removed the old Idle/Ready resource-state layer; React settings consumers read `settings$` through a suspense-capable `atomWithObservable` bridge, and settings-specific readiness is simply the first `settings$` emission. `EndpointsService` derives saved endpoint snapshots from `settings$` while running reachability/server-meta refresh through its own internal refresh request queue; its bridge atoms keep explicit initial values because saved snapshot fallbacks remain meaningful during shell render. Hosts and provider initializers only seed domain restore/refresh triggers; they should not rebuild manual settings -> endpoints subscriptions or lifecycle teardown orchestration outside the services.
-- `AuthService` now follows the same model: settings/endpoints changes are consumed through internal RxJS subscriptions and synchronization request queues, while `ensureReady()` / `waitForSelectedSessionSynchronization()` and session commands such as `login()` / `logout()` dispatch into that internal runtime instead of exposing another manual startup chain. DestroyRef-driven teardown must reject pending synchronization or session-command work rather than leaving callers suspended. Auth-side readiness must also be keyed to concrete outputs such as `isAuthenticated$`, `selectedSession$`, or selected-source synchronization results rather than reusing SettingsService readiness semantics.
+- `SettingsService` now owns restore/save through internal request streams and has removed the old Idle/Ready resource-state layer; React settings consumers read `settings$` through a suspense-capable `atomWithObservable` bridge, and settings-specific readiness is simply the first `settings$` emission. `EndpointsService` no longer accepts separate endpoint initializer or refresh-on-initialize semantics; its current `snapshot$` is driven entirely by `settings.apiBaseUrl` changes plus explicit refresh/check/commit events, and `lastAvailableSnapshot$` is only the stable available view derived from `snapshot$` via `scan(...)`. Its bridge atoms keep explicit initial values because saved snapshot fallbacks remain meaningful during shell render. Hosts and provider initializers only seed domain restore inputs; they should not rebuild manual settings -> endpoints subscriptions, inject snapshots manually, or recreate lifecycle teardown orchestration outside the services. The shared `HttpService` now owns one-time resolution of relative URLs against `apiBaseUrl` and passes the resolved request context to interceptors; dashboard and extension host API clients only pass relative paths, `apiBaseUrl`, and business headers, and no longer decide on their own when to append authorization headers.
+- `AuthService` now uses a stream-native structure: selectors derived from `settings$` (`enabledAuthSources`, `selectedAuthSource`, `apiBaseUrl`) combine with `endpoints.lastAvailableSnapshot$` to drive the source-handle resource stream, the selected-handle decision flow, and read-only outputs such as `selectedSession$`, `usableAuthorizationHeader$`, and `isAuthenticated$`. SecurityDept client `snapshot$` / authorization-header outputs are the session truth; amagi only layers per-source `idle` / `synchronizing` / `ready` / `authenticating` / `error` overlays and UI projection on top. `ensureReady()` / `waitForSelectedSessionSynchronization()` / `login()` / `logout()` are thin wrappers over internal command streams, and DestroyRef-driven teardown must still reject pending synchronization or session-command work. Auth-side readiness must likewise be keyed to concrete outputs rather than borrowing SettingsService readiness semantics.
 - Route-level waiting is now limited to protected subtrees that actually need an auth decision. `/welcome` no longer uses a `beforeLoad` bootstrap barrier and instead redirects reactively inside the component, while protected guards must send unconfigured clients straight to `/client-settings` without waiting for auth synchronization first.
 
 Current gaps:
@@ -763,7 +803,7 @@ Additional constraints:
 Additional constraints:
 
 - Support selecting a source subtree and target location from Firefox / Chrome native bookmark trees, then running overwrite import, overwrite export, merge import, or merge export.
-- The Iter17 MVP is implemented: `packages/amagi-sync-client` provides neutral transfer tree, Netscape HTML parse/serialize, selector/exclusion/dedupe helpers; `packages/amagi-webext` provides Chrome / Firefox root/folder discovery, selected subtree load, and browser target preview/apply; `apps/extension-web` options wires the two-direction native transfer UI.
+- The Iter17 MVP is implemented: `packages/amagi-app-core/src/infra/manual-sync` provides neutral transfer tree, Netscape HTML parse/serialize, selector/exclusion/dedupe helpers; `packages/amagi-app-core/src/infra/webext` provides Chrome / Firefox root/folder discovery, selected subtree load, and browser target preview/apply; `apps/extension-web` options wires the two-direction native transfer UI.
 - Required common use cases:
   - Firefox "Bookmarks Toolbar" -> a specific amagi location -> Chrome "Bookmarks Toolbar"
   - Firefox "Bookmarks Toolbar" -> a specific amagi location -> Firefox "Mobile Bookmarks"

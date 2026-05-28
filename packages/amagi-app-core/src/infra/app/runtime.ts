@@ -1,10 +1,4 @@
-import type { ConnectionStatus } from "../auth/client-meta";
-
-export function hasUsableAuthorizationHeader(
-	header: string | null | undefined,
-): boolean {
-	return typeof header === "string" && header.trim().length > 0;
-}
+import type { ConnectionStatus } from "../endpoints/core";
 
 export function connectionStatusLabel(status: ConnectionStatus): string {
 	switch (status) {

@@ -33,5 +33,4 @@ export {
 export {
 	connectionStatusLabel,
 	connectionStatusTone,
-	hasUsableAuthorizationHeader,
 } from "./runtime";
