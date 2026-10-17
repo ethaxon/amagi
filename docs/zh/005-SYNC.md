@@ -7,7 +7,7 @@
 
 相关文档：
 
-- 架构：`001-ARCHITECTURE.md`
+- 架构：`000-OVERVIEW.md`
 - 领域模型：`002-DOMAIN-MODEL.md`
 - API：`004-API.md`
 - 浏览器适配：`006-BROWSER-ADAPTERS.md`
@@ -78,7 +78,7 @@
 - target selectors
 - include/exclude/readonly rules
 
-当前 Iter11 baseline 额外约束：
+额外约束：
 
 - Dashboard 管理 API 保证每个 user 至少存在一个 enabled manual profile
 - sync session 中返回的 `selectedProfile` / `availableProfiles` 继续来自云端 profile 配置，而不是浏览器本地状态
@@ -95,12 +95,12 @@
 ### 4.2 Scheduled
 
 按固定周期执行扫描与同步。
-适合桌面端，但当前只保留领域位点；Iter11 UI/API 不允许创建该 mode。
+适合桌面端，但当前只保留领域位点；UI/API 不允许创建该 mode。
 
 ### 4.3 Auto
 
 近实时自动同步。
-不推荐首阶段默认启用；Iter11 UI/API 不允许创建该 mode。
+不推荐首阶段默认启用；UI/API 不允许创建该 mode。
 
 ---
 
@@ -140,7 +140,7 @@
   - folder path
   - tag
 
-当前 Iter11 dashboard 管理 API 中，JSON 字段使用 camelCase，例如 `matcherType` / `matcherValue`；但 matcher 的 canonical value 仍然使用：
+dashboard 管理 API 中，JSON 字段使用 camelCase，例如 `matcherType` / `matcherValue`；但 matcher 的 canonical value 仍然使用：
 
 - `library_kind`
 - `folder_id`
@@ -168,7 +168,7 @@
 - normal library 默认 include
 - vault library 默认 exclude
 
-当前 Iter11 `ensure_default_profile()` 还会保证默认 profile 至少包含两条规则：
+`ensure_default_profile()` 还会保证默认 profile 至少包含两条规则：
 
 - include `library_kind:normal`
 - exclude `library_kind:vault`
@@ -195,7 +195,7 @@
 - delete
 - restore
 
-当前 Iter7 已实现服务端 sync backend baseline：
+服务端维护以下同步数据：
 
 - `POST /api/v1/sync/clients/register`
 - `POST /api/v1/sync/session/start`
@@ -291,7 +291,7 @@ apply 应以 preview 结果为基础，不应在客户端自行重算后偷偷�
 若 preview 过期，应要求重新 preview。
 同一个已 `applied` preview 必须可幂等回放，不得重复创建节点、revision 或 mapping。
 
-当前 Iter8 client baseline：
+client baseline：
 
 - `packages/amagi-app-core/src/infra/manual-sync` 提供 `runManualSync()`，顺序固定为 register -> session -> feed -> preview -> confirm -> apply -> local apply -> ack。
 - 若 preview 有 conflict，则保存 pending preview 并返回 `needs-user-resolution`，不会 apply、不会 ack。
@@ -307,7 +307,7 @@ apply 应以 preview 结果为基础，不应在客户端自行重算后偷偷�
 
 ### 9.4 指定子树手动同步模式
 
-Iter15 之后的 sync 主线先补普通书签同步，不接入加密 vault。
+子树传输面向普通库，不包含加密 vault。
 
 源与目标都必须显式选择，不允许隐式全树同步：
 
@@ -553,14 +553,6 @@ revision feed 应以 `(library_id, logical_clock)` 为主索引。
 - scheduled sync
 - event listeners
 - richer diff UI
-
----
-
-## 18. 与其他文档关系
-
-- API 形状：`004-API.md`
-- 浏览器平台实现：`006-BROWSER-ADAPTERS.md`
-- 安全边界：`008-SECURITY.md`
 
 ---
 

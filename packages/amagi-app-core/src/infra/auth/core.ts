@@ -1,10 +1,7 @@
-import {
-	createInMemoryRecordStore,
-	type RecordStore,
-} from "@securitydept/client";
+import type { StorageTrait } from "@securitydept/client";
 import type { StorageArea } from "../storage/service";
 
-export type { RecordStore } from "@securitydept/client";
+export type { StorageTrait } from "@securitydept/client";
 
 export const AmagiAuthHost = {
 	Dashboard: "dashboard",
@@ -22,10 +19,6 @@ export interface AmagiAuthRoutePaths {
 	refreshPath: string;
 	metadataRedeemPath: string;
 	userInfoPath: string;
-}
-
-export interface CreateMemoryRecordStoreOptions {
-	prefix?: string;
 }
 
 export interface CreateStorageAreaRecordStoreOptions {
@@ -46,33 +39,9 @@ export function createAmagiAuthRoutePaths(options: {
 	};
 }
 
-export function createMemoryRecordStore(
-	options: CreateMemoryRecordStoreOptions = {},
-): RecordStore {
-	if (!options.prefix) {
-		return createInMemoryRecordStore();
-	}
-
-	const delegate = createInMemoryRecordStore();
-	return {
-		get(key) {
-			return delegate.get(options.prefix + key);
-		},
-		set(key, value) {
-			return delegate.set(options.prefix + key, value);
-		},
-		take(key) {
-			return delegate.take?.(options.prefix + key) ?? Promise.resolve(null);
-		},
-		remove(key) {
-			return delegate.remove(options.prefix + key);
-		},
-	};
-}
-
 export function createStorageAreaRecordStore(
 	options: CreateStorageAreaRecordStoreOptions,
-): RecordStore {
+): StorageTrait {
 	const { prefix = "", storageArea } = options;
 	return {
 		async get(key) {

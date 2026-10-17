@@ -1,12 +1,12 @@
 import { browser } from "wxt/browser";
 
-import { createBackgroundRuntime } from "../src/extension/runtime";
+import { createBackgroundController } from "../src/extension/background";
 
 export default defineBackground(() => {
-	const runtime = createBackgroundRuntime({ browser });
+	const controller = createBackgroundController({ browser });
 	browser.runtime.onMessage.addListener(
 		(message: unknown, _sender, sendResponse: (response: unknown) => void) => {
-			void runtime
+			void controller
 				.handleMessage(message)
 				.then((response) => sendResponse(response))
 				.catch((error: unknown) => {

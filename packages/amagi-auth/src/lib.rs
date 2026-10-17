@@ -24,7 +24,7 @@ mod tests {
     use amagi_config::ApiServerConfig;
     use amagi_db::DatabaseService;
     use amagi_securitydept::{
-        AuthRuntime, BackendOidcModeMetadataRedemptionRequest, BackendOidcModeUserInfoRequest,
+        AuthGateway, BackendOidcModeMetadataRedemptionRequest, BackendOidcModeUserInfoRequest,
     };
     use serde_json::json;
     use uuid::Uuid;
@@ -138,7 +138,7 @@ mod tests {
         let audit = AuthAuditWriter::capturing_previews();
         let service = AuthFacadeService::with_audit_writer(
             std::sync::Arc::new(config.clone()),
-            AuthRuntime::from_api_config(&config),
+            AuthGateway::from_api_config(&config),
             DatabaseService::default(),
             audit.clone(),
         );
@@ -152,7 +152,7 @@ mod tests {
                 None,
             )
             .await
-            .expect_err("missing access token should fail before runtime call");
+            .expect_err("missing access token should fail before gateway call");
 
         assert!(matches!(error, AuthError::MissingAccessToken));
 
@@ -178,13 +178,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn metadata_redeem_runtime_error_emits_failed_preview() {
+    async fn metadata_redeem_gateway_error_emits_failed_preview() {
         let mut config = sample_config(None);
         config.external_base_url = "not-a-valid-url".to_owned();
         let audit = AuthAuditWriter::capturing_previews();
         let service = AuthFacadeService::with_audit_writer(
             std::sync::Arc::new(config.clone()),
-            AuthRuntime::from_api_config(&config),
+            AuthGateway::from_api_config(&config),
             DatabaseService::default(),
             audit.clone(),
         );
@@ -198,7 +198,7 @@ mod tests {
                 .expect("metadata redemption request parses"),
             )
             .await
-            .expect_err("resolver/runtime error should surface as auth error");
+            .expect_err("resolver/gateway error should surface as auth error");
 
         assert!(matches!(error, AuthError::SecurityDept { .. }));
 
@@ -207,7 +207,7 @@ mod tests {
             .expect("capturing audit writer stores previews");
         let preview = previews
             .last()
-            .expect("runtime error should emit metadata redeem failed preview");
+            .expect("gateway error should emit metadata redeem failed preview");
 
         assert_eq!(preview.outcome, AuditWriteOutcome::SkippedNoOwnerContext);
         assert_eq!(
@@ -231,7 +231,7 @@ mod tests {
         let config = sample_config(None);
         let service = AuthFacadeService::new(
             std::sync::Arc::new(config.clone()),
-            AuthRuntime::from_api_config(&config),
+            AuthGateway::from_api_config(&config),
             DatabaseService::default(),
         );
 

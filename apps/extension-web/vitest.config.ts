@@ -1,10 +1,11 @@
+import solid from "@solidjs/vite-plugin";
 import { defineConfig } from "vitest/config";
 import { WxtVitest } from "wxt/testing/vitest-plugin";
 
 export default defineConfig({
-	plugins: [WxtVitest()],
+	plugins: [solid(), WxtVitest()],
 	resolve: {
-		conditions: ["monorepo-tsc"],
+		conditions: ["monorepo-tsc", "development", "browser"],
 	},
 	test: {
 		environment: "node",

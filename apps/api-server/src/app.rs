@@ -4,7 +4,7 @@ use amagi_auth::AuthFacadeService;
 use amagi_bookmarks::BookmarkService;
 use amagi_config::ApiServerConfig;
 use amagi_db::DatabaseService;
-use amagi_securitydept::AuthRuntime;
+use amagi_securitydept::AuthGateway;
 use amagi_sync::SyncService;
 use axum::Router;
 use tower_http::cors::CorsLayer;
@@ -16,7 +16,7 @@ use crate::http::routes;
 #[derive(Debug, Clone)]
 pub struct AppState {
     pub config: Arc<ApiServerConfig>,
-    pub auth: AuthRuntime,
+    pub auth: AuthGateway,
     pub auth_facade: AuthFacadeService,
     pub bookmarks: BookmarkService,
     pub database: DatabaseService,
@@ -33,7 +33,7 @@ pub enum DashboardPrincipalOverride {
 }
 
 pub async fn build_state(config: ApiServerConfig) -> AppState {
-    let auth = AuthRuntime::from_api_config(&config);
+    let auth = AuthGateway::from_api_config(&config);
     let database = DatabaseService::initialize(&config.database).await;
     let config = Arc::new(config);
     let auth_facade = AuthFacadeService::new(Arc::clone(&config), auth.clone(), database.clone());

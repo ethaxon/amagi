@@ -1,5 +1,5 @@
 import { RoutePlaceholder } from "@ethaxon/amagi-app-core/components/layout/route-placeholder";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/solid-router";
 
 export const Route = createFileRoute("/_app/devices")({
 	component: DevicesRoute,

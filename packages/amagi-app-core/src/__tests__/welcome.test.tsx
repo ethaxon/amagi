@@ -1,37 +1,30 @@
 // @vitest-environment happy-dom
 
-import { cleanup, render, screen } from "@testing-library/react";
-import type { AnchorHTMLAttributes, ReactNode } from "react";
-import { Suspense } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-	AppCoreInjectorProvider,
-	createAppCoreInjector,
-	runAppInitializers,
-} from "../infra/app";
-import { APP_CORE_AUTH_SERVICE, type AuthService } from "../infra/auth/service";
+import { cleanup, render, screen } from "@solidjs/testing-library";
+import type { JSX } from "@solidjs/web";
+import { Loading, omit } from "solid-js";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { AppServicesProvider, createAppContainer } from "../infra/app";
 import { ConnectionStatus } from "../infra/endpoints";
 import { defaultClientSettings } from "../infra/settings";
 import { resolveWelcomeState, WelcomeRouteComponent } from "../routes/welcome";
-import { createTestHostProviders, createTestSnapshot } from "./host-fixtures";
+import { createTestSnapshot, testHostOptions } from "./host-fixtures";
 
-type MockLinkProps = AnchorHTMLAttributes<HTMLAnchorElement> & {
-	children?: ReactNode;
+type MockLinkProps = JSX.AnchorHTMLAttributes<HTMLAnchorElement> & {
+	children?: JSX.Element;
 	to: string;
 };
 
-vi.mock("@tanstack/react-router", async () => {
-	const react = await import("react");
-
-	return {
-		createFileRoute: () => () => ({}),
-		Link: ({ children, to, ...props }: MockLinkProps) =>
-			react.createElement("a", { ...props, href: to }, children),
-		Navigate: ({ to }: { to: string }) =>
-			react.createElement("div", { "data-navigate-to": to }),
-		redirect: (input: unknown) => input,
-	};
-});
+vi.mock("@tanstack/solid-router", () => ({
+	createFileRoute: () => () => ({}),
+	Link: (props: MockLinkProps) => (
+		<a {...omit(props, "to", "children")} href={props.to}>
+			{props.children}
+		</a>
+	),
+	Navigate: (props: { to: string }) => <div data-navigate-to={props.to} />,
+	redirect: (input: unknown) => input,
+}));
 
 afterEach(() => {
 	cleanup();
@@ -40,20 +33,19 @@ afterEach(() => {
 async function renderWelcome(
 	snap: ReturnType<typeof createTestSnapshot>,
 ): Promise<void> {
-	const injector = createAppCoreInjector({
-		hostProviders: createTestHostProviders({ snapshot: snap }),
+	const appContainer = createAppContainer({
+		...testHostOptions({ snapshot: snap }),
 	});
-	await runAppInitializers(injector);
-	await (
-		injector.get(APP_CORE_AUTH_SERVICE) as AuthService
-	).whenAuthenticatedReady();
-	render(
-		<Suspense fallback={<div>Loading welcome route</div>}>
-			<AppCoreInjectorProvider injector={injector}>
+	onTestFinished(() => appContainer.dispose());
+	const services = await appContainer.ready;
+	await services.auth.whenAuthenticatedReady();
+	render(() => (
+		<Loading fallback={<div>Loading welcome route</div>}>
+			<AppServicesProvider services={services}>
 				<WelcomeRouteComponent />
-			</AppCoreInjectorProvider>
-		</Suspense>,
-	);
+			</AppServicesProvider>
+		</Loading>
+	));
 }
 
 describe("resolveWelcomeState", () => {

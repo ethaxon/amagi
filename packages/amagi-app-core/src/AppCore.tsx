@@ -2,23 +2,23 @@ import {
 	createRouter,
 	type RouterHistory,
 	RouterProvider,
-} from "@tanstack/react-router";
-import type { Injector } from "injection-js";
-import { Suspense, useEffect, useMemo } from "react";
+} from "@tanstack/solid-router";
+import { Loading, untrack } from "solid-js";
 import { AppNotFoundComponent } from "./components/layout/app-not-found";
-import { AppCoreInjectorProvider, disposeAppCoreInjector } from "./infra/app";
+import type { AppServices } from "./infra/app";
+import { AppServicesProvider } from "./infra/app";
 import { routeTree } from "./routeTree.gen";
 
 type AppCoreRouterHistory = RouterHistory;
 
 export interface CreateAppCoreRouterOptions {
-	injector: Injector;
+	services: AppServices;
 	history?: AppCoreRouterHistory;
 }
 
 function createAppCoreRouter({
 	history,
-	injector,
+	services,
 }: CreateAppCoreRouterOptions) {
 	return createRouter({
 		routeTree,
@@ -29,58 +29,54 @@ function createAppCoreRouter({
 		defaultNotFoundComponent: AppNotFoundComponent,
 		notFoundMode: "root",
 		context: {
-			injector,
+			services,
 		},
 	});
 }
 
 // Register the router instance for type safety
-declare module "@tanstack/react-router" {
+declare module "@tanstack/solid-router" {
 	interface Register {
 		router: ReturnType<typeof createAppCoreRouter>;
 	}
 }
 
 export interface AppCoreOptions {
-	injector: Injector;
+	services: AppServices;
 	history?: AppCoreRouterHistory;
 }
 
-export function AppCore({ history, injector }: AppCoreOptions) {
-	const router = useMemo(
-		() => createAppCoreRouter({ history, injector }),
-		[history, injector],
+export function AppCore(props: AppCoreOptions) {
+	const router = untrack(() =>
+		createAppCoreRouter({
+			history: props.history,
+			services: props.services,
+		}),
 	);
 
-	useEffect(() => {
-		return () => {
-			disposeAppCoreInjector(injector);
-		};
-	}, [injector]);
-
 	return (
-		<AppCoreInjectorProvider injector={injector}>
-			<Suspense fallback={<AppCoreLoadingFallback />}>
+		<AppServicesProvider services={props.services}>
+			<Loading fallback={<AppCoreLoadingFallback />}>
 				<RouterProvider router={router} />
-			</Suspense>
-		</AppCoreInjectorProvider>
+			</Loading>
+		</AppServicesProvider>
 	);
 }
 
 function AppCoreLoadingFallback() {
 	return (
-		<div className="min-h-dvh bg-background px-4 py-6 text-foreground sm:px-6 lg:px-8">
-			<div className="mx-auto flex w-full max-w-4xl flex-col gap-3 rounded-2xl border border-border/70 bg-card/80 p-6 shadow-sm">
-				<p className="font-medium text-[0.72rem] tracking-[0.24em] text-primary uppercase">
-					Amagi
-				</p>
-				<h1 className="font-heading text-xl tracking-tight">
-					Loading workspace
-				</h1>
-				<p className="text-muted-foreground text-sm">
-					Waiting for client settings, endpoint state, and auth runtime to
-					settle.
-				</p>
+		<div class="min-h-dvh bg-base-200 px-4 py-6 text-base-content sm:px-6 lg:px-8">
+			<div class="card mx-auto w-full max-w-4xl border border-base-300 bg-base-100 shadow-sm">
+				<div class="card-body gap-3">
+					<p class="font-medium text-[0.72rem] tracking-[0.24em] text-primary uppercase">
+						Amagi
+					</p>
+					<h1 class="card-title text-xl tracking-tight">Loading workspace</h1>
+					<p class="text-base-content/70 text-sm">
+						Waiting for client settings, endpoint state, and auth session to
+						settle.
+					</p>
+				</div>
 			</div>
 		</div>
 	);

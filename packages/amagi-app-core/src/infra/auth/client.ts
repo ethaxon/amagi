@@ -1,72 +1,65 @@
 import {
-	type BootstrapBackendOidcModeClientOptions,
-	bootstrapBackendOidcModeClient,
-	buildAuthorizeUrlReturningToCurrent,
-	type CreateBackendOidcModeBrowserClientOptions,
-	createBackendOidcModeBrowserClient,
-	createBackendOidcModeCallbackFragmentStore,
-} from "@securitydept/token-set-context-client/backend-oidc-mode/web";
-import type { AuthSnapshot } from "@securitydept/token-set-context-client/orchestration";
-import { isEqual } from "es-toolkit";
+	createFoundationEnvironment,
+	type FoundationEnvironment,
+	ResourceStatus,
+	type StorageTrait,
+	SYMBOL_DISPOSE,
+} from "@securitydept/client";
+import { createEnvironmentForNativeWeb } from "@securitydept/client/web";
+import { BackendOidcModeClient } from "@securitydept/token-set-context-client/backend-oidc-mode";
 import {
-	BehaviorSubject,
-	combineLatest,
-	distinctUntilChanged,
-	map,
-	type Observable,
-	of,
-	shareReplay,
-} from "rxjs";
-import type { EndpointsSnapshot } from "../endpoints/service";
-import { createFetchHttpService, type HttpService } from "../http/service";
+	TokenSetClientInitializationMode,
+	type TokenSetClientRegistryEntry,
+	TokenSetRequirementKind,
+} from "@securitydept/token-set-context-client/registry";
+import { BehaviorSubject, distinctUntilChanged, filter, from, map } from "rxjs";
+import type { HttpService } from "../http/service";
+import { normalizeSettingsApiBaseUrl } from "../settings/core";
 import {
 	type AmagiAuthHost,
-	AmagiAuthHost as AmagiAuthHostDomain,
-	type AmagiAuthRoutePaths,
 	createAmagiAuthRoutePaths,
-	normalizeBaseUrl,
 	normalizeOidcSource,
-	type RecordStore,
 	tryParseJson,
 } from "./core";
-import type { AuthSourceSessionView } from "./session";
-import {
-	AuthSourceRuntimePhase,
-	type AuthSourceRuntimeState,
-	createIdleRuntimeState,
-	deriveSessionView,
-	signalToObservable,
-} from "./utils";
 
 export interface CreateAmagiAuthClientOptions {
 	baseUrl: string;
 	oidcSource?: string;
-	host?: AmagiAuthHost;
+	host: AmagiAuthHost;
+	environment: FoundationEnvironment;
 	defaultPostAuthRedirectUri?: string;
-	persistentStore?: RecordStore;
-	sessionStore?: RecordStore;
-	persistentStateKey?: string;
-	transport?: CreateBackendOidcModeBrowserClientOptions["transport"];
-	fetchTransport?: CreateBackendOidcModeBrowserClientOptions["fetchTransport"];
-	scheduler?: CreateBackendOidcModeBrowserClientOptions["scheduler"];
-	clock?: CreateBackendOidcModeBrowserClientOptions["clock"];
-	logger?: CreateBackendOidcModeBrowserClientOptions["logger"];
-	traceSink?: CreateBackendOidcModeBrowserClientOptions["traceSink"];
-	resumeReconciliation?: CreateBackendOidcModeBrowserClientOptions["resumeReconciliation"];
-	resumeReconciliationOptions?: CreateBackendOidcModeBrowserClientOptions["resumeReconciliationOptions"];
-	httpService?: HttpService;
-	endpointSnapshot$?: Observable<EndpointsSnapshot | null>;
+	httpService: HttpService;
 }
 
-export interface EnsureAmagiAuthReadyOptions {
-	location?: BootstrapBackendOidcModeClientOptions["location"];
-	history?: BootstrapBackendOidcModeClientOptions["history"];
+export function createAmagiAuthEnvironment(capabilities: {
+	persistentStorage: StorageTrait;
+	sessionStorage: StorageTrait;
+}): FoundationEnvironment {
+	return typeof window === "undefined"
+		? createFoundationEnvironment(capabilities)
+		: createEnvironmentForNativeWeb(capabilities);
+}
+
+export type AmagiAuthClientEntry = TokenSetClientRegistryEntry<AmagiAuthClient>;
+
+export function createAmagiAuthClientEntry(
+	options: CreateAmagiAuthClientOptions,
+): AmagiAuthClientEntry {
+	const source = normalizeOidcSource(options.oidcSource);
+	return {
+		meta: {
+			clientKey: source,
+			initialization: TokenSetClientInitializationMode.Lazy,
+			requirementKind: TokenSetRequirementKind.BackendOidc,
+			callbackUrl: options.defaultPostAuthRedirectUri,
+			urlPatterns: [],
+		},
+		clientFactory: () => new AmagiAuthClient(options),
+	};
 }
 
 export interface LoginToAmagiOptions {
 	postAuthRedirectUri?: string;
-	location?: Pick<Location, "href">;
-	navigate?: (url: string) => void;
 }
 
 export interface LoadAmagiBoundUserInfoOptions {
@@ -80,193 +73,189 @@ export interface AmagiBoundUserInfoResponse {
 }
 
 export class AmagiAuthClient {
-	readonly source: string;
-	readonly baseUrl: string;
-	readonly oidcSource: string;
-	readonly paths: AmagiAuthRoutePaths;
-	readonly snapshot$: Observable<AuthSnapshot | null>;
-	readonly authorizationHeader$: Observable<string | null>;
-	readonly runtimeState$: Observable<AuthSourceRuntimeState>;
-	readonly session$: Observable<AuthSourceSessionView>;
-	readonly isAuthenticated$: Observable<boolean>;
+	readonly source;
+	readonly baseUrl;
+	readonly paths;
+	readonly authEvents;
+	readonly snapshot$;
+	readonly authorizationHeader$;
+	readonly isAuthenticated$;
+	readonly syncSettled$;
+	readonly syncInFlight$;
+	readonly lastSyncError$;
+	private readonly loginPending = new BehaviorSubject(false);
+	readonly loginInFlight$ = this.loginPending.asObservable();
+	private readonly client: BackendOidcModeClient;
+	private binding?: { header: string; ready: Promise<void> };
 
-	private readonly callbackFragmentStore;
-	private readonly browserClient;
-	private readonly httpService: HttpService;
-	private readonly endpointSnapshot$: Observable<EndpointsSnapshot | null>;
-	private readonly defaultPostAuthRedirectUri?: string;
-	private readonly runtimeStateSubject =
-		new BehaviorSubject<AuthSourceRuntimeState>(createIdleRuntimeState());
-	private ensureReadyPromise: Promise<AuthSnapshot | null> | null = null;
-
-	constructor(options: CreateAmagiAuthClientOptions) {
-		this.baseUrl = normalizeBaseUrl(options.baseUrl);
-		this.oidcSource = normalizeOidcSource(options.oidcSource);
-		this.source = this.oidcSource;
-		this.paths = createAmagiAuthRoutePaths({ oidcSource: this.oidcSource });
-		this.defaultPostAuthRedirectUri = options.defaultPostAuthRedirectUri;
-		this.endpointSnapshot$ = options.endpointSnapshot$ ?? of(null);
-		this.httpService = options.httpService ?? createFetchHttpService();
-
-		const host = options.host ?? AmagiAuthHostDomain.Dashboard;
-		const persistentStateKey =
-			options.persistentStateKey ??
-			buildPersistentStateKey({
+	constructor(private readonly options: CreateAmagiAuthClientOptions) {
+		this.source = normalizeOidcSource(options.oidcSource);
+		this.baseUrl = normalizeSettingsApiBaseUrl(options.baseUrl);
+		this.paths = createAmagiAuthRoutePaths({ oidcSource: this.source });
+		this.client = BackendOidcModeClient.fromEnvironmentConfig({
+			environment: options.environment,
+			callbackRoutingKey: this.source,
+			config: {
 				baseUrl: this.baseUrl,
-				host,
-				oidcSource: this.oidcSource,
-			});
-		const callbackFragmentKey = `${persistentStateKey}:callback-fragment`;
-
-		this.callbackFragmentStore = createBackendOidcModeCallbackFragmentStore({
-			sessionStore: options.sessionStore,
-			key: callbackFragmentKey,
+				...this.paths,
+				defaultPostAuthRedirectUri: options.defaultPostAuthRedirectUri,
+				persistence: {
+					key: `amagi.auth:${options.host}:${this.source}:${this.baseUrl}`,
+				},
+			},
 		});
-		this.browserClient = createBackendOidcModeBrowserClient({
-			baseUrl: this.baseUrl,
-			defaultPostAuthRedirectUri: this.defaultPostAuthRedirectUri,
-			persistentStateKey,
-			loginPath: this.paths.loginPath,
-			refreshPath: this.paths.refreshPath,
-			metadataRedeemPath: this.paths.metadataRedeemPath,
-			userInfoPath: this.paths.userInfoPath,
-			persistentStore: options.persistentStore,
-			sessionStore: options.sessionStore,
-			transport: options.transport,
-			fetchTransport: options.fetchTransport,
-			scheduler: options.scheduler,
-			clock: options.clock,
-			logger: options.logger,
-			traceSink: options.traceSink,
-			resumeReconciliation: options.resumeReconciliation,
-			resumeReconciliationOptions: options.resumeReconciliationOptions,
-		});
-
-		this.snapshot$ = signalToObservable(this.browserClient.state).pipe(
-			distinctUntilChanged(),
-			shareReplay({ bufferSize: 1, refCount: true }),
-		);
-		this.authorizationHeader$ = this.snapshot$.pipe(
-			map(formatAuthorizationHeader),
-			distinctUntilChanged(),
-			shareReplay({ bufferSize: 1, refCount: true }),
-		);
-		this.runtimeState$ = this.runtimeStateSubject.asObservable().pipe(
-			distinctUntilChanged((left, right) => isEqual(left, right)),
-			shareReplay({ bufferSize: 1, refCount: true }),
-		);
-		this.session$ = combineLatest([
-			this.snapshot$,
-			this.authorizationHeader$,
-			this.runtimeState$,
-			this.endpointSnapshot$,
-		]).pipe(
-			map(([snapshot, authorizationHeader, runtimeState, endpointSnapshot]) =>
-				deriveSessionView({
-					source: this.source,
-					endpointSnapshot,
-					handleState: {
-						source: this.source,
-						snapshot,
-						authorizationHeader,
-					},
-					runtimeState,
-				}),
+		this.authEvents = this.client.authEvents;
+		const state$ = from(this.client.authSnapshot);
+		this.snapshot$ = state$.pipe(
+			map((s) =>
+				s.status === ResourceStatus.Resolved ||
+				s.status === ResourceStatus.Reloading
+					? s.value
+					: null,
 			),
-			distinctUntilChanged((left, right) => isEqual(left, right)),
-			shareReplay({ bufferSize: 1, refCount: true }),
-		);
-		this.isAuthenticated$ = this.snapshot$.pipe(
-			map((snapshot) => snapshot !== null),
 			distinctUntilChanged(),
-			shareReplay({ bufferSize: 1, refCount: true }),
+		);
+		this.authorizationHeader$ = from(this.client.authorizationHeaderValue).pipe(
+			filter(
+				(s) =>
+					s.status !== ResourceStatus.Idle &&
+					s.status !== ResourceStatus.Loading,
+			),
+			map((s) =>
+				s.status === ResourceStatus.Resolved ||
+				s.status === ResourceStatus.Reloading
+					? (s.value ?? null)
+					: null,
+			),
+			distinctUntilChanged(),
+		);
+		this.isAuthenticated$ = from(this.client.isAuthenticated).pipe(
+			filter(
+				(s) =>
+					s.status !== ResourceStatus.Idle &&
+					s.status !== ResourceStatus.Loading,
+			),
+			map(
+				(s) =>
+					(s.status === ResourceStatus.Resolved ||
+						s.status === ResourceStatus.Reloading) &&
+					s.value,
+			),
+			distinctUntilChanged(),
+		);
+		this.syncSettled$ = state$.pipe(
+			map(
+				(s) =>
+					s.status !== ResourceStatus.Idle &&
+					s.status !== ResourceStatus.Loading,
+			),
+			distinctUntilChanged(),
+		);
+		this.syncInFlight$ = from(this.client.authResource.isLoading);
+		this.lastSyncError$ = from(this.client.authResource.error).pipe(
+			map((error) =>
+				error == null
+					? null
+					: error instanceof Error
+						? error.message
+						: String(error),
+			),
+			distinctUntilChanged(),
 		);
 	}
 
-	async ensureReady(
-		options: EnsureAmagiAuthReadyOptions = {},
-	): Promise<AuthSnapshot | null> {
-		if (this.ensureReadyPromise) {
-			return this.ensureReadyPromise;
+	async ensureReady() {
+		await this.client.start();
+		return this.client.authResource.whenValue();
+	}
+
+	async ensureAuthorizationHeader() {
+		await this.ensureReady();
+		return (await this.client.authorizationHeaderValue.whenValue()) ?? null;
+	}
+
+	async ensureBoundAuthorizationHeader(): Promise<string | null> {
+		const header = await this.ensureAuthorizationHeader();
+		if (!header) return null;
+		if (this.binding?.header !== header) {
+			const ready = this.loadBoundUserInfo().then(({ principalResolution }) => {
+				if (
+					typeof principalResolution !== "object" ||
+					principalResolution === null ||
+					!("status" in principalResolution) ||
+					principalResolution.status !== "resolved"
+				) {
+					throw new Error(
+						"The authenticated identity could not be bound to an Amagi account.",
+					);
+				}
+			});
+			this.binding = { header, ready };
 		}
-
-		if (this.currentRuntimeState.phase === AuthSourceRuntimePhase.Ready) {
-			return this.authSnapshot();
+		const binding = this.binding;
+		try {
+			await binding.ready;
+		} catch (error) {
+			if (this.binding === binding) this.binding = undefined;
+			throw error;
 		}
-
-		const ensureReadyPromise = this.runEnsureReady(options).finally(() => {
-			if (this.ensureReadyPromise === ensureReadyPromise) {
-				this.ensureReadyPromise = null;
-			}
-		});
-		this.ensureReadyPromise = ensureReadyPromise;
-		return ensureReadyPromise;
+		return this.binding === binding &&
+			(await this.ensureAuthorizationHeader()) === header
+			? header
+			: null;
 	}
 
-	authSnapshot(): AuthSnapshot | null {
-		return this.browserClient.state.get();
+	private redirectUri(options: LoginToAmagiOptions) {
+		return (
+			options.postAuthRedirectUri ??
+			this.options.defaultPostAuthRedirectUri ??
+			this.options.environment.router?.currentUrl()?.toString()
+		);
 	}
 
-	authorizationHeader(): string | null {
-		return formatAuthorizationHeader(this.authSnapshot());
+	createLoginUrl(options: LoginToAmagiOptions = {}) {
+		return this.client.authorizeUrl(this.redirectUri(options));
 	}
 
-	isAuthenticated(): boolean {
-		return this.authSnapshot() !== null;
-	}
-
-	createLoginUrl(loginOptions: LoginToAmagiOptions = {}): string {
-		const postAuthRedirectUri = this.resolvePostAuthRedirectUri(loginOptions);
-		if (postAuthRedirectUri) {
-			return this.browserClient.authorizeUrl(postAuthRedirectUri);
+	async login(options: LoginToAmagiOptions = {}) {
+		this.loginPending.next(true);
+		try {
+			await this.client.loginWithRedirect({
+				postAuthRedirectUri: this.redirectUri(options),
+			});
+		} catch (error) {
+			this.loginPending.next(false);
+			throw error;
 		}
-
-		const location = loginOptions.location ?? getBrowserLocation();
-		if (!location) {
-			throw new Error(
-				"postAuthRedirectUri is required when no browser location is available.",
-			);
-		}
-
-		return buildAuthorizeUrlReturningToCurrent(this.browserClient, location);
 	}
 
-	login(loginOptions: LoginToAmagiOptions = {}): string {
-		this.setRuntimeState({
-			phase: AuthSourceRuntimePhase.Authenticating,
-			message: null,
-		});
-
-		const loginUrl = this.createLoginUrl(loginOptions);
-		if (loginOptions.navigate) {
-			loginOptions.navigate(loginUrl);
-		} else if (typeof globalThis.location?.assign === "function") {
-			globalThis.location.assign(loginUrl);
-		}
-
-		return loginUrl;
+	async logout() {
+		this.binding = undefined;
+		await this.client.logout();
+		this.loginPending.next(false);
 	}
 
-	async logout(): Promise<void> {
-		await this.callbackFragmentStore.clear();
-		await this.browserClient.clearState();
-		this.setRuntimeState({
-			phase: AuthSourceRuntimePhase.Ready,
-			message: null,
-		});
+	[SYMBOL_DISPOSE]() {
+		this.dispose();
 	}
 
-	dispose(): void {
-		this.ensureReadyPromise = null;
-		this.runtimeStateSubject.complete();
+	dispose() {
+		this.binding = undefined;
+		this.client.dispose();
+		this.loginPending.complete();
 	}
 
 	async loadBoundUserInfo(
 		loadOptions: LoadAmagiBoundUserInfoOptions = {},
 	): Promise<AmagiBoundUserInfoResponse> {
-		const { header, snapshot } = this.requireBoundUserInfoContext();
+		const snapshot = await this.ensureReady();
+		const header = await this.client.authorizationHeaderValue.whenValue();
+		if (!header || !snapshot?.tokens.idToken)
+			throw new Error(
+				"Authenticated token-set state with an ID token is required.",
+			);
 		const response = await (
-			loadOptions.httpService ?? this.httpService
+			loadOptions.httpService ?? this.options.httpService
 		).request({
 			url: new URL(this.paths.userInfoPath, this.baseUrl),
 			method: "POST",
@@ -294,120 +283,6 @@ export class AmagiAuthClient {
 			principalResolution: parsed.principal_resolution,
 		};
 	}
-
-	protected setRuntimeState(nextState: AuthSourceRuntimeState): void {
-		if (isEqual(this.currentRuntimeState, nextState)) {
-			return;
-		}
-
-		this.runtimeStateSubject.next(nextState);
-	}
-
-	private get currentRuntimeState(): AuthSourceRuntimeState {
-		return this.runtimeStateSubject.getValue();
-	}
-
-	private async runEnsureReady(
-		options: EnsureAmagiAuthReadyOptions,
-	): Promise<AuthSnapshot | null> {
-		this.setRuntimeState({
-			phase: AuthSourceRuntimePhase.Synchronizing,
-			message: null,
-		});
-
-		try {
-			const location = options.location ?? getBrowserLocation();
-			const history = options.history ?? getBrowserHistory();
-
-			if (location && history) {
-				const result = await bootstrapBackendOidcModeClient(
-					this.browserClient,
-					{
-						location,
-						history,
-						callbackFragmentStore: this.callbackFragmentStore,
-					},
-				);
-				if (result.snapshot) {
-					this.browserClient.restoreState(result.snapshot);
-				}
-			} else {
-				await this.browserClient.restorePersistedState();
-			}
-
-			this.setRuntimeState({
-				phase: AuthSourceRuntimePhase.Ready,
-				message: null,
-			});
-			return this.authSnapshot();
-		} catch (error) {
-			this.setRuntimeState({
-				phase: AuthSourceRuntimePhase.Error,
-				message: error instanceof Error ? error.message : String(error),
-			});
-			throw error;
-		}
-	}
-
-	private resolvePostAuthRedirectUri(
-		loginOptions: LoginToAmagiOptions,
-	): string | undefined {
-		return loginOptions.postAuthRedirectUri ?? this.defaultPostAuthRedirectUri;
-	}
-
-	private requireBoundUserInfoContext(): {
-		snapshot: AuthSnapshot & { tokens: { idToken: string } };
-		header: string;
-	} {
-		const snapshot = this.authSnapshot();
-		const header = formatAuthorizationHeader(snapshot);
-
-		if (!header || !snapshot?.tokens.idToken) {
-			throw new Error(
-				"authenticated token-set state with idToken is required before loading bound user info.",
-			);
-		}
-
-		return {
-			snapshot: snapshot as AuthSnapshot & { tokens: { idToken: string } },
-			header,
-		};
-	}
-}
-
-function formatAuthorizationHeader(
-	snapshot: AuthSnapshot | null,
-): string | null {
-	return snapshot ? `Bearer ${snapshot.tokens.accessToken}` : null;
-}
-
-function buildPersistentStateKey(options: {
-	baseUrl: string;
-	host: AmagiAuthHost;
-	oidcSource: string;
-}): string {
-	return `amagi.auth:${options.host}:${options.oidcSource}:${options.baseUrl}`;
-}
-
-function getBrowserLocation(): Pick<Location, "href" | "hash"> | undefined {
-	if (typeof globalThis.location?.href !== "string") {
-		return undefined;
-	}
-
-	return {
-		href: globalThis.location.href,
-		hash: globalThis.location.hash,
-	};
-}
-
-function getBrowserHistory(): Pick<History, "replaceState"> | undefined {
-	if (typeof globalThis.history?.replaceState !== "function") {
-		return undefined;
-	}
-
-	return {
-		replaceState: globalThis.history.replaceState.bind(globalThis.history),
-	};
 }
 
 function isAmagiBoundUserInfoResponsePayload(value: unknown): value is {

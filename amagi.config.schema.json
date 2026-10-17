@@ -803,6 +803,17 @@
 						}
 					]
 				},
+				"jwe": {
+					"description": "Optional JWE resource-server configuration.\n\nExample TOML:\n```toml\n[oauth_resource_server.jwe]\njwe_jwks_path = \"config/jwe-private.jwks\"\n# or jwe_jwk_path = \"config/jwe-private.jwk\"\n# or jwe_pem_path = \"config/jwe-private.pem\"\nwatch_interval = \"30s\"\njwe_pem_key_id = \"enc-key-1\"\njwe_pem_algorithm = \"RSA-OAEP-256\"\njwe_pem_key_use = \"enc\"\n```",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/OAuthResourceServerJweConfig"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
 				"token_propagation": {
 					"description": "Token propagation capability axis.",
 					"$ref": "#/$defs/TokenPropagation"
@@ -841,6 +852,47 @@
 				}
 			}
 		},
+		"OAuthResourceServerJweConfig": {
+			"description": "Local decryption-key configuration for the RustCrypto-backed JWE verifier.\n\nKey files are parsed without OpenSSL and can be watched for local rotation.",
+			"type": "object",
+			"properties": {
+				"jwe_jwks_path": {
+					"description": "Path to a local JWKS file containing one or more private keys used to\ndecrypt JWE access tokens.\n\nExample:\n`{ \"keys\": [ { \"kty\": \"RSA\", \"kid\": \"enc-1\", \"n\": \"...\", \"e\": \"...\",\n\"d\": \"...\", \"p\": \"...\", \"q\": \"...\", \"dp\": \"...\", \"dq\": \"...\", \"qi\":\n\"...\" } ] }`",
+					"type": ["string", "null"],
+					"default": null
+				},
+				"jwe_jwk_path": {
+					"description": "Path to a local single JWK file containing one private key used to\ndecrypt JWE access tokens.\n\nExample:\n`{ \"kty\": \"oct\", \"kid\": \"enc-oct-1\", \"k\": \"base64url-secret\" }`",
+					"type": ["string", "null"],
+					"default": null
+				},
+				"jwe_pem_path": {
+					"description": "Path to a local PEM private key file used to decrypt JWE access tokens.\n\nSupported PEM inputs are RSA PKCS#1/PKCS#8 and P-256/P-384\nSEC1/PKCS#8 private keys.",
+					"type": ["string", "null"],
+					"default": null
+				},
+				"jwe_pem_key_id": {
+					"description": "Optional `kid` override applied to the JWK derived from `jwe_pem_path`.",
+					"type": ["string", "null"],
+					"default": null
+				},
+				"jwe_pem_algorithm": {
+					"description": "Optional `alg` override applied to the JWK derived from `jwe_pem_path`.",
+					"type": ["string", "null"],
+					"default": null
+				},
+				"jwe_pem_key_use": {
+					"description": "Optional `use` override applied to the JWK derived from `jwe_pem_path`.",
+					"type": ["string", "null"],
+					"default": null
+				},
+				"watch_interval": {
+					"description": "Poll interval for watching local JWE key files for key rotation.\nSet to `\"0s\"` to disable background watching.",
+					"type": "string",
+					"default": "0s"
+				}
+			}
+		},
 		"TokenPropagation": {
 			"description": "Whether and how access tokens may be propagated to downstream services.\n\n`Enabled` carries the `TokenPropagatorConfig`, ensuring propagation policy\nconfiguration is always present when the feature is active.\n\nThis capability belongs to the `access_token_substrate` layer, not to any\nspecific OIDC mode.",
 			"oneOf": [
@@ -870,8 +922,8 @@
 							"default": {
 								"allowed_node_ids": [],
 								"allowed_targets": [],
-								"deny_sensitive_ip_literals": false,
-								"require_explicit_port": false
+								"deny_sensitive_ip_literals": true,
+								"require_explicit_port": true
 							}
 						},
 						"token_validation": {

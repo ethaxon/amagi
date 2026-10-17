@@ -1,13 +1,6 @@
-import { Button } from "@ethaxon/amagi-app-core/components/ui/button";
-import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
-} from "@ethaxon/amagi-app-core/components/ui/card";
-import { Link } from "@tanstack/react-router";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight } from "@lucide/solid";
+import { Link } from "@tanstack/solid-router";
+import { Show } from "solid-js";
 
 export interface RoutePlaceholderProps {
 	title: string;
@@ -17,44 +10,42 @@ export interface RoutePlaceholderProps {
 	ctaLabel?: string;
 }
 
-export function RoutePlaceholder({
-	ctaHref,
-	ctaLabel,
-	description,
-	eyebrow,
-	title,
-}: RoutePlaceholderProps) {
+export function RoutePlaceholder(props: RoutePlaceholderProps) {
 	return (
-		<div className="space-y-6">
-			<div className="space-y-2">
-				{eyebrow ? (
-					<p className="font-medium text-[0.7rem] tracking-[0.24em] text-muted-foreground uppercase">
-						{eyebrow}
-					</p>
-				) : null}
-				<h1 className="font-heading text-3xl tracking-tight">{title}</h1>
-				<p className="max-w-2xl text-muted-foreground">{description}</p>
+		<div class="space-y-6">
+			<div class="space-y-2">
+				<Show when={props.eyebrow}>
+					{(eyebrow) => (
+						<p class="font-medium text-[0.7rem] tracking-[0.24em] text-base-content/60 uppercase">
+							{eyebrow()}
+						</p>
+					)}
+				</Show>
+				<h1 class="font-heading font-semibold text-3xl tracking-tight">
+					{props.title}
+				</h1>
+				<p class="max-w-2xl text-base-content/70">{props.description}</p>
 			</div>
-			<Card className="border-dashed bg-muted/30">
-				<CardHeader>
-					<CardTitle>Dashboard-first rebuild</CardTitle>
-					<CardDescription>
-						This route now has a formal shell, guard, and navigation slot. The
-						next pass wires its data layer into the new core package instead of
-						the old shared app.
-					</CardDescription>
-				</CardHeader>
-				{ctaHref && ctaLabel ? (
-					<CardContent>
-						<Button asChild>
-							<Link to={ctaHref}>
-								{ctaLabel}
-								<ArrowRight className="size-4" />
+			<div class="card border border-dashed border-base-300 bg-base-100/70">
+				<div class="card-body gap-4">
+					<div class="space-y-1">
+						<h2 class="card-title text-lg">Dashboard-first rebuild</h2>
+						<p class="text-base-content/70 text-sm">
+							This route now has a formal shell, guard, and navigation slot. The
+							next pass wires its data layer into the new core package instead
+							of the old shared app.
+						</p>
+					</div>
+					<Show when={props.ctaHref && props.ctaLabel}>
+						<div class="card-actions">
+							<Link class="btn btn-primary btn-sm" to={props.ctaHref ?? "/"}>
+								{props.ctaLabel}
+								<ArrowRight class="size-4" />
 							</Link>
-						</Button>
-					</CardContent>
-				) : null}
-			</Card>
+						</div>
+					</Show>
+				</div>
+			</div>
 		</div>
 	);
 }

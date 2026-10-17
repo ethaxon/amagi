@@ -5,6 +5,7 @@
 		"moduleResolution": "bundler",
 		"target": "es2022",
 		"lib": ["esnext", "dom"],
-		"jsx": "react-jsx"
+		"jsx": "preserve",
+		"jsxImportSource": "@solidjs/web"
 	}
 }

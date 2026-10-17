@@ -1,44 +1,32 @@
 export { AppCore } from "./AppCore";
 export {
-	APP_CORE_HOST_CONFIG,
 	AppCoreAuthenticatedHomePath,
 	type AppCoreAuthenticatedHomeRoute,
 	type AppCoreHostConfig,
-	AppCoreInjectorProvider,
-	type CreateAppCoreHostProvidersOptions,
-	type CreateAppCoreInjectorOptions,
-	createAppCoreHostProviders,
-	createAppCoreInjector,
-	disposeAppCoreInjector,
-	InitializedDataType,
-	InitializerType,
-	initalizedToPromise,
+	type AppHostOptions,
+	type AppServices,
+	AppServicesProvider,
+	createAppContainer,
+	type InitializedDataType,
+	type InitializerType,
 	initializedToObservable,
-	resolveAppCoreHostConfig,
 	useAppCoreHostConfig,
-	useAppCoreInjection,
-	useAppCoreInjector,
+	useAppServices,
 } from "./infra/app";
 export {
+	createAmagiAuthClientEntry,
 	useAppCoreAuthService,
-	useAppCoreAuthSessions,
+	useAppCoreEnabledAuthClients,
 	useAppCoreIsAuthenticated,
-	useAppCoreSelectedAuthSession,
-	useAppCoreSelectedAuthSessionReady,
+	useAppCoreSelectedAuthClient,
 	useAppCoreUsableAuthorizationHeader,
 } from "./infra/auth";
 export {
-	APP_CORE_AUTH_CLIENT_FACTORY,
-	APP_CORE_AUTH_SERVICE,
-	type AppCoreAuthClientFactory,
+	type AppCoreAuthEntryFactory,
 	AuthService,
-	type CreateAppCoreAuthClientOptions,
-	type ProvideAuthOptions,
-	provideAuth,
-	provideAuthService,
+	type CreateAppCoreAuthEntryOptions,
 } from "./infra/auth/service";
 export {
-	APP_CORE_DASHBOARD_CLIENT_FACTORY,
 	type AppCoreBookmarkNodeType,
 	type AppCoreBookmarkNodeView,
 	AppCoreConflictPolicy,
@@ -64,21 +52,15 @@ export {
 	type AppCoreUpdateSyncProfileRuleInput,
 } from "./infra/dashboard-client";
 export {
-	APP_CORE_ENDPOINTS_SERVICE,
 	EndpointsService,
 	type EndpointsSnapshot,
-	type ProvideEndpointsOptions,
-	provideEndpoints,
-	provideEndpointsService,
 	useAppCoreConnectionMessage,
 	useAppCoreConnectionStatus,
 	useAppCoreEndpointSnapshot,
 	useAppCoreEndpointsService,
 } from "./infra/endpoints";
+export { createForm, type SolidFormApi } from "./infra/form";
 export {
-	APP_CORE_DEFAULT_AUTH_HTTP_INTERCEPTOR,
-	APP_CORE_HTTP_INTERCEPTOR,
-	APP_CORE_HTTP_SERVICE,
 	type CreateFetchHttpServiceOptions,
 	createDefaultAuthHttpInterceptor,
 	createFetchHttpService,
@@ -90,31 +72,28 @@ export {
 	type HttpResolvedRequest,
 	type HttpService,
 	normalizeHttpApiBaseUrl,
-	type ProvideDefaultAuthHttpInterceptorOptions,
-	type ProvideFetchHttpServiceOptions,
-	provideDefaultAuthHttpInterceptor,
-	provideFetchHttpService,
-	provideHttpInterceptor,
 	resolveHttpRequestTarget,
 } from "./infra/http";
 export {
-	APP_CORE_MANUAL_SYNC_CLIENT,
 	type AppCoreManualSyncClient,
 	type AppCoreManualSyncPreviewSummary,
 	type AppCoreManualSyncState,
 	useOptionalAppCoreManualSyncClient,
 } from "./infra/manual-sync";
 export {
+	type AppCoreMessageLevel,
+	MessageService,
+	type MessageToastOptions,
+	useAppCoreMessageService,
+} from "./infra/message";
+export {
 	APP_CORE_CLIENT_SETTINGS_STORAGE_KEY,
-	APP_CORE_SETTINGS_SERVICE,
 	type AppCoreSettingsInitializer,
 	type AppCoreSettingsInitializerFn,
 	emptyClientSettings,
 	isAppCoreClientSettingsConfigured,
 	normalizeAppCoreClientSettings,
-	type ProvideSettingsOptions,
-	provideSettings,
-	provideSettingsService,
+	normalizeSettingsApiBaseUrl,
 	type SettingsPersistenceFailure,
 	SettingsService,
 	useAppCoreApiBaseUrl,
@@ -123,14 +102,13 @@ export {
 	useAppCoreSettingsService,
 } from "./infra/settings";
 export {
-	APP_CORE_STORAGE_SERVICE,
 	createMemoryStorageArea,
 	createMemoryStorageService,
-	provideStorageService,
 	type StorageArea,
 	type StorageService,
 } from "./infra/storage";
 export {
 	createPeekableReplaySubject,
 	type PeekableReplaySubject,
+	useObservable,
 } from "./infra/utils/rx";

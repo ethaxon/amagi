@@ -46,20 +46,6 @@ API 见 `004-API.md`。
 
 ### 2.5 当前迁移实现状态
 
-Iter2 已建立后端迁移 crate：
-
-```text
-packages/amagi-db-migration/
-	Cargo.toml
-	src/
-		defs.rs
-		lib.rs
-		main.rs
-		m20260504_000001_create_core_tables.rs
-		rls.rs
-		schema.rs
-```
-
 迁移实现基线：
 
 - 使用 SeaORM / `sea-orm-migration` 2.0.0-rc.x 系列。
@@ -74,7 +60,7 @@ packages/amagi-db-migration/
 
 首条迁移 `m20260504_000001_create_core_tables` 的目标覆盖本文第 3-8 节核心表，包括 `users`、`auth_users`、`oidc_account_bindings`、`devices`、`browser_clients`、`libraries`、`bookmark_nodes`、`bookmark_meta`、`library_heads`、`node_revisions`、`sync_cursors`、`node_client_mappings`、`sync_previews`、`html_import_previews`、`sync_conflicts`、`sync_profiles`、`sync_profile_targets`、`sync_profile_rules`、`vault_unlock_sessions`、`audit_events`。
 
-本轮没有建立以下后续对象：
+独立的扩展设计，不是核心迁移的前置条件：
 
 - `webauthn_credentials`
 - `vault_keys`
@@ -83,21 +69,7 @@ packages/amagi-db-migration/
 - FTS generated columns 与 FTS GIN index
 - team sharing / ACL 表
 
-Iter3 已新增数据库运行时 crate：
-
-```text
-packages/amagi-db/
-	Cargo.toml
-	src/
-		error.rs
-		health.rs
-		lib.rs
-		migrate.rs
-		rls.rs
-		runtime.rs
-```
-
-当前数据库运行时行为：
+当前数据库连接与生命周期行为：
 
 - API server 启动时通过 `amagi_db::DatabaseService::initialize()` 读取 typed `DatabaseConfig`。
 - `database.url` 未配置时，服务以 no-db mode 启动；`/healthz` 返回 `database.state=not_configured`，`/readyz` 返回 `503`。
@@ -130,7 +102,7 @@ owner-scoped 表必须从初始迁移开始启用 PostgreSQL RLS。应用查询�
 - service/admin 维护路径必须有明确角色或连接池隔离，并在代码和文档中说明
 - `oidc_account_bindings` 在 principal 尚未解析出 `user_id` 前，可额外使用 `amagi.auth_oidc_source`、`amagi.auth_oidc_subject` 与 `amagi.auth_oidc_identity_key` 进行 select-only lookup；该能力只服务于 auth binding repository / 后续 bearer principal resolution，不替代 owner-scoped RLS
 
-当前运行时 helper 位于 `packages/amagi-db/src/rls.rs`：
+当前事务上下文 helper 位于 `packages/amagi-db/src/rls.rs`：
 
 - `CurrentUserId` 使用 typed `Uuid`，不接受空字符串或非 UUID。
 - `set_current_user_id()` 在 `DatabaseTransaction` 内调用 `set_config('amagi.current_user_id', ..., true)`，使用 transaction-local 语义。
@@ -142,7 +114,7 @@ RLS 至少覆盖 owner-scoped 核心表：`users`、`auth_users`、`oidc_account
 
 RLS policy predicate 应尽量用 SeaQuery query / expression builder 生成，例如 owner column comparison、`EXISTS` 子查询和 join owner 推导。`ALTER TABLE ... ENABLE ROW LEVEL SECURITY`、`FORCE ROW LEVEL SECURITY`、`CREATE POLICY` 这类 PostgreSQL policy DDL 若必须使用 raw SQL，应只保留最小 DDL 外壳，避免把 predicate 本身写成脆弱的字符串拼接。
 
-当前实现通过 SeaQuery 生成 owner comparison 和多层 `EXISTS` 子查询 predicate，再由 `rls.rs` 把渲染结果嵌入 PostgreSQL policy DDL；真实 PostgreSQL 18-alpine 验证结果要求保持：19 条 policy 创建成功、19 张 owner-scoped 表同时开启 `relrowsecurity` 与 `relforcerowsecurity`。
+owner 比较和嵌套 `EXISTS` 由 SeaQuery 表达，`rls.rs` 负责 PostgreSQL policy DDL。对每一张 owner-scoped 表，在真实 PostgreSQL 上检查策略存在，且 `relrowsecurity` 和 `relforcerowsecurity` 均已启用。新增表也必须满足此条件，不能只检查 policy 总数。
 
 ---
 
@@ -369,7 +341,7 @@ RLS policy predicate 应尽量用 SeaQuery query / expression builder 生成，�
 
 - unique `(library_id, logical_clock)`
 
-### 5.3 当前实现状态（Iter6）
+### 5.3 持久化契约
 
 `packages/amagi-db/src/entities/` 当前已为内容与 revision 表补齐 SeaORM entity / ActiveModel：
 
@@ -434,7 +406,7 @@ RLS policy predicate 应尽量用 SeaQuery query / expression builder 生成，�
 
 ### 5.5 `sync_previews`
 
-当前 Iter7 backend baseline 已落库。
+
 
 字段：
 
@@ -746,15 +718,6 @@ DATABASE_URL=postgres://amagi:<redacted>@localhost:5432/amagi cargo run -p amagi
 - non-null 主字段
 - cursor 主键唯一
 - mapping 唯一
-
----
-
-## 12. 与其他文档的关系
-
-- 领域含义：`002-DOMAIN-MODEL.md`
-- API 请求/响应：`004-API.md`
-- 同步读写流程：`005-SYNC.md`
-- vault/step-up 安全约束：`008-SECURITY.md`
 
 ---
 

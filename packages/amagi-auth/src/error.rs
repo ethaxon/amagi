@@ -10,7 +10,7 @@ pub enum AuthError {
     #[snafu(display("oidc source `{source_key}` is not configured"))]
     UnknownOidcSource { source_key: String },
 
-    #[snafu(display("database runtime is not available for auth operations"))]
+    #[snafu(display("database connection is not available for auth operations"))]
     DatabaseUnavailable,
 
     #[snafu(display("auth principal mapping failed: {source}"))]

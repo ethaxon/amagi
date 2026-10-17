@@ -531,8 +531,8 @@ mod tests {
     async fn insert_user(state: &AppState, user_id: Uuid) {
         let txn = state
             .database
-            .runtime()
-            .expect("database runtime is available")
+            .handle()
+            .expect("database handle is available")
             .connection()
             .begin()
             .await

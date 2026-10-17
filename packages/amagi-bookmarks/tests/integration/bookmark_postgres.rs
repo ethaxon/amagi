@@ -935,8 +935,8 @@ async fn bookmark_service() -> (StartedPostgres, DatabaseService, BookmarkServic
 
 async fn insert_user(database: &DatabaseService, user_id: Uuid) {
     let txn = database
-        .runtime()
-        .expect("database runtime is available")
+        .handle()
+        .expect("database handle is available")
         .connection()
         .begin()
         .await
@@ -957,8 +957,8 @@ async fn insert_user(database: &DatabaseService, user_id: Uuid) {
 
 async fn expire_html_import_preview(database: &DatabaseService, user_id: Uuid, preview_id: Uuid) {
     let txn = database
-        .runtime()
-        .expect("database runtime is available")
+        .handle()
+        .expect("database handle is available")
         .connection()
         .begin()
         .await

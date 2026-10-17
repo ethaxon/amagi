@@ -37,3 +37,4 @@ temp/*
 
 # Database
 **/*.session.sql
+**/\.DS_Store

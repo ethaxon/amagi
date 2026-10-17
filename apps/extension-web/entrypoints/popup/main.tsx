@@ -1,10 +1,10 @@
-import { createRoot } from "react-dom/client";
 import "@ethaxon/amagi-app-core/globals.css";
 
-import { ExtensionApp } from "../../src/app/providers";
+import { mountExtension } from "../../src/app/mount";
 
 const rootNode = document.getElementById("root");
 
 if (rootNode) {
-	createRoot(rootNode).render(<ExtensionApp surface="popup" />);
+	const dispose = mountExtension(rootNode, "popup");
+	import.meta.hot?.dispose(dispose);
 }

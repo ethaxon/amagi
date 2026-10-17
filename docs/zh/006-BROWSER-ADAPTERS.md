@@ -28,7 +28,7 @@ WXT 的定位应限制为：
 - 扩展开发脚手架
 - manifest/background/popup/options/side panel 的构建与跨浏览器输出层
 - 扩展 UI 容器与入口编排层
-- 通过 `wxt/browser` / WebExtension API 访问浏览器运行时能力
+- 通过 `wxt/browser` / WebExtension API 访问浏览器扩展能力
 
 不应把以下能力固化在 WXT app 壳层：
 
@@ -47,7 +47,7 @@ Safari 是特例。首阶段不应承诺完整原生书签树双向同步。
 
 ## 3. 适配器抽象接口
 
-当前 Iter9 baseline 已落地的共享抽象位于 `packages/amagi-app-core/src/infra/manual-sync`：
+共享同步操作位于 `packages/amagi-app-core/src/infra/manual-sync`：
 
 ```typescript
 interface LocalApplyResult {
@@ -94,7 +94,7 @@ interface SyncAdapter {
 - background message shell
 - popup/options 占位 UI
 
-当前 Iter10 baseline 已实现的是 WXT + WebExtension 基线：
+WXT 扩展使用以下 WebExtension 能力：
 
 - `packages/amagi-app-core/src/infra/webext`
   - `createWebExtBookmarkAdapter({ browser })`
@@ -111,7 +111,7 @@ interface SyncAdapter {
   - Chrome MV3 real extension load smoke（Playwright Chromium persistent context + popup page check）
   - Firefox / Safari build + manifest smoke baseline
   - host permissions 仅保留 `http://localhost/*` 与 `http://127.0.0.1/*`
-  - options 保存与 background sync 前的 runtime config validation baseline
+  - options 保存与 background sync 前的扩展配置校验基线
 
 当前仍未实现：
 
@@ -119,7 +119,7 @@ interface SyncAdapter {
 - side panel
 - 完整 preview/apply UI 交互
 
-Iter15 之后的 adapter 主线增加以下要求：
+ adapter 主线增加以下要求：
 
 - 支持按浏览器原生 folder id / path 选择同步源与目标子树，不默认整棵树同步。
 - Chromium / Firefox 的书签工具栏、其他书签、移动设备书签等特殊 root 名称必须通过 adapter 层归一化为稳定 selector，UI 只展示本地化友好名称。
@@ -127,7 +127,7 @@ Iter15 之后的 adapter 主线增加以下要求：
 - extension popup / options / side panel 与 Dashboard 都应支持 bookmark HTML import/export 的用户入口；popup 是紧凑 SPA，不是 lite 入口。若浏览器文件选择、权限或空间限制使某个流程无法在 popup 内完整完成，popup 必须提供同一 route/context 的 options 或 side panel 继续路径，而不是把功能永久藏到 options。
 - `packages/amagi-app-core/src/infra/manual-sync` 维护统一 transfer mode 与 selector/exclusion types，extension adapter 后续原生树模式应复用这些类型。
 - `apps/extension-web` 可以承载 popup/options/side panel 容器，但同步模式、dedupe 与 HTML tree 解析/序列化逻辑必须下沉到 `packages/amagi-app-core` 内的共享 slices。
-- Iter17 起 `packages/amagi-app-core/src/infra/webext` 暴露 native root/folder discovery、selected subtree load、browser target preview/apply；Chrome / Firefox 的 toolbar、other/unfiled、mobile、root 与普通 folder 会归一化为 `BrowserBookmarkTargetView`。缺少 `browser.bookmarks` API 或不可写 root target 时返回 typed error。
+- `packages/amagi-app-core/src/infra/webext` 暴露 native root/folder discovery、selected subtree load、browser target preview/apply；Chrome / Firefox 的 toolbar、other/unfiled、mobile、root 与普通 folder 会归一化为 `BrowserBookmarkTargetView`。缺少 `browser.bookmarks` API 或不可写 root target 时返回 typed error。
 - Amagi -> browser 的 `overwrite_export` 在 preview summary 中计数将删除节点，apply 时对 folder/subtree 优先调用 `removeTree`；separator 不参与 dedupe，也不会作为删除保留 key。
 - conflict resolution UI
 - 真实 extension OIDC / token-set 登录闭环
@@ -146,7 +146,7 @@ WXT 只用于：
 
 - 组织上述扩展入口
 - 产出 Chromium / Firefox 所需构建结果
-- 承载 React / Vite 等 UI 页面容器
+- 承载 SolidJS / Vite 等 UI 页面容器
 
 真正的同步流程编排应调用 `packages/amagi-app-core` 内的共享 manual-sync / webext slices，而不是直接把业务逻辑写死在扩展入口文件里。
 
@@ -170,14 +170,14 @@ WXT 只用于：
 - last sync status
 - conflict count
 
-### 4.5 Host permission 与 runtime config baseline
+### 4.5 Host permission 与扩展配置基线
 
 - manifest 不引入 `<all_urls>`
 - 本轮默认 host permission 只允许 `http://localhost/*` 与 `http://127.0.0.1/*`
 - options 保存与 background sync 前都要校验 `apiBaseUrl` 与 `enabledAuthSources` / `selectedAuthSource`（统一 `ClientSettingsV1` contract 以共享 app-core settings/auth 领域为准，不应在各个 extension 入口重复定义）
-- extension app-core host 应提供一套 generic `StorageService`，底层封装 browser local/session storage area；Client Settings、auth 的 persistent/session record store 与其它领域数据都应从这套 raw storage boundary 派生自己的 key 与 codec，避免在 popup/options/background/runtime 里重复拼接 storage key 与 prefix
+- extension app-core host 应提供一套 generic `StorageService`，底层封装 browser local/session storage area；Client Settings、auth 的 persistent/session record store 与其它领域数据都应从这套 raw storage boundary 派生自己的 key 与 codec，避免在 popup/options/background 控制器里重复拼接 storage key 与 prefix
 - popup 是 extension 的主操作面，提供登录/清理认证、云端书签 CRUD、搜索、manual sync preview/apply、HTML import/export 与 native browser tree transfer 的主要入口；options 主要承载连接设置、权限、调试、长表单和高级配置，并与 popup/side panel 复用同一套 routes 与 feature components
-- background manual sync 从 injector 获取 `AmagiAuthService`，并通过 SecurityDept registry-backed authorization header 运行；不得依赖手填 bearer token 或自造 auth runtime 作为产品路径
+- 后台手动同步通过共享 SecurityDept 客户端与扩展存储恢复当前来源的会话；后台不挂载 SolidJS 页面服务容器，也不接受手填 bearer。
 - 生产自托管 HTTPS host 与 optional permissions 仍留作后续项
 - WXT dev runner 应将浏览器 profile 持久化到 `temp/chrome-user-data` 与 `temp/firefox-user-data`，保证本地 extension options 和测试书签树在 `just dev` 重启后不被清空。这些目录只属于本地开发，已被 git 忽略。
 
@@ -294,7 +294,7 @@ Safari 不作为首阶段"原生书签树完整双向同步"平台。
 - `packages/amagi-app-core/src/infra/webext` 或 `apps/extension-web/src/extension`
 - `apps/extension-web`（基于 WXT 的扩展壳层）
 
-Iter9 已完成从 `packages/browser-adapter-chromium` 过渡到当前位于 `packages/amagi-app-core/src/infra/webext` 的 WebExtension adapter slice。后续不应继续沿着 `browser-adapter-chromium`、`browser-adapter-firefox`、`browser-adapter-safari` 三套包扩张，而应继续收敛在 WXT/WebExtension adapter 加少量平台 capability override。
+浏览器共用 WXT 和 WebExtension adapter，平台差异通过 capability override 表达。
 
 ### 8.1 `sync-client` 负责
 
@@ -319,9 +319,9 @@ Iter9 已完成从 `packages/browser-adapter-chromium` 过渡到当前位于 `pa
 - manifest 与入口声明
 - background/popup/options/side panel 的宿主装配
 - 构建、打包、跨浏览器输出
-- 挂载共享 `AppCore` shell、host injector 与调用共享包
+- 挂载共享 `AppCore` shell、宿主服务容器与调用共享包
 
-popup、options 与 side panel 不是三套产品。它们应复用同一 `AppCore` shell、routes、feature modules、injector-backed domain services 与 React 读桥接，只按容器宽度、权限和浏览器 capability 改变默认 route、navigation 与布局密度。popup 必须能完成绝大多数 amagi extension 用户路径；options 不是普通功能的唯一操作面。
+popup、options 与 side panel 不是三套产品。它们应复用同一 `AppCore` shell、routes、feature modules、Effect-managed domain services 与 Solid 读桥接，只按容器宽度、权限和浏览器 capability 改变默认 route、navigation 与布局密度。popup 必须能完成绝大多数 amagi extension 用户路径；options 不是普通功能的唯一操作面。
 
 不要在这一层直接沉淀：
 
@@ -413,15 +413,6 @@ popup、options 与 side panel 不是三套产品。它们应复用同一 `AppCo
 ### 12.4 vault 泄露风险
 
 不要把 vault 内容缓存进普通扩展本地状态，除非有非常明确的安全设计。
-
----
-
-## 13. 与其他文档关系
-
-- 同步语义：`005-SYNC.md`
-- Web UI：`007-WEB-UI.md`
-- 安全边界：`008-SECURITY.md`
-- 交付计划：`009-REPOSITORY-AND-DELIVERY.md`
 
 ---
 

@@ -22,6 +22,15 @@ export interface PersistedClientSettingsV1 {
 	settings: ClientSettingsV1;
 }
 
+export function normalizeSettingsApiBaseUrl(value: string): string {
+	const trimmed = value.trim();
+	if (trimmed.length === 0) {
+		return "";
+	}
+
+	return trimmed.endsWith("/") ? trimmed : `${trimmed}/`;
+}
+
 export function defaultClientSettings(apiBaseUrl: string): ClientSettingsV1 {
 	return {
 		apiBaseUrl,

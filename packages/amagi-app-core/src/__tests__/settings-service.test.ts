@@ -1,11 +1,6 @@
-import { type Provider, ReflectiveInjector } from "injection-js";
 import { firstValueFrom, take } from "rxjs";
 import { describe, expect, it, vi } from "vitest";
-import {
-	APP_CORE_DESTROY_REF,
-	createAppCoreDestroyRef,
-	runAppInitializers,
-} from "../infra/app";
+import { createAppCoreDestroyRef } from "../infra/app";
 import {
 	ClientLogLevel,
 	type ClientSettingsV1,
@@ -13,15 +8,9 @@ import {
 } from "../infra/settings";
 import {
 	APP_CORE_CLIENT_SETTINGS_STORAGE_KEY,
-	APP_CORE_SETTINGS_SERVICE,
-	provideSettings,
-	provideSettingsService,
-	type SettingsService,
+	SettingsService,
 } from "../infra/settings/service";
-import {
-	APP_CORE_STORAGE_SERVICE,
-	type StorageService,
-} from "../infra/storage/service";
+import type { StorageService } from "../infra/storage/service";
 
 function createInitialSettings(
 	overrides?: Partial<ClientSettingsV1>,
@@ -44,20 +33,7 @@ function createSettingsHarness(options?: {
 	const storageService =
 		options?.storageService ??
 		createTestStorageService({ saveSettings: vi.fn() });
-	const providers: Provider[] = [
-		{
-			provide: APP_CORE_DESTROY_REF,
-			useValue: destroyRef,
-		},
-		{
-			provide: APP_CORE_STORAGE_SERVICE,
-			useValue: storageService,
-		},
-		provideSettingsService(),
-	];
-
-	const injector = ReflectiveInjector.resolveAndCreate(providers);
-	const service = injector.get(APP_CORE_SETTINGS_SERVICE) as SettingsService;
+	const service = new SettingsService({ destroyRef, storageService });
 	if (options?.provideInitialSettings !== false) {
 		service.init$.next(
 			() => options?.initialSettings ?? createInitialSettings(),
@@ -233,7 +209,7 @@ describe("SettingsService", () => {
 		);
 
 		expect(await readCurrentSettings(service)).toEqual({
-			apiBaseUrl: "http://127.0.0.1:7808",
+			apiBaseUrl: "http://127.0.0.1:7808/",
 			enabledAuthSources: ["default"],
 			selectedAuthSource: "default",
 			logLevel: ClientLogLevel.Info,
@@ -260,14 +236,14 @@ describe("SettingsService", () => {
 		);
 
 		expect(await readCurrentSettings(service)).toEqual({
-			apiBaseUrl: "http://127.0.0.1:7809",
+			apiBaseUrl: "http://127.0.0.1:7809/",
 			enabledAuthSources: ["default"],
 			selectedAuthSource: "default",
 			logLevel: ClientLogLevel.Info,
 		});
 		await expect(failurePromise).resolves.toMatchObject({
 			settings: {
-				apiBaseUrl: "http://127.0.0.1:7809",
+				apiBaseUrl: "http://127.0.0.1:7809/",
 				enabledAuthSources: ["default"],
 				selectedAuthSource: "default",
 				logLevel: ClientLogLevel.Info,
@@ -318,7 +294,7 @@ describe("SettingsService", () => {
 
 		expect(settingsValues).toEqual([
 			{
-				apiBaseUrl: "http://127.0.0.1:7803",
+				apiBaseUrl: "http://127.0.0.1:7803/",
 				enabledAuthSources: ["default"],
 				selectedAuthSource: "default",
 				logLevel: ClientLogLevel.Info,
@@ -339,33 +315,26 @@ describe("SettingsService", () => {
 		);
 
 		await expect(readyPromise).resolves.toEqual({
-			apiBaseUrl: "http://127.0.0.1:7809",
+			apiBaseUrl: "http://127.0.0.1:7809/",
 			enabledAuthSources: ["default"],
 			selectedAuthSource: "default",
 			logLevel: ClientLogLevel.Info,
 		});
 	});
 
-	it("hydrates initializer settings through provideSettings", async () => {
-		const injector = ReflectiveInjector.resolveAndCreate([
-			{
-				provide: APP_CORE_DESTROY_REF,
-				useValue: createAppCoreDestroyRef(),
-			},
-			{
-				provide: APP_CORE_STORAGE_SERVICE,
-				useValue: createTestStorageService(),
-			},
-			...provideSettings({
-				initializer: () =>
-					createInitialSettings({
-						apiBaseUrl: " http://127.0.0.1:7810/ ",
-						enabledAuthSources: [" primary ", "secondary", "primary"],
-						selectedAuthSource: "missing",
-					}),
-			}),
-		]);
-		const service = injector.get(APP_CORE_SETTINGS_SERVICE) as SettingsService;
+	it("hydrates initializer settings once the settings seed is delivered", async () => {
+		const service = new SettingsService({
+			destroyRef: createAppCoreDestroyRef(),
+			storageService: createTestStorageService(),
+		});
+		const initialize = () =>
+			service.init$.next(() =>
+				createInitialSettings({
+					apiBaseUrl: " http://127.0.0.1:7810/ ",
+					enabledAuthSources: [" primary ", "secondary", "primary"],
+					selectedAuthSource: "missing",
+				}),
+			);
 		let resolved = false;
 		void service.whenSettingsReady().then(() => {
 			resolved = true;
@@ -373,7 +342,7 @@ describe("SettingsService", () => {
 		await Promise.resolve();
 		expect(resolved).toBe(false);
 
-		await runAppInitializers(injector);
+		initialize();
 
 		expect(await readCurrentSettings(service)).toEqual({
 			apiBaseUrl: "http://127.0.0.1:7810/",
@@ -384,27 +353,20 @@ describe("SettingsService", () => {
 	});
 
 	it("hydrates storage-backed settings when no explicit initializer is provided", async () => {
-		const injector = ReflectiveInjector.resolveAndCreate([
-			{
-				provide: APP_CORE_DESTROY_REF,
-				useValue: createAppCoreDestroyRef(),
-			},
-			{
-				provide: APP_CORE_STORAGE_SERVICE,
-				useValue: createTestStorageService({
-					loadSettings: async () =>
-						createInitialSettings({
-							apiBaseUrl: " http://127.0.0.1:7811/ ",
-							enabledAuthSources: [" default ", "secondary"],
-							selectedAuthSource: " secondary ",
-						}),
-				}),
-			},
-			...provideSettings(),
-		]);
-		const service = injector.get(APP_CORE_SETTINGS_SERVICE) as SettingsService;
+		const service = new SettingsService({
+			destroyRef: createAppCoreDestroyRef(),
+			storageService: createTestStorageService({
+				loadSettings: async () =>
+					createInitialSettings({
+						apiBaseUrl: " http://127.0.0.1:7811/ ",
+						enabledAuthSources: [" default ", "secondary"],
+						selectedAuthSource: " secondary ",
+					}),
+			}),
+		});
+		const initialize = () => service.init$.next(undefined);
 
-		await runAppInitializers(injector);
+		initialize();
 
 		expect(await readCurrentSettings(service)).toEqual({
 			apiBaseUrl: "http://127.0.0.1:7811/",
@@ -415,20 +377,13 @@ describe("SettingsService", () => {
 	});
 
 	it("falls back to empty client settings when no initializer or stored settings exist", async () => {
-		const injector = ReflectiveInjector.resolveAndCreate([
-			{
-				provide: APP_CORE_DESTROY_REF,
-				useValue: createAppCoreDestroyRef(),
-			},
-			{
-				provide: APP_CORE_STORAGE_SERVICE,
-				useValue: createTestStorageService(),
-			},
-			...provideSettings(),
-		]);
-		const service = injector.get(APP_CORE_SETTINGS_SERVICE) as SettingsService;
+		const service = new SettingsService({
+			destroyRef: createAppCoreDestroyRef(),
+			storageService: createTestStorageService(),
+		});
+		const initialize = () => service.init$.next(undefined);
 
-		await runAppInitializers(injector);
+		initialize();
 
 		expect(await readCurrentSettings(service)).toEqual(
 			defaultClientSettings(""),
@@ -436,23 +391,15 @@ describe("SettingsService", () => {
 	});
 
 	it("treats empty initializer settings as ready after hydration", async () => {
-		const injector = ReflectiveInjector.resolveAndCreate([
-			{
-				provide: APP_CORE_DESTROY_REF,
-				useValue: createAppCoreDestroyRef(),
-			},
-			{
-				provide: APP_CORE_STORAGE_SERVICE,
-				useValue: createTestStorageService(),
-			},
-			...provideSettings({
-				initializer: () => defaultClientSettings(""),
-			}),
-		]);
-		const service = injector.get(APP_CORE_SETTINGS_SERVICE) as SettingsService;
+		const service = new SettingsService({
+			destroyRef: createAppCoreDestroyRef(),
+			storageService: createTestStorageService(),
+		});
+		const initialize = () =>
+			service.init$.next(() => defaultClientSettings(""));
 
 		const readyPromise = service.whenSettingsReady();
-		await runAppInitializers(injector);
+		initialize();
 
 		await expect(readyPromise).resolves.toEqual({
 			apiBaseUrl: "",
@@ -464,25 +411,18 @@ describe("SettingsService", () => {
 
 	it("hydrates async initializer settings without host-side hydrate calls", async () => {
 		const saveSettings = vi.fn();
-		const injector = ReflectiveInjector.resolveAndCreate([
-			{
-				provide: APP_CORE_DESTROY_REF,
-				useValue: createAppCoreDestroyRef(),
-			},
-			{
-				provide: APP_CORE_STORAGE_SERVICE,
-				useValue: createTestStorageService({ saveSettings }),
-			},
-			...provideSettings({
-				initializer: async () =>
-					createInitialSettings({
-						apiBaseUrl: " http://127.0.0.1:7804/ ",
-						enabledAuthSources: [" default ", "secondary"],
-						selectedAuthSource: " secondary ",
-					}),
-			}),
-		]);
-		const service = injector.get(APP_CORE_SETTINGS_SERVICE) as SettingsService;
+		const service = new SettingsService({
+			destroyRef: createAppCoreDestroyRef(),
+			storageService: createTestStorageService({ saveSettings }),
+		});
+		const initialize = () =>
+			service.init$.next(async () =>
+				createInitialSettings({
+					apiBaseUrl: " http://127.0.0.1:7804/ ",
+					enabledAuthSources: [" default ", "secondary"],
+					selectedAuthSource: " secondary ",
+				}),
+			);
 		let resolved = false;
 		void service.whenSettingsReady().then(() => {
 			resolved = true;
@@ -490,7 +430,7 @@ describe("SettingsService", () => {
 		await Promise.resolve();
 		expect(resolved).toBe(false);
 
-		await runAppInitializers(injector);
+		initialize();
 
 		expect(saveSettings).not.toHaveBeenCalled();
 		expect(await readCurrentSettings(service)).toEqual({
@@ -503,24 +443,17 @@ describe("SettingsService", () => {
 
 	it("ignores initializer seeds after the injected destroy ref has fired", async () => {
 		const destroyRef = createAppCoreDestroyRef();
-		const injector = ReflectiveInjector.resolveAndCreate([
-			{
-				provide: APP_CORE_DESTROY_REF,
-				useValue: destroyRef,
-			},
-			{
-				provide: APP_CORE_STORAGE_SERVICE,
-				useValue: createTestStorageService(),
-			},
-			...provideSettings({
-				initializer: async () =>
-					createInitialSettings({ apiBaseUrl: "http://127.0.0.1:7806" }),
-			}),
-		]);
-		const service = injector.get(APP_CORE_SETTINGS_SERVICE) as SettingsService;
+		const service = new SettingsService({
+			destroyRef: destroyRef,
+			storageService: createTestStorageService(),
+		});
+		const initialize = () =>
+			service.init$.next(async () =>
+				createInitialSettings({ apiBaseUrl: "http://127.0.0.1:7806" }),
+			);
 
 		destroyRef.destroy();
-		await runAppInitializers(injector);
+		initialize();
 
 		await expect(service.whenSettingsReady()).rejects.toThrow(
 			"SettingsService has been disposed",

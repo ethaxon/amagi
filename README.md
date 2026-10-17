@@ -23,7 +23,7 @@ It is not just a bookmark syncer. The project is designed around cloud-owned boo
 
 ---
 
-[English](README.md) | [中文](README_zh.md)
+[English](README.md) | [中文](docs/zh/README.md)
 
 ## ✨ About amagi
 
@@ -42,8 +42,7 @@ The current implementation is a staged baseline, not a finished product. Some su
 
 Start with:
 
-- [Overview](docs/en/000-OVERVIEW.md)
-- [Architecture](docs/en/001-ARCHITECTURE.md)
+- [Product and architecture](docs/en/000-OVERVIEW.md)
 - [Sync](docs/en/005-SYNC.md)
 - [Browser Adapters](docs/en/006-BROWSER-ADAPTERS.md)
 - [Security](docs/en/008-SECURITY.md)
@@ -51,39 +50,7 @@ Start with:
 
 ## Develop This Repository
 
-Local setup:
-
-```bash
-just setup
-```
-
-Start local development dependencies, including PostgreSQL and the local Dex OIDC provider:
-
-```bash
-just dev-deps
-```
-
-For the Iter12 happy path, `just dev` and `just dev-api` load `dev/amagi.config.local.toml` by default. The local Dex demo credentials are `amagi/amagi`, Dashboard auth returns through `http://127.0.0.1:4174/auth/token-set/oidc/source/default/callback`, and `devBearerToken` is now only an advanced fallback for SDK debugging. If the extension reports that no included library is available, use Dashboard's explicit `Create Demo Library` action before retrying Preview Manual Sync.
-
-Common loops:
-
-```bash
-just dev-api
-just dev-dashboard
-just dev-extension-chrome
-just lint
-just typecheck
-just test
-just build
-```
-
-If your non-interactive shell cannot find tools managed by `mise`, wrap commands for that shell only:
-
-```bash
-mise exec --command "just lint"
-```
-
-Do not add `mise exec` noise to project recipes solely for agent shells.
+See [Contributing](CONTRIBUTING.md) for local setup, development commands and documentation checkout requirements, and the [changelog](CHANGELOG.md) for project history.
 
 ## Current Architecture Boundaries
 
@@ -132,4 +99,4 @@ In this project, amagi's role is the control plane for bookmark state, sync proj
 
 ---
 
-[English](README.md) | [中文](README_zh.md)
+[English](README.md) | [中文](docs/zh/README.md)

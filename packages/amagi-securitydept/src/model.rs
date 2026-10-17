@@ -37,35 +37,35 @@ pub(crate) type SecurityDeptResolvedFrontendOidcConfig = ResolvedFrontendOidcMod
 pub(crate) type SecurityDeptResolvedAccessTokenSubstrateConfig = ResolvedAccessTokenSubstrateConfig;
 
 #[derive(Debug, Clone)]
-pub struct AuthRuntime {
-    pub securitydept: SecurityDeptAuthRuntime,
+pub struct AuthGateway {
+    pub securitydept: SecurityDeptAuthState,
 }
 
 #[derive(Debug, Clone)]
-pub struct SecurityDeptAuthRuntime {
+pub struct SecurityDeptAuthState {
     pub token_set: TokenSetAuthConfig,
 }
 
 #[derive(Debug, Clone)]
 pub struct TokenSetAuthConfig {
     pub default_oidc_source: Option<String>,
-    pub oidc_sources: BTreeMap<String, SecurityDeptOidcSourceRuntime>,
+    pub oidc_sources: BTreeMap<String, SecurityDeptOidcSourceEntry>,
     pub facade_paths: BackendOidcFacadePaths,
     pub securitydept_backend_oidc_surface: &'static str,
     pub securitydept_frontend_oidc_surface: &'static str,
     pub securitydept_access_token_substrate_surface: &'static str,
-    pub storage_policy: TokenSetStoragePolicyRuntime,
+    pub storage_policy: TokenSetStoragePolicy,
     pub extension_session_binding_required: bool,
     pub cookie_session_dashboard_only: bool,
 }
 
 #[derive(Debug, Clone)]
-pub struct SecurityDeptOidcSourceRuntime {
+pub struct SecurityDeptOidcSourceEntry {
     pub host: SecurityDeptOidcSourceHostConfig,
     pub(crate) resolved: Option<Arc<ResolvedSecurityDeptSourceConfig>>,
     pub(crate) source_resolution_error: Option<crate::SecurityDeptError>,
-    pub(crate) runtime_bundle:
-        Arc<OnceCell<Result<Arc<SecurityDeptSourceRuntimeBundle>, crate::SecurityDeptError>>>,
+    pub(crate) clients:
+        Arc<OnceCell<Result<Arc<SecurityDeptSourceClients>, crate::SecurityDeptError>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,7 +77,7 @@ pub struct SecurityDeptOidcSourceHostConfig {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TokenSetStoragePolicyRuntime {
+pub struct TokenSetStoragePolicy {
     pub pending_state_store: String,
     pub refresh_token_material: String,
 }
@@ -157,24 +157,21 @@ pub(crate) struct ResolvedSecurityDeptSourceConfig {
     pub(crate) external_base_url: String,
 }
 
-pub(crate) struct SecurityDeptSourceRuntimeBundle {
-    pub(crate) backend_runtime: BackendOidcModeRuntime<MokaPendingAuthStateMetadataRedemptionStore>,
+pub(crate) struct SecurityDeptSourceClients {
+    pub(crate) backend_oidc: BackendOidcModeRuntime<MokaPendingAuthStateMetadataRedemptionStore>,
     pub(crate) oidc_client: Arc<OidcClient<MokaPendingOauthStore>>,
-    pub(crate) access_token_substrate_runtime: AccessTokenSubstrateRuntime,
+    pub(crate) access_token_substrate: AccessTokenSubstrateRuntime,
     pub(crate) oauth_resource_server_verifier: Option<Arc<OAuthResourceServerVerifier>>,
     pub(crate) external_base_url: Url,
 }
 
-impl std::fmt::Debug for SecurityDeptSourceRuntimeBundle {
+impl std::fmt::Debug for SecurityDeptSourceClients {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
-            .debug_struct("SecurityDeptSourceRuntimeBundle")
-            .field("backend_runtime", &self.backend_runtime)
+            .debug_struct("SecurityDeptSourceClients")
+            .field("backend_oidc", &self.backend_oidc)
             .field("oidc_client", &"<opaque>")
-            .field(
-                "access_token_substrate_runtime",
-                &self.access_token_substrate_runtime,
-            )
+            .field("access_token_substrate", &self.access_token_substrate)
             .field(
                 "oauth_resource_server_verifier",
                 &self

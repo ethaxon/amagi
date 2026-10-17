@@ -3,11 +3,11 @@ use sea_orm_migration::MigratorTrait;
 
 use crate::{
     error::{DbError, DbResult},
-    runtime::DbRuntime,
+    service::DbHandle,
 };
 
-pub async fn run_auto_migrate(runtime: &DbRuntime) -> DbResult<()> {
-    amagi_db_migration::Migrator::up(runtime.connection(), None)
+pub async fn run_auto_migrate(handle: &DbHandle) -> DbResult<()> {
+    amagi_db_migration::Migrator::up(handle.connection(), None)
         .await
         .map_err(|_| DbError::Migration)
 }

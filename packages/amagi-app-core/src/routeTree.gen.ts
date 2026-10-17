@@ -9,24 +9,19 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as WelcomeRouteImport } from './routes/welcome'
 import { Route as R404RouteImport } from './routes/404'
 import { Route as AppRouteRouteImport } from './routes/_app/route'
-import { Route as ClientSettingsIndexRouteImport } from './routes/client-settings/index'
+import { Route as WelcomeRouteImport } from './routes/welcome'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
-import { Route as AppVaultRouteImport } from './routes/_app/vault'
-import { Route as AppSyncRouteImport } from './routes/_app/sync'
-import { Route as AppSearchRouteImport } from './routes/_app/search'
-import { Route as AppDevicesRouteImport } from './routes/_app/devices'
 import { Route as AppConflictsRouteImport } from './routes/_app/conflicts'
+import { Route as AppDevicesRouteImport } from './routes/_app/devices'
+import { Route as AppSearchRouteImport } from './routes/_app/search'
+import { Route as AppSyncRouteImport } from './routes/_app/sync'
+import { Route as AppVaultRouteImport } from './routes/_app/vault'
+import { Route as ClientSettingsIndexRouteImport } from './routes/client-settings/index'
 import { Route as AppLibrariesIndexRouteImport } from './routes/_app/libraries/index'
 import { Route as AuthTokenSetOidcSourceSourceCallbackRouteImport } from './routes/auth/token-set.oidc.source.$source.callback'
 
-const WelcomeRoute = WelcomeRouteImport.update({
-  id: '/welcome',
-  path: '/welcome',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const R404Route = R404RouteImport.update({
   id: '/404',
   path: '/404',
@@ -36,9 +31,9 @@ const AppRouteRoute = AppRouteRouteImport.update({
   id: '/_app',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ClientSettingsIndexRoute = ClientSettingsIndexRouteImport.update({
-  id: '/client-settings/',
-  path: '/client-settings/',
+const WelcomeRoute = WelcomeRouteImport.update({
+  id: '/welcome',
+  path: '/welcome',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AppIndexRoute = AppIndexRouteImport.update({
@@ -46,19 +41,9 @@ const AppIndexRoute = AppIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppRouteRoute,
 } as any)
-const AppVaultRoute = AppVaultRouteImport.update({
-  id: '/vault',
-  path: '/vault',
-  getParentRoute: () => AppRouteRoute,
-} as any)
-const AppSyncRoute = AppSyncRouteImport.update({
-  id: '/sync',
-  path: '/sync',
-  getParentRoute: () => AppRouteRoute,
-} as any)
-const AppSearchRoute = AppSearchRouteImport.update({
-  id: '/search',
-  path: '/search',
+const AppConflictsRoute = AppConflictsRouteImport.update({
+  id: '/conflicts',
+  path: '/conflicts',
   getParentRoute: () => AppRouteRoute,
 } as any)
 const AppDevicesRoute = AppDevicesRouteImport.update({
@@ -66,10 +51,25 @@ const AppDevicesRoute = AppDevicesRouteImport.update({
   path: '/devices',
   getParentRoute: () => AppRouteRoute,
 } as any)
-const AppConflictsRoute = AppConflictsRouteImport.update({
-  id: '/conflicts',
-  path: '/conflicts',
+const AppSearchRoute = AppSearchRouteImport.update({
+  id: '/search',
+  path: '/search',
   getParentRoute: () => AppRouteRoute,
+} as any)
+const AppSyncRoute = AppSyncRouteImport.update({
+  id: '/sync',
+  path: '/sync',
+  getParentRoute: () => AppRouteRoute,
+} as any)
+const AppVaultRoute = AppVaultRouteImport.update({
+  id: '/vault',
+  path: '/vault',
+  getParentRoute: () => AppRouteRoute,
+} as any)
+const ClientSettingsIndexRoute = ClientSettingsIndexRouteImport.update({
+  id: '/client-settings/',
+  path: '/client-settings/',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const AppLibrariesIndexRoute = AppLibrariesIndexRouteImport.update({
   id: '/libraries/',
@@ -175,15 +175,8 @@ export interface RootRouteChildren {
   AuthTokenSetOidcSourceSourceCallbackRoute: typeof AuthTokenSetOidcSourceSourceCallbackRoute
 }
 
-declare module '@tanstack/react-router' {
+declare module '@tanstack/solid-router' {
   interface FileRoutesByPath {
-    '/welcome': {
-      id: '/welcome'
-      path: '/welcome'
-      fullPath: '/welcome'
-      preLoaderRoute: typeof WelcomeRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/404': {
       id: '/404'
       path: '/404'
@@ -198,11 +191,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/client-settings/': {
-      id: '/client-settings/'
-      path: '/client-settings'
-      fullPath: '/client-settings/'
-      preLoaderRoute: typeof ClientSettingsIndexRouteImport
+    '/welcome': {
+      id: '/welcome'
+      path: '/welcome'
+      fullPath: '/welcome'
+      preLoaderRoute: typeof WelcomeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_app/': {
@@ -212,25 +205,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppIndexRouteImport
       parentRoute: typeof AppRouteRoute
     }
-    '/_app/vault': {
-      id: '/_app/vault'
-      path: '/vault'
-      fullPath: '/vault'
-      preLoaderRoute: typeof AppVaultRouteImport
-      parentRoute: typeof AppRouteRoute
-    }
-    '/_app/sync': {
-      id: '/_app/sync'
-      path: '/sync'
-      fullPath: '/sync'
-      preLoaderRoute: typeof AppSyncRouteImport
-      parentRoute: typeof AppRouteRoute
-    }
-    '/_app/search': {
-      id: '/_app/search'
-      path: '/search'
-      fullPath: '/search'
-      preLoaderRoute: typeof AppSearchRouteImport
+    '/_app/conflicts': {
+      id: '/_app/conflicts'
+      path: '/conflicts'
+      fullPath: '/conflicts'
+      preLoaderRoute: typeof AppConflictsRouteImport
       parentRoute: typeof AppRouteRoute
     }
     '/_app/devices': {
@@ -240,12 +219,33 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppDevicesRouteImport
       parentRoute: typeof AppRouteRoute
     }
-    '/_app/conflicts': {
-      id: '/_app/conflicts'
-      path: '/conflicts'
-      fullPath: '/conflicts'
-      preLoaderRoute: typeof AppConflictsRouteImport
+    '/_app/search': {
+      id: '/_app/search'
+      path: '/search'
+      fullPath: '/search'
+      preLoaderRoute: typeof AppSearchRouteImport
       parentRoute: typeof AppRouteRoute
+    }
+    '/_app/sync': {
+      id: '/_app/sync'
+      path: '/sync'
+      fullPath: '/sync'
+      preLoaderRoute: typeof AppSyncRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
+    '/_app/vault': {
+      id: '/_app/vault'
+      path: '/vault'
+      fullPath: '/vault'
+      preLoaderRoute: typeof AppVaultRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
+    '/client-settings/': {
+      id: '/client-settings/'
+      path: '/client-settings'
+      fullPath: '/client-settings/'
+      preLoaderRoute: typeof ClientSettingsIndexRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/_app/libraries/': {
       id: '/_app/libraries/'

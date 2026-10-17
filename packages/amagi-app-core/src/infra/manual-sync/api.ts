@@ -1,4 +1,5 @@
 import { createFetchHttpService, type HttpService } from "../http/service";
+import { normalizeSettingsApiBaseUrl } from "../settings/core";
 import { AmagiApiError, redactSensitiveText, SyncClientError } from "./errors";
 import type {
 	AmagiSyncApi,
@@ -36,7 +37,10 @@ export class AmagiSyncApiClient implements AmagiSyncApi {
 	private readonly httpService: HttpService;
 
 	public constructor(options: AmagiSyncApiClientOptions) {
-		this.baseUrl = normalizeBaseUrl(options.baseUrl);
+		this.baseUrl = normalizeSettingsApiBaseUrl(options.baseUrl);
+		if (!this.baseUrl) {
+			throw new SyncClientError("baseUrl is required for sync API client");
+		}
 		this.bearerToken = options.bearerToken.trim();
 		this.oidcSource = options.oidcSource?.trim() || null;
 		this.httpService = options.httpService ?? createFetchHttpService();
@@ -143,14 +147,6 @@ export class AmagiSyncApiClient implements AmagiSyncApi {
 
 		return parsed as T;
 	}
-}
-
-function normalizeBaseUrl(baseUrl: string): string {
-	const trimmed = baseUrl.trim();
-	if (!trimmed) {
-		throw new SyncClientError("baseUrl is required for sync API client");
-	}
-	return trimmed.endsWith("/") ? trimmed : `${trimmed}/`;
 }
 
 function tryParseJson(value: string): unknown | null {

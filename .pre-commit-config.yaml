@@ -1,6 +1,12 @@
 repos:
   - repo: local
     hooks:
+      - id: check-docs
+        name: Check documentation layout and links
+        entry: node scripts/dev-cli.ts check docs
+        language: system
+        pass_filenames: false
+        files: ^(docs/|README|CONTRIBUTING|CHANGELOG|AGENTS\.md|scripts/(dev-cli|commands/quality|lib/docs)\.ts)
       - id: pnpm-lint
         name: pnpm lint
         entry: pnpm lint

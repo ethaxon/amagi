@@ -47,11 +47,11 @@ impl AccountBindingRepository {
         &self,
         identity: &ExternalOidcIdentity,
     ) -> AuthResult<Option<AccountBindingRecord>> {
-        let runtime = self
+        let handle = self
             .database
-            .runtime()
+            .handle()
             .ok_or(AuthError::DatabaseUnavailable)?;
-        let txn = runtime
+        let txn = handle
             .connection()
             .begin()
             .await
@@ -86,11 +86,11 @@ impl AccountBindingRepository {
         identity: &ExternalOidcIdentity,
         audit_writer: &AuthAuditWriter,
     ) -> AuthResult<AccountBindingResolution> {
-        let runtime = self
+        let handle = self
             .database
-            .runtime()
+            .handle()
             .ok_or(AuthError::DatabaseUnavailable)?;
-        let txn = runtime
+        let txn = handle
             .connection()
             .begin()
             .await
@@ -153,11 +153,11 @@ impl AccountBindingRepository {
         source_key: &str,
         oidc_subject: &str,
     ) -> AuthResult<Option<AccountBindingRecord>> {
-        let runtime = self
+        let handle = self
             .database
-            .runtime()
+            .handle()
             .ok_or(AuthError::DatabaseUnavailable)?;
-        let txn = runtime
+        let txn = handle
             .connection()
             .begin()
             .await

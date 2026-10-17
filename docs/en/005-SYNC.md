@@ -7,7 +7,7 @@ This is one of the most critical documents in the entire system.
 
 Related documents:
 
-- Architecture: `001-ARCHITECTURE.md`
+- Architecture: `000-OVERVIEW.md`
 - Domain Model: `002-DOMAIN-MODEL.md`
 - API: `004-API.md`
 - Browser Adapters: `006-BROWSER-ADAPTERS.md`
@@ -78,7 +78,7 @@ Defines how the target should sync:
 - target selectors
 - include/exclude/readonly rules
 
-Current Iter11 baseline adds these constraints:
+Profile constraints:
 
 - The Dashboard management API guarantees each user has at least one enabled manual profile
 - `selectedProfile` / `availableProfiles` returned by sync session still come from cloud-side profile configuration, not browser-local state
@@ -95,12 +95,12 @@ Only executes preview/apply when the user explicitly acts.
 ### 4.2 Scheduled
 
 Executes scan and sync at fixed intervals.
-Suitable for desktop, but currently remains only a domain placeholder; the Iter11 UI/API does not allow creating this mode.
+Suitable for desktop, but currently remains only a domain placeholder; the UI/API does not allow creating this mode.
 
 ### 4.3 Auto
 
 Near real-time automatic sync.
-Not recommended for default enablement in the first stage; the Iter11 UI/API does not allow creating this mode.
+Not recommended for default enablement in the first stage; the UI/API does not allow creating this mode.
 
 ---
 
@@ -140,7 +140,7 @@ Rule matching dimensions include:
   - folder path
   - tag
 
-In the current Iter11 dashboard management API, JSON field names use camelCase such as `matcherType` / `matcherValue`, but matcher canonical values still use:
+In the current dashboard management API, JSON field names use camelCase such as `matcherType` / `matcherValue`, but matcher canonical values still use:
 
 - `library_kind`
 - `folder_id`
@@ -168,7 +168,7 @@ If a profile matches but no more granular rules apply:
 - Normal library defaults to include
 - Vault library defaults to exclude
 
-The current Iter11 `ensure_default_profile()` also guarantees the default profile has at least these two rules:
+The current `ensure_default_profile()` also guarantees the default profile has at least these two rules:
 
 - include `library_kind:normal`
 - exclude `library_kind:vault`
@@ -195,7 +195,7 @@ Each event should at minimum contain:
 - delete
 - restore
 
-Current Iter7 has implemented the server-side sync backend baseline:
+The server owns the following sync records:
 
 - `POST /api/v1/sync/clients/register`
 - `POST /api/v1/sync/session/start`
@@ -291,7 +291,7 @@ Apply should be based on the preview result; the client should not silently alte
 If the preview has expired, a new preview should be requested.
 An already `applied` preview must be idempotently replayable and must not create duplicate nodes, revisions, or mappings.
 
-Current Iter8 client baseline:
+Client obligations:
 
 - `packages/amagi-app-core/src/infra/manual-sync` provides `runManualSync()`, with a fixed sequence of register -> session -> feed -> preview -> confirm -> apply -> local apply -> ack.
 - If preview has conflicts, saves the pending preview and returns `needs-user-resolution`; does not apply, does not ack.
@@ -307,7 +307,7 @@ Current Iter8 client baseline:
 
 ### 9.4 Targeted Subtree Manual Sync Modes
 
-After Iter15, the sync main line first completes normal bookmark sync and does not integrate encrypted vault yet.
+Subtree transfer applies to normal bookmarks, not encrypted vault content.
 
 Sources and targets must be selected explicitly; implicit whole-tree sync is not allowed:
 
@@ -553,14 +553,6 @@ At minimum cover:
 - Scheduled sync
 - Event listeners
 - Richer diff UI
-
----
-
-## 18. Relationship to Other Documents
-
-- API shape: `004-API.md`
-- Browser platform implementation: `006-BROWSER-ADAPTERS.md`
-- Security boundaries: `008-SECURITY.md`
 
 ---
 

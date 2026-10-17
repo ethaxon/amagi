@@ -1,14 +1,9 @@
-import { type FactoryProvider, InjectionToken, Injector } from "injection-js";
-import { APP_CORE_AUTH_SERVICE, type AuthService } from "../auth/service";
-import {
-	APP_CORE_SETTINGS_SERVICE,
-	type SettingsService,
-} from "../settings/service";
-import {
-	APP_CORE_HTTP_INTERCEPTOR,
-	type HttpInterceptor,
-	type HttpInterceptorNext,
-	type HttpResolvedRequest,
+import type { AuthService } from "../auth/service";
+import type { SettingsService } from "../settings/service";
+import type {
+	HttpInterceptor,
+	HttpInterceptorNext,
+	HttpResolvedRequest,
 } from "./interceptor";
 import { normalizeHttpApiBaseUrl } from "./utils";
 
@@ -24,12 +19,9 @@ export interface ProvideDefaultAuthHttpInterceptorOptions {
 	protectedPathPrefixes?: readonly string[];
 }
 
-export const APP_CORE_DEFAULT_AUTH_HTTP_INTERCEPTOR =
-	new InjectionToken<HttpInterceptor>("APP_CORE_DEFAULT_AUTH_HTTP_INTERCEPTOR");
-
 class DefaultAuthHttpInterceptor implements HttpInterceptor {
 	constructor(
-		private readonly injector: Injector,
+		private readonly services: AuthHttpDependencies,
 		private readonly protectedPathPrefixes: readonly string[],
 	) {}
 
@@ -44,17 +36,7 @@ class DefaultAuthHttpInterceptor implements HttpInterceptor {
 			return next();
 		}
 
-		const settingsService = this.injector.get<SettingsService | null>(
-			APP_CORE_SETTINGS_SERVICE,
-			null,
-		);
-		const authService = this.injector.get<AuthService | null>(
-			APP_CORE_AUTH_SERVICE,
-			null,
-		);
-		if (!settingsService || !authService) {
-			return next();
-		}
+		const { settingsService, authService } = this.services;
 
 		let settingsApiBase: URL | null;
 		try {
@@ -93,7 +75,9 @@ class DefaultAuthHttpInterceptor implements HttpInterceptor {
 		}
 
 		const authorizationHeader =
-			await authService.whenUsableAuthorizationHeaderReady();
+			await authService.whenUsableAuthorizationHeaderReady({
+				apiBaseUrl: settingsApiBase.href,
+			});
 		if (!authorizationHeader) {
 			return next();
 		}
@@ -106,24 +90,17 @@ class DefaultAuthHttpInterceptor implements HttpInterceptor {
 	}
 }
 
+interface AuthHttpDependencies {
+	settingsService: Pick<SettingsService, "whenSettingsReady">;
+	authService: Pick<AuthService, "whenUsableAuthorizationHeaderReady">;
+}
+
 export function createDefaultAuthHttpInterceptor(
-	injector: Injector,
+	services: AuthHttpDependencies,
 	options: ProvideDefaultAuthHttpInterceptorOptions = {},
 ): HttpInterceptor {
 	return new DefaultAuthHttpInterceptor(
-		injector,
+		services,
 		options.protectedPathPrefixes ?? DEFAULT_AUTHENTICATED_API_PATH_PREFIXES,
 	);
-}
-
-export function provideDefaultAuthHttpInterceptor(
-	options: ProvideDefaultAuthHttpInterceptorOptions = {},
-): FactoryProvider {
-	return {
-		provide: APP_CORE_HTTP_INTERCEPTOR,
-		useFactory: (injector: Injector) =>
-			createDefaultAuthHttpInterceptor(injector, options),
-		deps: [Injector],
-		multi: true,
-	};
 }

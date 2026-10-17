@@ -14,9 +14,9 @@ import {
 	useAppCoreApiBaseUrl,
 	useAppCoreSelectedAuthSource,
 } from "@ethaxon/amagi-app-core/infra/settings";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/solid-query";
+import { createFileRoute, useNavigate } from "@tanstack/solid-router";
+import { createEffect, createMemo, createSignal, Show } from "solid-js";
 import { z } from "zod";
 import { LibrariesWorkspace } from "./-workspace";
 
@@ -37,85 +37,118 @@ function LibrariesRoute() {
 	const apiBaseUrl = useAppCoreApiBaseUrl();
 	const selectedAuthSource = useAppCoreSelectedAuthSource();
 	const search = Route.useSearch();
-	const [statusMessage, setStatusMessage] = useState<string | null>(null);
-	const [actionError, setActionError] = useState<string | null>(null);
-	const connectionOptions = useMemo(
-		() => ({
-			apiBaseUrl,
-			selectedAuthSource,
-		}),
-		[apiBaseUrl, selectedAuthSource],
+	const [statusMessage, setStatusMessage] = createSignal<string | null>(null);
+	const [actionError, setActionError] = createSignal<string | null>(null);
+
+	const connectionOptions = createMemo(() => ({
+		apiBaseUrl: apiBaseUrl(),
+		selectedAuthSource: selectedAuthSource(),
+	}));
+	const librariesKey = createMemo(() =>
+		dashboardLibrariesQueryKey(connectionOptions()),
 	);
-	const librariesKey = dashboardLibrariesQueryKey(connectionOptions);
-	const librariesQuery = useQuery({
-		queryKey: librariesKey,
-		queryFn: async () => {
-			if (!client) {
-				throw new Error("dashboard client is unavailable");
-			}
-			return client.listLibraries();
-		},
-		enabled: client !== null,
+	const librariesQuery = useQuery(() => {
+		const activeClient = client();
+		return {
+			queryKey: librariesKey(),
+			queryFn: async () => {
+				if (!activeClient) {
+					throw new Error("dashboard client is unavailable");
+				}
+				return activeClient.listLibraries();
+			},
+			enabled: activeClient !== null,
+		};
 	});
-	const libraries = librariesQuery.data ?? [];
-	const selectedLibraryId =
-		search.libraryId &&
-		libraries.some((library) => library.id === search.libraryId)
-			? search.libraryId
-			: (libraries[0]?.id ?? null);
-	const treeKey = selectedLibraryId
-		? dashboardLibraryTreeQueryKey(connectionOptions, selectedLibraryId)
-		: null;
-	const treeQuery = useQuery({
-		queryKey: treeKey ?? [...librariesKey, "tree", "unselected"],
-		queryFn: async () => {
-			if (!client || !selectedLibraryId) {
-				throw new Error("library selection is required");
-			}
-			return client.getLibraryTree(selectedLibraryId);
-		},
-		enabled: client !== null && selectedLibraryId !== null,
+
+	const libraries = createMemo(() =>
+		librariesQuery.isSuccess ? (librariesQuery.data ?? []) : [],
+	);
+	const selectedLibraryId = createMemo(() => {
+		const list = libraries();
+		const requested = search().libraryId;
+		return requested && list.some((library) => library.id === requested)
+			? requested
+			: (list[0]?.id ?? null);
 	});
-	const selectedNodeId =
-		search.nodeId &&
-		treeQuery.data?.nodes.some((node) => node.id === search.nodeId)
-			? search.nodeId
-			: (treeQuery.data?.nodes[0]?.id ?? null);
 
-	useEffect(() => {
-		if (selectedLibraryId && search.libraryId !== selectedLibraryId) {
-			void navigate({
-				replace: true,
-				search: (current) => ({
-					...current,
-					libraryId: selectedLibraryId,
-				}),
-			});
-		}
-	}, [navigate, search.libraryId, selectedLibraryId]);
+	const treeQuery = useQuery(() => {
+		const activeClient = client();
+		const libraryId = selectedLibraryId();
+		return {
+			queryKey: libraryId
+				? dashboardLibraryTreeQueryKey(connectionOptions(), libraryId)
+				: [...librariesKey(), "tree", "unselected"],
+			queryFn: async () => {
+				if (!activeClient || !libraryId) {
+					throw new Error("library selection is required");
+				}
+				return activeClient.getLibraryTree(libraryId);
+			},
+			enabled: activeClient !== null && libraryId !== null,
+		};
+	});
 
-	useEffect(() => {
-		if (selectedNodeId && search.nodeId !== selectedNodeId) {
-			void navigate({
-				replace: true,
-				search: (current) => ({
-					...current,
-					nodeId: selectedNodeId,
-				}),
-			});
-		}
-	}, [navigate, search.nodeId, selectedNodeId]);
+	const treeData = createMemo(() =>
+		treeQuery.isSuccess ? (treeQuery.data ?? null) : null,
+	);
+
+	const selectedNodeId = createMemo(() => {
+		const nodes = treeData()?.nodes ?? [];
+		const requested = search().nodeId;
+		return requested && nodes.some((node) => node.id === requested)
+			? requested
+			: (nodes[0]?.id ?? null);
+	});
+
+	createEffect(
+		() => ({
+			requested: search().libraryId,
+			selected: selectedLibraryId(),
+		}),
+		({ requested, selected }) => {
+			if (selected && requested !== selected) {
+				void navigate({
+					replace: true,
+					search: (current) => ({
+						...current,
+						libraryId: selected,
+					}),
+				});
+			}
+		},
+	);
+
+	createEffect(
+		() => ({
+			requested: search().nodeId,
+			selected: selectedNodeId(),
+		}),
+		({ requested, selected }) => {
+			if (selected && requested !== selected) {
+				void navigate({
+					replace: true,
+					search: (current) => ({
+						...current,
+						nodeId: selected,
+					}),
+				});
+			}
+		},
+	);
 
 	async function refreshLibraryTree(libraryId: string) {
-		if (!client) {
+		const activeClient = client();
+		if (!activeClient) {
 			return null;
 		}
 		const nextTree = await queryClient.fetchQuery({
-			queryKey: dashboardLibraryTreeQueryKey(connectionOptions, libraryId),
-			queryFn: () => client.getLibraryTree(libraryId),
+			queryKey: dashboardLibraryTreeQueryKey(connectionOptions(), libraryId),
+			queryFn: () => activeClient.getLibraryTree(libraryId),
 		});
-		const nextNodeId = nextTree.nodes.some((node) => node.id === search.nodeId)
-			? search.nodeId
+		const currentNodeId = search().nodeId;
+		const nextNodeId = nextTree.nodes.some((node) => node.id === currentNodeId)
+			? currentNodeId
 			: (nextTree.nodes[0]?.id ?? undefined);
 		await navigate({
 			replace: true,
@@ -128,20 +161,21 @@ function LibrariesRoute() {
 		return nextTree;
 	}
 
-	const createLibraryMutation = useMutation({
+	const createLibraryMutation = useMutation(() => ({
 		mutationFn: async (name: string) => {
-			if (!client) {
+			const activeClient = client();
+			if (!activeClient) {
 				throw new Error("dashboard client is unavailable");
 			}
-			return client.createLibrary({ kind: "normal", name });
+			return activeClient.createLibrary({ kind: "normal", name });
 		},
 		onSuccess: async (tree) => {
 			queryClient.setQueryData<AppCoreLibraryView[]>(
-				librariesKey,
+				librariesKey(),
 				(current = []) => upsertLibrary(current, tree.library),
 			);
 			queryClient.setQueryData(
-				dashboardLibraryTreeQueryKey(connectionOptions, tree.library.id),
+				dashboardLibraryTreeQueryKey(connectionOptions(), tree.library.id),
 				tree,
 			);
 			setActionError(null);
@@ -158,7 +192,7 @@ function LibrariesRoute() {
 		onError: (error) => {
 			setActionError(error instanceof Error ? error.message : String(error));
 		},
-	});
+	}));
 
 	type TreeMutationInput =
 		| { kind: "create"; input: AppCoreCreateNodeInput }
@@ -167,45 +201,47 @@ function LibrariesRoute() {
 		| { kind: "delete"; nodeId: string; recursive: boolean }
 		| { kind: "restore"; nodeId: string };
 
-	const treeMutation = useMutation({
+	const treeMutation = useMutation(() => ({
 		mutationFn: async (input: TreeMutationInput) => {
-			if (!client) {
+			const activeClient = client();
+			if (!activeClient) {
 				throw new Error("dashboard client is unavailable");
 			}
 			switch (input.kind) {
 				case "create": {
-					if (!selectedLibraryId) {
+					const libraryId = selectedLibraryId();
+					if (!libraryId) {
 						throw new Error("Select a library before creating nodes.");
 					}
-					const node = await client.createNode({
-						libraryId: selectedLibraryId,
+					const node = await activeClient.createNode({
+						libraryId,
 						input: input.input,
 					});
 					return { kind: input.kind, node };
 				}
 				case "update": {
-					const node = await client.updateNode({
+					const node = await activeClient.updateNode({
 						nodeId: input.nodeId,
 						input: input.input,
 					});
 					return { kind: input.kind, node };
 				}
 				case "move": {
-					const node = await client.moveNode({
+					const node = await activeClient.moveNode({
 						nodeId: input.nodeId,
 						input: input.input,
 					});
 					return { kind: input.kind, node };
 				}
 				case "delete": {
-					const node = await client.deleteNode({
+					const node = await activeClient.deleteNode({
 						nodeId: input.nodeId,
 						input: { recursive: input.recursive },
 					});
 					return { kind: input.kind, node };
 				}
 				case "restore": {
-					const node = await client.restoreNode(input.nodeId);
+					const node = await activeClient.restoreNode(input.nodeId);
 					return { kind: input.kind, node };
 				}
 			}
@@ -218,35 +254,52 @@ function LibrariesRoute() {
 		onError: (error) => {
 			setActionError(error instanceof Error ? error.message : String(error));
 		},
+	}));
+
+	const treeState = createMemo<"loading" | "empty" | "error" | "ready">(() => {
+		if (selectedLibraryId() === null) {
+			return "empty";
+		}
+		if (treeQuery.isLoading) {
+			return "loading";
+		}
+		if (treeQuery.error) {
+			return "error";
+		}
+		return (treeData()?.nodes.length ?? 0) === 0 ? "empty" : "ready";
 	});
 
 	return (
-		<div className="space-y-6">
-			<div className="space-y-2">
-				<p className="font-medium text-[0.72rem] tracking-[0.24em] text-primary uppercase">
+		<div class="space-y-6">
+			<div class="space-y-2">
+				<p class="font-medium text-[0.72rem] tracking-[0.24em] text-primary uppercase">
 					Libraries
 				</p>
-				<h1 className="font-heading text-3xl tracking-tight">
+				<h1 class="font-heading font-semibold text-3xl tracking-tight">
 					Dashboard library workspace
 				</h1>
-				<p className="max-w-3xl text-muted-foreground">
+				<p class="max-w-3xl text-base-content/70">
 					This route is now the source of truth for the dashboard bookmark UI.
 					It is driven by TanStack Router search state plus a host-injected
 					dashboard client, not by a host-owned mega component.
 				</p>
 			</div>
-			{statusMessage ? (
-				<p className="rounded-xl border border-border/60 bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
-					{statusMessage}
-				</p>
-			) : null}
-			{actionError || librariesQuery.error ? (
-				<p className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-					{actionError ??
-						librariesQuery.error?.message ??
-						"The dashboard data client failed."}
-				</p>
-			) : null}
+			<Show when={statusMessage()}>
+				{(message) => (
+					<div class="alert alert-info alert-soft text-sm">
+						<span>{message()}</span>
+					</div>
+				)}
+			</Show>
+			<Show when={actionError() || librariesQuery.error}>
+				<div class="alert alert-error alert-soft text-sm">
+					<span>
+						{actionError() ??
+							librariesQuery.error?.message ??
+							"The dashboard data client failed."}
+					</span>
+				</div>
+			</Show>
 			<LibrariesWorkspace
 				busy={
 					createLibraryMutation.isPending ||
@@ -254,7 +307,7 @@ function LibrariesRoute() {
 					librariesQuery.isFetching ||
 					treeQuery.isFetching
 				}
-				libraries={libraries}
+				libraries={libraries()}
 				onCreateLibrary={(name) => {
 					setStatusMessage(null);
 					createLibraryMutation.mutate(name);
@@ -275,8 +328,9 @@ function LibrariesRoute() {
 					setStatusMessage(null);
 					setActionError(null);
 					void librariesQuery.refetch();
-					if (selectedLibraryId) {
-						void refreshLibraryTree(selectedLibraryId);
+					const libraryId = selectedLibraryId();
+					if (libraryId) {
+						void refreshLibraryTree(libraryId);
 					}
 				}}
 				onRestoreNode={(nodeId) => {
@@ -306,21 +360,11 @@ function LibrariesRoute() {
 					setStatusMessage(null);
 					treeMutation.mutate({ kind: "update", nodeId, input });
 				}}
-				selectedLibraryId={selectedLibraryId}
-				selectedNodeId={selectedNodeId}
-				tree={treeQuery.data ?? null}
+				selectedLibraryId={selectedLibraryId()}
+				selectedNodeId={selectedNodeId()}
+				tree={treeData()}
 				treeError={treeQuery.error?.message}
-				treeState={
-					selectedLibraryId === null
-						? "empty"
-						: treeQuery.isLoading
-							? "loading"
-							: treeQuery.error
-								? "error"
-								: (treeQuery.data?.nodes.length ?? 0) === 0
-									? "empty"
-									: "ready"
-				}
+				treeState={treeState()}
 			/>
 		</div>
 	);

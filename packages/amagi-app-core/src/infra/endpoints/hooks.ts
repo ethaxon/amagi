@@ -1,27 +1,33 @@
-import { useAtomValue } from "jotai";
-import type { Atom } from "jotai/vanilla";
-import { useAppCoreInjection } from "../app";
-import { APP_CORE_ENDPOINTS_SERVICE, type EndpointsService } from "./service";
+import { type Accessor, createMemo } from "solid-js";
+import { useAppServices } from "../app/services-context";
+import { useObservable } from "../utils/rx";
+import {
+	type ConnectionStatus,
+	type EndpointsSnapshot,
+	isUnreachableEndpointsSnapshot,
+} from "./core";
+import type { EndpointsService } from "./service";
 
 export function useAppCoreEndpointsService(): EndpointsService {
-	return useAppCoreInjection(APP_CORE_ENDPOINTS_SERVICE);
+	return useAppServices().endpoints;
 }
 
-function useEndpointsAtomValue<T>(
-	selector: (service: EndpointsService) => Atom<T>,
-): T {
+export function useAppCoreEndpointSnapshot(): Accessor<EndpointsSnapshot> {
 	const service = useAppCoreEndpointsService();
-	return useAtomValue(selector(service), { store: service.store });
+	return useObservable(service.snapshot$);
 }
 
-export function useAppCoreEndpointSnapshot() {
-	return useEndpointsAtomValue((service) => service.snapshotAtom);
+export function useAppCoreConnectionStatus(): Accessor<ConnectionStatus> {
+	const snapshot = useAppCoreEndpointSnapshot();
+	return createMemo(() => snapshot().connectionStatus);
 }
 
-export function useAppCoreConnectionStatus() {
-	return useEndpointsAtomValue((service) => service.connectionStatusAtom);
-}
-
-export function useAppCoreConnectionMessage() {
-	return useEndpointsAtomValue((service) => service.connectionMessageAtom);
+export function useAppCoreConnectionMessage(): Accessor<string | null> {
+	const snapshot = useAppCoreEndpointSnapshot();
+	return createMemo(() => {
+		const current = snapshot();
+		return isUnreachableEndpointsSnapshot(current)
+			? current.connectionMessage
+			: null;
+	});
 }

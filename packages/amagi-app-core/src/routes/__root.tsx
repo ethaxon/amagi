@@ -1,19 +1,23 @@
 import { AppLayout } from "@ethaxon/amagi-app-core/components/layout/app-layout";
-import { createRootRouteWithContext, Outlet } from "@tanstack/react-router";
-import { TanStackRouterDevtools } from "@tanstack/react-router-devtools";
-import type { Injector } from "injection-js";
+import { createRootRouteWithContext, Outlet } from "@tanstack/solid-router";
+import { TanStackRouterDevtools } from "@tanstack/solid-router-devtools";
+import { Toaster } from "solid-sonner";
+import type { AppServices } from "../infra/app";
 
-const RootLayout = () => (
-	<>
-		<AppLayout>
-			<Outlet />
-		</AppLayout>
-		<TanStackRouterDevtools />
-	</>
-);
+function RootLayout() {
+	return (
+		<>
+			<AppLayout>
+				<Outlet />
+			</AppLayout>
+			<Toaster />
+			<TanStackRouterDevtools />
+		</>
+	);
+}
 
 export interface AppRouterContext {
-	injector: Injector;
+	services: AppServices;
 }
 
 export const Route = createRootRouteWithContext<AppRouterContext>()({

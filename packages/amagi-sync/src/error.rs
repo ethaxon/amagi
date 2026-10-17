@@ -4,7 +4,7 @@ pub type SyncResult<T> = Result<T, SyncError>;
 
 #[derive(Debug, Snafu)]
 pub enum SyncError {
-    #[snafu(display("sync database runtime is not available"))]
+    #[snafu(display("sync database connection is not available"))]
     DatabaseUnavailable,
 
     #[snafu(display("sync database operation failed during {action}"))]
@@ -25,7 +25,7 @@ pub enum SyncError {
     #[snafu(display("sync profile was not found or is not visible to the current principal"))]
     ProfileNotFound,
 
-    #[snafu(display("sync profile is disabled and cannot be used by sync runtime"))]
+    #[snafu(display("sync profile is disabled and cannot be used for synchronization"))]
     ProfileDisabled,
 
     #[snafu(display("sync profile rule was not found or is not visible to the current principal"))]

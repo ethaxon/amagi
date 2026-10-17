@@ -24,27 +24,30 @@
 		"lint": "biome check",
 		"lint-fix": "biome check --write",
 		"typecheck": "tsc -b --force",
-		"test": "vitest run --root . --config vitest.config.ts"
+		"dev-cli": "node scripts/dev-cli.ts",
+		"test": "pnpm test:dev-cli && vitest run --root . --config vitest.config.ts",
+		"test:dev-cli": "node --test \"scripts/**/*.test.ts\""
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.4.14",
+		"@inquirer/prompts": "^8.8.1",
 		"@j178/prek": "^0.4.0",
+		"@optique/core": "^1.4.0",
+		"@optique/discover": "^1.4.0",
 		"@playwright/cli": "^0.1.13",
 		"@playwright/test": "^1.60.0",
+		"@solidjs/testing-library": "1.0.0-rc.2",
+		"@solidjs/vite-plugin": "^3.0.1",
 		"@tailwindcss/vite": "^4.2.4",
-		"@tanstack/router-plugin": "^1.168.6",
-		"@testing-library/react": "^16.3.2",
+		"@tanstack/router-plugin": "^1.170.0",
 		"@types/jsdom": "^28.0.3",
 		"@types/node": "^25.6.0",
-		"@types/react": "^19.2.14",
-		"@types/react-dom": "^19.2.3",
-		"@vitejs/plugin-react": "^6.0.1",
 		"async-mutex": "^0.5.0",
+		"daisyui": "^5.8.3",
 		"happy-dom": "^20.9.0",
 		"jsdom": "^29.1.1",
+		"marked": "^18.3.0",
 		"playwright": "^1.60.0",
-		"react": "^19.2.5",
-		"react-dom": "^19.2.5",
 		"rxjs": "^7.8.2",
 		"shx": "^0.4.0",
 		"tsdown": "^0.22.0",
@@ -53,9 +56,10 @@
 		"vitest": "^4.1.5"
 	},
 	"dependencies": {
-		"@tanstack/react-router": "^1.170.4",
-		"@tanstack/react-router-devtools": "^1.167.0",
+		"@solidjs/web": "^2.0.4",
+		"@tanstack/solid-router": "2.0.0-rc.12",
+		"@tanstack/solid-router-devtools": "2.0.0-rc.9",
 		"es-toolkit": "^1.46.1",
-		"injection-js": "^2.6.1"
+		"solid-js": "^2.0.4"
 	}
 }

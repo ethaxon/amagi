@@ -4,16 +4,15 @@
 	"type": "module",
 	"dependencies": {
 		"@ethaxon/amagi-app-core": "workspace:*",
+		"@solidjs/web": "^2.0.4",
 		"@tailwindcss/vite": "^4.2.4",
-		"@tanstack/react-db": "^0.1.83",
-		"@tanstack/react-form": "^1.32.0",
-		"@tanstack/react-query": "^5.100.10",
-		"@tanstack/react-router": "^1.170.4",
-		"@tanstack/react-table": "^8.21.3",
-		"jotai": "^2.20.0",
-		"react": "^19.2.5",
-		"react-dom": "^19.2.5",
+		"@tanstack/form-core": "^1.33.6",
+		"@tanstack/solid-query": "6.0.0-rc.6",
+		"@tanstack/solid-router": "2.0.0-rc.12",
+		"@tanstack/solid-store": "1.0.0-alpha.0",
+		"daisyui": "^5.8.3",
 		"rxjs": "^7.8.2",
+		"solid-js": "^2.0.4",
 		"tailwindcss": "^4.3.0"
 	},
 	"scripts": {

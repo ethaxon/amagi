@@ -4,25 +4,24 @@
 
 This document defines the information architecture, key pages, frontend data flow, UI component standard, and recommended directory structure for amagi Dashboard Web and Extension Web.
 
-Initial `just dev` hands-on use has shown that the current frontend is still an engineering draft: many components use raw browser-native styles, features are piled into a single screen, menu/routing hierarchy is weak, the extension popup is only a lightweight entrypoint instead of a complete extension app, and React code uses local hooks to manually simulate data synchronization. The frontend main line must pay down this architecture and UX debt before expanding product scope further.
+Initial `just dev` hands-on use has shown that the current frontend is still an engineering draft: many components use raw browser-native styles, features are piled into a single screen, menu/routing hierarchy is weak, the extension popup is only a lightweight entrypoint instead of a complete extension app, and frontend code manually simulates data synchronization with local state. The frontend main line must pay down this architecture and UX debt before expanding product scope further.
 
 The frontend baseline is now:
 
-- Vite
-- React 19+, preferring Suspense / concurrent-friendly data boundaries
-- shadcn/ui + Tailwind CSS as the default component and styling system; the project applies its shadcn preset with `pnpm dlx shadcn@latest apply --preset bJMSkfGi` by default
-- TanStack Router for Dashboard Web and Extension Web SPA routing
-- TanStack Query for server data fetching, caching, invalidation, and synchronization
-- TanStack DB to enhance Query with reactive, client-first API data storage
-- TanStack Form for form editing, validation, and submit state
-- TanStack Table for table/list presentation
-- Jotai for cross-component local UI state or complex client state
-- RxJS for complex asynchronous event streams such as extension runtime messages, browser capability state, and sync progress streams
-- `injection-js` for constructing immutable domain services; React only consumes atoms, queries, forms, and commands exposed by those services
+- Vite + `@solidjs/vite-plugin`
+- SolidJS 2.0 (`solid-js` + `@solidjs/web`), using native async reactive graph primitives and `<Loading>` / `<Errored>` boundaries
+- DaisyUI v5 + Tailwind CSS v4 as the default component and styling system (paired with `@lucide/solid` icons and `solid-sonner` toasts)
+- TanStack Router (`@tanstack/solid-router`) for Dashboard Web and Extension Web SPA routing
+- TanStack Query (`@tanstack/solid-query`) for server data fetching, caching, invalidation, and synchronization
+- TanStack Form (a thin Solid 2.0 adapter over `@tanstack/form-core` + `@tanstack/solid-store`, ready to align with `@tanstack/solid-form` v2 once released) for form editing, validation, and submit state
+- TanStack Store (`@tanstack/solid-store`) and Solid signals for cross-component local UI state or complex client state
+- TanStack Table (`@tanstack/table-core` / Solid 2 adapter) when rich table column models are needed, avoiding hand-rolled table state machines
+- RxJS for complex asynchronous event streams such as extension messages, browser capability state, and sync progress streams
+- Effect Layer for constructing immutable domain services; Solid consumes streams, queries, forms, and commands exposed by those services through fine-grained read bridges
 
-Formal user paths must no longer be implemented as raw `<button>` / `<select>` / inline style / demo-form UI. Native elements are acceptable only inside shadcn wrappers or unavoidable boundaries such as file inputs.
+Formal user paths must no longer be implemented as raw unstyled `<button>` / `<select>` / inline style / demo-form UI. Interactive controls should use DaisyUI semantic classes and Tailwind layout/spacing rhythm consistently.
 
-When a shadcn preset already exists, AI-generated UI mockups are not visual authority. Google Stitch / Figma drafts are useful only for information architecture, page hierarchy, and state coverage exploration; final visual tokens, component shapes, and interaction baselines come from the project preset, Tailwind theme, and actual code.
+Visual tokens, component shapes, and interaction baselines come from the DaisyUI theme system, Tailwind theme, and actual code. Google Stitch / Figma drafts are useful only for information architecture, page hierarchy, and state coverage exploration, not as visual authority.
 
 Current development-time calling convention:
 
@@ -31,7 +30,7 @@ Current development-time calling convention:
 - the default local pairing is `http://localhost:4174` or `http://127.0.0.1:4174` -> API server `http://127.0.0.1:7800`
 - the API server provides a restricted CORS baseline that allows those two Dashboard dev origins to send requests with `Authorization` and `X-Amagi-Oidc-Source`
 
-For architecture see `001-ARCHITECTURE.md`.
+For architecture see `000-OVERVIEW.md`.
 For API see `004-API.md`.
 
 ---
@@ -77,7 +76,7 @@ Routes and navigation must be gated by client configuration and login state:
 - When server meta is loaded but there is no current authenticated source, only `Welcome` and `Client Settings` are shown; protected entries such as Libraries, Search, Sync, Transfers, and Native must not appear.
 - “Logged in” does not mean `selectedAuthSource` is non-null, and it does not mean a token field exists. It must be expressed by `AmagiAuthService` deriving the current selected source authenticated predicate and valid authorization header from the SecurityDept registry/service.
 - After login, Dashboard defaults to Libraries, while the extension popup defaults to the Sync / Export primary workspace.
-- Protected route loaders / beforeLoad handlers / wrappers consume `AmagiAuthService`. When SecurityDept provides a matching TanStack Router guard, use that guard first; non-React contexts not covered by SecurityDept fetch the service directly from the injector and return to Welcome when the requirement is not met.
+- Protected route loaders / beforeLoad handlers / wrappers consume `AmagiAuthService`. When SecurityDept provides a matching TanStack Router guard, use that guard first; non-component contexts not covered by SecurityDept fetch the service directly from the host’s typed services and return to Welcome when the requirement is not met.
 
 The app shell needs at minimum:
 
@@ -156,33 +155,25 @@ Displays:
 - preview history
 - last sync status
 
-The current Iter11 baseline only implements the first sync profile management screen, including:
+Profile management exposes profiles, targets and rules. Show the API error code and message on failure. Creating a normal library requires an explicit user action, never an implicit sync preview side effect.
 
-- auth panel: API base URL, OIDC source, SecurityDept backend-oidc login / clear local token-set state, authentication status display
-- normal library action: an explicit `Create Demo Library` button calls `/api/v1/dashboard/libraries` with `kind=normal` to resolve the extension manual sync empty-library precondition; sync preview/background must not trigger this silently
-- the early advanced dev bearer fallback is now classified as transition debt; the formal UI does not keep `devBearerToken` or similar manually entered bearer configuration
-- profile list: name, enabled, mode, default direction, conflict policy
-- selected profile detail: edit profile, list targets, add/delete target, list rules, add/edit/delete rule
-- error panel: display API error code / message
+Shared UI requirements:
 
-Dashboard and Extension already share the same `packages/amagi-app-core` composition root and continue to extend bookmark management on top of that baseline:
-
-- Add or refactor `packages/amagi-app-core` / the shared frontend app layer based on shadcn + Tailwind CSS and `injection-js` in non-reflect-metadata mode; bookmark management should no longer be assembled from demo forms or raw native controls inside Dashboard / Extension.
+- `packages/amagi-app-core` / the shared frontend app layer is built on SolidJS 2.0 + DaisyUI + Tailwind CSS and Effect layers; bookmark management should no longer be assembled from demo forms or unstyled raw controls inside Dashboard / Extension.
 - The current shared package foundation must evolve into reusable bookmark tree, node editor, create actions, move target picker, delete/restore action entrypoints, HTML import/export panel, native transfer panel, command/search entry, responsive layout primitives, and loading / empty / error / populated / stale states.
 - The HTML import/export panel receives typed callbacks from the container; the shared UI owns file reading, mode selection, target/root selectors, excluded paths/titles, preview summary, apply confirmation, and export download, but not auth, API base URLs, or business clients.
 - The extension popup is the compact form of the full amagi extension SPA. It should carry the main entrypoints for cloud bookmark CRUD, search, sync preview/apply, HTML import/export, and native browser tree transfer. Because width is constrained, the popup can reprioritize hierarchy through navigation menus, tabs, drill-down views, command palette, and bottom actions, but core functionality must not be moved permanently to options-only workflows.
 - Extension options / side panel reuse the same routes, feature components, and data layer. Options mainly carries connection settings, permissions, debugging, long forms, and advanced configuration; side panel provides a wider layout for sustained management. An action may be options-only only when browser capability or file-selection constraints explicitly require it.
-- `apps/dashboard-web` and `apps/extension-web` now mount the same `packages/amagi-app-core` `AppCore` composition root. Dashboard uses browser history; extension popup / options / sidepanel reuse the same route tree and choose default entry flows through host config plus memory history. Hosts only assemble host providers, history, and capability adapters, then bind a host-specific `StorageService` in the composition root; `provideSettings()` reads its default seed from `storageService.local`, while auth client handles derive persistent/session record stores from the same service instead of flattening domain-internal initialization details into host-specific runtime wiring.
-- Extension host asynchronous storage boundaries should live inside `StorageService`, which exposes raw local/session storage areas backed by the browser's available storage primitives. Domain services own their own keys, codecs, and prefix rules on top of those areas; the host only creates the injector, renders the shell, and may call `runAppInitializers()` asynchronously as a provider-initializer dispatch path. Do not turn the host back into the owner of per-domain seed orchestration, do not hang shell render on `runAppInitializers()`, and do not fall back to duplicated router/provider shells per entrypoint or a raw runtime-shaped dependency on the shared UI main path.
+- Dashboard uses browser history. The popup, options page and side panel use the same route tree with separate memory histories and service containers. Hosts supply storage, the auth entry factory, the business client factory and the manual sync capability (explicitly `null` when unsupported).
+- The host mounts the shared router and Solid shell once the typed `AppServices` are constructed. This does not wait for storage hydration, network probes or authentication decisions; consumers await only the domain output they need.
 - UI must be responsive for:
   - desktop Dashboard wide screens
   - mobile Web / PWA narrow screens
   - browser extension popup
   - browser extension side panel / options page
-- The shared app package does not own auth or API base URL; Dashboard Web / Extension Web bind the API client, authorization header, feature flags, navigation/history, and host capability adapters through the injector at the composition root.
-- Generated shadcn components, Tailwind tokens, and design constraints should live in the shared package or a reusable theme layer, so Dashboard and Extension do not fork separate button, table, and tree-node styles.
-- Apply the shadcn preset with `pnpm dlx shadcn@latest apply --preset bJMSkfGi`. Workers should apply this preset first, then build product-specific components and layouts around it, instead of creating a separate visual style from external AI mockups.
-- Feature components should not keep API fetches, auth-header assembly, URL construction, browser API mocks, or multi-layer `useEffect` data orchestration long-term; that logic belongs in route loaders, Query hooks, client packages, Jotai atoms, or RxJS stream boundaries.
+- The shared app package does not own auth or API base URL; Dashboard Web / Extension Web bind the API client, authorization header, feature flags, navigation/history, and host capability adapters through Effect layers at the composition root.
+- DaisyUI theme configuration, Tailwind tokens, and shared layouts/primitives live in `packages/amagi-app-core`, so Dashboard and Extension do not fork separate button, table, and tree-node styles.
+- Feature components should not keep API fetches, auth-header assembly, URL construction, browser API mocks, or multi-layer effect data orchestration long-term; that logic belongs in route loaders, TanStack Query, client packages, TanStack Store, or RxJS stream boundaries.
 
 ### 4.5 Vault Page
 
@@ -230,31 +221,30 @@ Client Settings must follow this structure:
 
 ## 5. State Management Strategy
 
-### 5.0 Client Runtime and Auth State
+### 5.0 Client Service Container and Auth State
 
-Cross-component state such as server API source, server meta, enabled auth sources, selected auth source, login sessions, theme, and log level must not be bound to React page-local variables. It should be owned by immutable domain services/controllers created at the host composition root, then bridged into React through Jotai atoms attached to those services, `atomWithObservable`, or an equivalent read adapter. Future domain services should follow the same style: React is a UI rendering library, not the owner of business state machines, output-local readiness decisions, host capability orchestration, or API/client derivation logic.
+Cross-component state such as server API source, server meta, enabled auth sources, selected auth source, login sessions, theme, and log level must not be bound to page-local variables. It should be owned by immutable domain services/controllers created at the host composition root, then bridged into Solid through fine-grained reactive read adapters such as `useObservable` returning Solid `Accessor<T>`. Future domain services should follow the same style: Solid is a UI rendering library, not the owner of business state machines, output-local readiness decisions, host capability orchestration, or API/client derivation logic.
 
 `AmagiAuthService` is the standard frontend auth domain service:
 
-- The service object is immutable. Dependencies are injected through `injection-js` tokens, with service internals using `x = inject(TOKEN)` to obtain them.
+- Identify dependencies with Effect `Context.Service`. Resolve them with `yield*` in `Layer.effect` and pass them explicitly to domain constructors. Do not look up dependencies inside service methods or add a UI provider per service.
 - Internally, the service owns the SecurityDept token-set registry, related SecurityDept services, host environment, persistence adapter, callback/location/history/fetch/storage capabilities, and any other necessary host boundary.
-- The SecurityDept registry is the multi-client/source/session truth. Amagi must not maintain a parallel `handles`, `sessions`, `currentAuthSelection`, or custom auth runtime.
-- The service exposes fine-grained Jotai atoms attached to the service object, for example `settingsAtom`, `serverMetaAtom`, `enabledSourcesAtom`, `selectedSourceAtom`, `selectedSessionAtom`, `authorizationHeaderAtom`, `isAuthenticatedAtom`, and `connectionStatusAtom`. These atoms are React read bridges derived from service-owned outputs; whether a given bridge uses Suspense or an initial value depends on the resource semantics of that output rather than a single template.
+- The SecurityDept registry is the multi-client/source/session truth. Amagi must not maintain a parallel `handles`, `sessions`, `currentAuthSelection`, or custom auth session manager.
+- Domain services expose pure RxJS streams (for example `enabledClients$`, `selectedClient$`, `usableAuthorizationHeader$`, and `isAuthenticated$`), bridged into Solid via thin reactive accessors (`useAppCoreEnabledAuthClients`, `useAppCoreSelectedAuthClient`, `useAppCoreIsAuthenticated`). Whether a given bridge uses `<Loading>` or an initial value depends on the resource semantics of that output rather than a single template.
 - `ready` must always be defined against the concrete output a caller depends on instead of acting as a shared lifecycle stage. If a consumer only needs the first `settings$` value, settings readiness is enough; if it actually gates on `isAuthenticated$`, auth readiness must be defined against that output instead.
-- Common reads may get thin hooks. Other UI should obtain atoms from `AmagiAuthService` and use standard `useAtom` / `useAtomValue`; do not create equivalent context hooks on top.
-- Complex auth events, SecurityDept auth event streams, background/session restore, callback resume, browser runtime messages, and similar flows use RxJS bridges over SecurityDept Observable / Subject-like APIs. Ordinary local UI interaction stays in components or local Jotai atoms.
-- TanStack Router guards, TanStack Query query clients, API client factories, and other non-React contexts fetch `AmagiAuthService` directly from the injector. Do not create React provider / context propagation paths for them.
+- Complex auth events, SecurityDept auth event streams, background/session restore, callback resume, browser extension messages, and similar flows use RxJS bridges over SecurityDept Observable / Subject-like APIs. Ordinary local UI interaction stays in component signals or `@tanstack/solid-store`.
+- TanStack Router guards, TanStack Query query clients, API client factories, and other non-component contexts fetch `AmagiAuthService` directly from the host’s typed services. Do not create extra UI context propagation paths for them.
 
 Requirements:
 
 - Dashboard localStorage and Extension chrome storage are persistence adapters, not state sources read and written directly by page components.
-- Login state is expressed by atoms or service methods derived by `AmagiAuthService` from the SecurityDept registry/service.
+- Login state is expressed by streams or service methods derived by `AmagiAuthService` from the SecurityDept registry/service.
 - Application components must not inspect `access_token`, `tokens.accessToken`, or localStorage token fields to decide whether a user is logged in.
 - `devBearerToken`, `manualBearerToken`, `fallbackBearerToken`, and similar manually entered bearer fields must not enter formal UI or persisted configuration. Debugging needs should use a development/mock service with the same shape as the formal auth service.
 
 ### 5.1 Server State
 
-Server state belongs in TanStack Query by default, with TanStack DB added when reactive, client-first collection / local mutation behavior is needed on top of Query. Query-owned state includes:
+Server state belongs in TanStack Query (`@tanstack/solid-query`) by default. Query-owned state includes:
 
 - current user
 - libraries
@@ -265,11 +255,11 @@ Server state belongs in TanStack Query by default, with TanStack DB added when r
 - conflicts
 - unlock state
 
-Do not use component-local `useEffect` + `useState` as the primary data fetching and caching strategy. Components may consume Query / DB results or trigger mutations; invalidation, optimistic updates, retry, background refresh, and error states should be expressed at the Query / DB boundary.
+Do not use component-local `createEffect` + `createSignal` as the primary data fetching and caching strategy. In Solid Query v6 (Solid 2.0 native async model), reading `query.data` participates in `<Loading>` while pending and propagates errors to `<Errored>`; when rendering inline error alerts or local loading states, check `query.isSuccess` before reading `query.data`. Invalidation, optimistic updates, retry, background refresh, and error states should be expressed at the Query boundary.
 
 ### 5.2 Route State
 
-Dashboard Web and Extension Web SPA routing defaults to TanStack Router + URL. Router-owned state includes:
+Dashboard Web and Extension Web SPA routing defaults to TanStack Router (`@tanstack/solid-router`) + URL. Router-owned state includes:
 
 - selected library
 - selected folder
@@ -278,11 +268,11 @@ Dashboard Web and Extension Web SPA routing defaults to TanStack Router + URL. R
 - pagination
 - active tab
 
-Route loaders can cooperate with Query preload / Suspense to avoid hand-written loading waterfalls on initial page entry.
+Route loaders can cooperate with Query preload / `<Loading>` to avoid hand-written loading waterfalls on initial page entry.
 
 ### 5.3 Form State
 
-Create, edit, move, import/export, sync profile/rule, and connection settings forms default to TanStack Form. The form layer owns:
+Create, edit, move, import/export, sync profile/rule, and connection settings forms default to TanStack Form (currently via the thin Solid 2.0 `createForm` adapter over `@tanstack/form-core` + `@tanstack/solid-store`). The form layer owns:
 
 - field-level validation
 - submit lifecycle
@@ -290,7 +280,7 @@ Create, edit, move, import/export, sync profile/rule, and connection settings fo
 - disabled / pending state
 - server error mapping
 
-Do not split complex forms into scattered `useState` and ad-hoc `onChange` combinations.
+Do not split complex forms into scattered `createSignal` and ad-hoc `onInput` combinations.
 
 ### 5.4 Local UI State
 
@@ -302,13 +292,13 @@ Only retains short-lived interaction state, such as:
 - right panel collapse
 - inline form draft
 
-Cross-component local UI state uses Jotai, for example selected rows, command palette, panel layout, and active transfer drafts. Server data, API response caches, and the bookmark tree source of truth do not belong in Jotai.
+Cross-component local UI state uses Solid signals / `@tanstack/solid-store`, for example selected rows, command palette, panel layout, and active transfer drafts. Server data, API response caches, and the bookmark tree source of truth do not belong in local UI stores.
 
 ### 5.5 Asynchronous Event Streams
 
 Complex streaming or multi-source events use RxJS, for example:
 
-- extension background / popup / options runtime messages
+- extension background / popup / options messages
 - browser capability detection state
 - sync progress / pending preview recovery
 - debounced command/search input with cancellation
@@ -474,132 +464,48 @@ At minimum support:
 
 ---
 
-## 10. Recommended Frontend Directory Structure
+## 10. UI Style Recommendations
 
-Dashboard Web, Extension Web, and the shared UI package should move to a multi-page SPA structure. Do not continue expanding the draft mode of a single `App.tsx`, local `api.ts`, and local CSS.
+### 10.0 Formal Component Standard
 
-```
-src/
-  app/
-    router.tsx
-    providers.tsx
-  routes/
-    __root.tsx
-    libraries.tsx
-    search.tsx
-    devices.tsx
-    sync.tsx
-    vault.tsx
-    conflicts.tsx
-    settings.tsx
-  features/
-    libraries/
-    search/
-    devices/
-    sync/
-    vault/
-    conflicts/
-    auth/
-  components/
-    tree/
-    table/
-    diff/
-    forms/
-    layout/
-  lib/
-    api/
-    query/
-    utils/
-    auth/
-  styles/
-```
-
-Extension Web should keep only host assembly in WXT entrypoints:
-
-```
-entrypoints/
-  popup/
-  options/
-  sidepanel/
-src/
-  app/
-  routes/
-  features/
-  extension/
-  lib/
-```
-
-`popup`, `options`, and `sidepanel` should reuse the same router, providers, feature modules, and shared UI. Differences are handled through layout mode, route defaults, capability flags, and container size, not through three forked feature implementations.
-
----
-
-## 11. API Client Recommendations
-
-The current Iter11 baseline already requires pulling requests out of component JSX. In the later multi-resource stage, establish `lib/api/`, organized by resource file:
-
-- `me.ts`
-- `libraries.ts`
-- `nodes.ts`
-- `search.ts`
-- `devices.ts`
-- `syncProfiles.ts`
-- `sync.ts`
-- `vault.ts`
-- `conflicts.ts`
-
-Do not write all requests inside components.
-
----
-
-## 12. UI Style Recommendations
-
-### 12.0 Formal Component Standard
-
-Formal UI must use shadcn/ui + Tailwind CSS as its foundation. Buttons, inputs, selects, menus, tabs, dialogs, popovers, toasts, tables, badges, alerts, tooltips, and command palettes must not remain long-term browser-native default controls.
+Formal UI must use DaisyUI v5 + Tailwind CSS v4 as its foundation. Buttons, inputs, selects, menus, tabs, dialogs, collapse panels, toasts, tables, badges, alerts, and stats must not remain long-term unstyled browser-native controls.
 
 Requirements:
 
-- Apply the project shadcn preset first: `pnpm dlx shadcn@latest apply --preset bJMSkfGi`.
-- Tailwind tokens / theme are the primary styling entrypoint; avoid large inline style blocks in feature components.
+- Enable Tailwind CSS v4 and `@plugin "daisyui"` (with default `light` and prefers-dark `dark` themes) centrally in `packages/amagi-app-core/src/styles/globals.css`, paired with Inter typography and `@lucide/solid` icons.
+- DaisyUI semantic classes and Tailwind tokens are the primary styling entrypoint; avoid large inline style blocks in feature components.
 - Do not treat Stitch / Figma generated drafts as final color or component authority; they are IA / flow references only.
 - Layout uses explicit app shell, navigation, content area, inspector, toolbar, and responsive breakpoints.
-- Feature grouping uses routes, tabs, menus, dialogs, and progressive disclosure instead of piling every operation into one page.
+- Feature grouping uses routes, tabs, menus, collapse panels, dialogs, and progressive disclosure instead of piling every operation into one page.
 - Destructive actions must have readable confirmation and impact summary.
 - Loading, empty, error, unauthenticated, permission-denied, and capability-missing states must be explicit.
 - Wide screen, mobile, extension popup, and side panel / options require visual verification paths.
 
-### 12.0.1 shadcn Preset / Preview Principles
+### 10.0.1 DaisyUI Component and Layout Principles
 
-Reference the official preset create and preview pages:
-
-- `https://ui.shadcn.com/create?preset=bJMSkfGi`
-- `https://ui.shadcn.com/create?preset=bJMSkfGi&item=preview`
-
-This preset is not a purple marketing visual style. It is a low-saturation tool UI built around Nova + Stone + Inter + Lucide. The official examples combine theme tokens, icons, forms, charts, lists, tabs, button groups, badges, dialogs, and empty states in one neutral system, using hierarchy, spacing, and component structure to express state instead of gradients or heavy decoration.
+Amagi follows a low-noise, tool-oriented control-plane aesthetic, relying on semantic hierarchy, spacing, and DaisyUI component structure rather than heavy decoration or gradients.
 
 Implementation requirements:
 
 - Use one app shell and a clear content grid; do not nest the old sidebar/main shell inside a route main and create a squeezed three-column layout.
-- Use cards for independent information blocks or tools; avoid card-in-card. Card internals should follow a structured rhythm like `CardHeader` / `CardContent` / `CardFooter`, not scattered `.panel` blocks and arbitrary margins.
-- Theme tokens only provide the baseline; real page quality comes from component composition. Forms, lists, tables, charts, state prompts, and actions should be grouped by task into scannable modules.
-- Default spacing should stay close to Tailwind/shadcn rhythms such as `gap-4`, `gap-6`, `p-4`, and `p-6`; compact mode may reduce density but must preserve labels, line-height, touch targets, and section spacing.
-- Multi-column forms and tables need responsive breakpoints, horizontal overflow, or grouped disclosure; do not force fixed four-column or six-column layouts into narrow content.
-- shadcn `Button` default height fits single-line actions; multiline list items, navigation items, and profile rows need a dedicated item/card/list primitive or explicit fixed-height removal with stable padding.
-- Forms must use real label / aria relationships; a visual label cannot be just an adjacent `span`.
-- The preview page is a component-composition reference, not business content to copy. Amagi should reuse its theme, spacing, component rhythm, and hierarchy methods, then map them to bookmark, sync, import/export, and settings tasks.
+- Use DaisyUI `card` with `card-body` / `card-title` / `card-actions` for independent information blocks or tools; avoid card-in-card and remove legacy custom `.panel` blocks.
+- Default spacing should stay close to `gap-4`, `gap-6`, `p-4`, `p-5`, and `p-6`; compact mode may reduce density but must preserve labels, line-height, touch targets, and section spacing.
+- Multi-column forms and tables need responsive breakpoints, horizontal overflow, or grouped disclosure (such as native `<details class="collapse collapse-arrow ...">`); do not force fixed four-column or six-column layouts into narrow content.
+- DaisyUI `btn` default height fits single-line actions; multiline list items, navigation items, and profile rows should use `menu` or explicit `h-auto` with stable padding.
+- Forms must use real `<label for="...">` / `aria-label` / `<fieldset>` relationships; a visual label cannot be just an adjacent `span`.
 
-### 12.1 Normal vs Vault
+### 10.1 Normal vs Vault
 
 Must have clear visual distinction:
 
 - Vault uses lock/shield style markers
 - Normal uses regular folder/bookmark icons
 
-### 12.2 Risk Prompts
+### 10.2 Risk Prompts
 
 Sync and conflict-related operations must have clear prompts; they should not be understated.
 
-### 12.3 High Density but Not Crowded
+### 10.3 High Density but Not Crowded
 
 Designed for power users:
 
@@ -608,7 +514,7 @@ Designed for power users:
 
 ---
 
-## 13. Accessibility and Keyboard Operation
+## 11. Accessibility and Keyboard Operation
 
 At minimum support:
 
@@ -620,27 +526,34 @@ At minimum support:
 
 ---
 
-## 14. First-Stage Delivery Focus
+## SolidJS 2.0 and domain services
 
-1. Libraries main interface
-2. Search
-3. Devices
-4. Sync Profiles: Iter11 now has the first management-screen baseline
-5. Preview/Apply Viewer
-6. Vault Unlock
-7. Conflicts
+- Solid owns rendering and fine-grained reactive interaction. Resolve typed dependencies with `yield*` in `infra/app/layers.ts` and pass them to domain constructors. Run `just typecheck`: the sole remaining requirement of `appDomainLayer` must be `AppHost`. Guards and Solid share `AppServices`; neither creates another service container.
+- Follow Solid 2.0 reactive contracts: never destructure reactive `props` and never perform untracked reactive reads at component top level. Derive values with `createMemo` instead of copying them into signals. Keep editable drafts, save and reset in the owning form; lift coordination only for cross-section constraints.
+- Keep single-use Solid bindings and simple helpers or type guards at the call site. Extract for genuine reuse, complexity or independent tests. Rendering must not depend on mutable module state.
+- Reserve Solid 2.0 two-argument `createEffect(compute, apply)` and `onSettled(() => cleanup)` for external subscriptions, timers and browser APIs; do not sequence domain state through effects.
 
-Full historical timeline or complex multi-user sharing interface is not required in the first stage.
+### Starting, reading and releasing services
 
----
+Each page host creates one Effect `ManagedRuntime` outside the UI tree. The host supplies storage, the auth entry factory, the business client factory and the native sync capability (explicitly `null` when unsupported). Each layer constructs its service and dispatches the initial seed once; the domain owns persistence keys, codecs and restoration. Navigation does not recreate services. Host shutdown or construction failure releases the scope, whose finalizer signals `destroyed$` to terminate subscriptions and pending commands.
 
-## 15. Relationship to Other Documents
+Construction does not imply data readiness. Reading client settings waits for the first `settings$` value. A protected route waits for the selected source's auth decision, not for an unrelated slow source. A write racing restoration must wait for the output it depends on so defaults do not overwrite saved settings. Synchronous peeks are private fast paths: public methods return a usable value, wait for it or terminate explicitly on disposal. Place `<Loading>` at the subtree that actually needs that value.
 
-- Architecture: `001-ARCHITECTURE.md`
-- API: `004-API.md`
-- Sync: `005-SYNC.md`
-- Security and unlock: `008-SECURITY.md`
+Endpoint probes and auth clients use base HTTP. Only the business client for protected resources uses the interceptor that depends on settings and auth. Do not route authentication back through an interceptor that needs it or hide the cycle behind a dynamic lookup. Resource requests, error mapping and DTOs belong in shared clients, not in components or host-specific click handlers.
 
----
+### Reviewing forms and side effects
+
+For the API endpoint editor, SettingsService owns the saved value; the section's TanStack Form (`createForm`) owns the draft. Reset restores the saved value; Save submits it and checks connectivity. Derive button availability via `form.Subscribe` / `createMemo` from draft, validation and submission state instead of mirroring it into a boolean with an effect. Lift coordination to the page only for constraints shared by distinct sections.
+
+When reviewing a custom reactive helper, look for a second component needing the same Solid binding. If reading one form requires tracing a route, a controller helper and a view, and the helper only repackages callbacks and fields, keep it in the owning section instead. Independently testable normalization can be a pure function. For a necessary external subscription, use `onSettled` and return an explicit cleanup:
+
+```tsx
+onSettled(() => {
+  const subscription = updates$.subscribe(onUpdate);
+  return () => {
+    subscription.unsubscribe();
+  };
+});
+```
 
 [English](007-WEB-UI.md) | [中文](../zh/007-WEB-UI.md)

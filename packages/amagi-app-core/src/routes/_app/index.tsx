@@ -1,10 +1,9 @@
-import { resolveAppCoreHostConfig } from "@ethaxon/amagi-app-core/infra/app";
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/solid-router";
 
 export const Route = createFileRoute("/_app/")({
 	beforeLoad({ context }) {
 		throw redirect({
-			to: resolveAppCoreHostConfig(context.injector).authenticatedHomePath,
+			to: context.services.hostConfig.authenticatedHomePath,
 		});
 	},
 	component: RedirectToHomeRoute,

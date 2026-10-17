@@ -578,7 +578,7 @@ async fn sync_service_replays_applied_preview_even_after_expiry() {
 }
 
 #[tokio::test]
-async fn sync_service_rejects_disabled_profiles_for_runtime_selection() {
+async fn sync_service_rejects_disabled_profiles_for_sync_selection() {
     let (_postgres, database, sync, bookmarks) = services().await;
     let user_id = Uuid::now_v7();
     insert_user(&database, user_id).await;
@@ -707,8 +707,8 @@ async fn services() -> (
 
 async fn insert_user(database: &DatabaseService, user_id: Uuid) {
     let txn = database
-        .runtime()
-        .expect("database runtime is available")
+        .handle()
+        .expect("database handle is available")
         .connection()
         .begin()
         .await
@@ -775,8 +775,8 @@ async fn create_normal_library(
 
 async fn expire_preview(database: &DatabaseService, user_id: Uuid, preview_id: Uuid) {
     let txn = database
-        .runtime()
-        .expect("database runtime is available")
+        .handle()
+        .expect("database handle is available")
         .connection()
         .begin()
         .await
@@ -803,8 +803,8 @@ async fn load_preview(
     preview_id: Uuid,
 ) -> sync_previews::Model {
     let txn = database
-        .runtime()
-        .expect("database runtime is available")
+        .handle()
+        .expect("database handle is available")
         .connection()
         .begin()
         .await

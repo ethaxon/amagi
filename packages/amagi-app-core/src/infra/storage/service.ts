@@ -1,5 +1,3 @@
-import { InjectionToken, type Provider } from "injection-js";
-
 export interface StorageArea {
 	getRaw(key: string): Promise<string | null | undefined>;
 	setRaw(key: string, value: string): Promise<void>;
@@ -56,18 +54,5 @@ export function createMemoryStorageService(): StorageService {
 	return {
 		local: createMemoryStorageArea(),
 		session: createMemoryStorageArea(),
-	};
-}
-
-export const APP_CORE_STORAGE_SERVICE = new InjectionToken<StorageService>(
-	"APP_CORE_STORAGE_SERVICE",
-);
-
-export function provideStorageService(
-	storageService: StorageService,
-): Provider {
-	return {
-		provide: APP_CORE_STORAGE_SERVICE,
-		useValue: storageService,
 	};
 }

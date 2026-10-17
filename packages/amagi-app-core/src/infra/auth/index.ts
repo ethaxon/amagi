@@ -1,4 +1,11 @@
 export {
+	AmagiAuthClient,
+	createAmagiAuthClientEntry,
+	createAmagiAuthEnvironment,
+	type LoadAmagiBoundUserInfoOptions,
+	type LoginToAmagiOptions,
+} from "./client";
+export {
 	AmagiAuthHost,
 	type AmagiAuthRoutePaths,
 	createAmagiAuthRoutePaths,
@@ -6,23 +13,14 @@ export {
 } from "./core";
 export {
 	useAppCoreAuthService,
-	useAppCoreAuthSessions,
+	useAppCoreEnabledAuthClients,
 	useAppCoreIsAuthenticated,
-	useAppCoreSelectedAuthSession,
-	useAppCoreSelectedAuthSessionReady,
+	useAppCoreSelectedAuthClient,
 	useAppCoreUsableAuthorizationHeader,
 } from "./hooks";
 export {
-	APP_CORE_AUTH_CLIENT_FACTORY,
-	APP_CORE_AUTH_SERVICE,
-	type AppCoreAuthClientFactory,
+	type AppCoreAuthEntryFactory,
 	AuthService,
-	type CreateAppCoreAuthClientOptions,
-	type ProvideAuthOptions,
-	provideAuth,
-	provideAuthService,
+	type CreateAppCoreAuthEntryOptions,
 } from "./service";
-export {
-	AuthSourceSessionStatus,
-	type AuthSourceSessionView,
-} from "./session";
+export type { AuthSourceSessionSignals } from "./session";

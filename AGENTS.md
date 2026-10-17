@@ -1,6 +1,6 @@
 # AGENTS.md
 
-_Single source of truth for agent identity, code standards, and project rules. Symlinked by `CLAUDE.md`; only edit `AGENTS.md` when needed._
+_Single source of truth for agent identity, code standards, and project rules. Edit repository-wide instructions here._
 
 Detailed product, architecture, database, API, sync, browser, security, and delivery rules live in `docs/`. Do not expand this file into a parallel design document.
 
@@ -9,14 +9,13 @@ Detailed product, architecture, database, API, sync, browser, security, and deli
 - **Role**: Expert coding assistant working inside the amagi repository.
 - **Chat language**: Use the user's language. If the user writes Chinese, respond in Chinese.
 - **Code and comments**: English only unless a file already clearly requires another language.
-- **Documentation language**: See Multi-language Docs Section.
+- **Documentation language**: See Documentation below.
 - **Style**: Concise, technical, action-oriented.
 
 ## Required Reading
 
 Start with `docs/zh/000-OVERVIEW.md`, then read the topic documents relevant to the task:
 
-- Architecture: `docs/zh/001-ARCHITECTURE.md`
 - Domain model: `docs/zh/002-DOMAIN-MODEL.md`
 - Database: `docs/zh/003-DATABASE.md`
 - API: `docs/zh/004-API.md`
@@ -25,7 +24,6 @@ Start with `docs/zh/000-OVERVIEW.md`, then read the topic documents relevant to 
 - Dashboard Web UI: `docs/zh/007-WEB-UI.md`
 - Authentication / vault / WebAuthn: `docs/zh/008-SECURITY.md`
 - Repository layout, engineering rules, milestones: `docs/zh/009-REPOSITORY-AND-DELIVERY.md`
-- Frontend React coding discipline: `docs/zh/010-FRONTEND-CODING.md`
 
 ## Project Rules
 
@@ -38,6 +36,7 @@ Start with `docs/zh/000-OVERVIEW.md`, then read the topic documents relevant to 
 ## Tooling & Commands
 
 - Use `just` for repository workflows such as setup, lint, test, typecheck, build, and dev dependencies.
+- Keep shared Just settings in `justfile` and related recipes under `justfiles/` using imports. Preserve public recipe names and forward user arguments through argv.
 - Commands in project recipes should stay idiomatic and user-facing. Do not add `mise exec` to recipes only because an agent's non-interactive shell missed the user's shell initialization.
 - Unless a command explicitly depends on a platform-specific prerequisite, commands in recipes, docs, and examples must remain cross-platform across macOS, Linux, and Windows. Prefer CLI flags or config files over inline `KEY=value command` shell syntax.
 - When this agent shell cannot find `pnpm`, `node`, `cargo`, or another `mise`-managed tool, run the command through the agent environment wrapper, for example:
@@ -49,6 +48,13 @@ mise exec --command "pnpm lint"
 - If a command result is version-sensitive, prefer the versions declared by `mise.toml`, `rust-toolchain.toml`, and workspace package manager config.
 - Iteration close-out should run formatting first, then relevant lint/typecheck/build/test commands.
 
+## Developer CLI
+
+- Run `just dev-cli --help`, `pnpm dev-cli --help`, or `node scripts/dev-cli.ts --help` with the mise-managed Node runtime. The CLI executes native ESM TypeScript.
+- Register commands in `scripts/dev-cli.ts`, keep Optique parsers and prompts in `scripts/commands/`, and put reusable operations in `scripts/lib/`.
+- Commands that prompt default to unattended execution. Use `--interactive` to allow a terminal prompt and `--no-interactive` in automation.
+- `just typecheck` includes `tsconfig.scripts.json`. Run `just test-dev-cli` for the Node CLI tests.
+
 ## Code Standards
 
 - Comments explain why, not what.
@@ -56,9 +62,9 @@ mise exec --command "pnpm lint"
 - TypeScript public APIs should follow the coding standards in `docs/zh/009-REPOSITORY-AND-DELIVERY.md`, including options-object-first public API shape.
 - For rich, stateful, lifecycleful TypeScript objects that are likely to keep a single implementation, prefer `class` over `interface` + object literal + `createXxx()` factory style. Reserve factory/object style for true adapters, pure composition, and multi-implementation seams. Full guidance: `docs/zh/009-REPOSITORY-AND-DELIVERY.md`.
 - Equality comparison rules: compare entities by stable ids, compare ordinary values with `isEqual` from `es-toolkit`, and keep named comparators only for genuinely special comparison semantics. Full guidance: `docs/zh/009-REPOSITORY-AND-DELIVERY.md`.
-- Frontend React code must avoid single-use custom hook overdesign. Keep route-private form/controller logic with the owning component, and only extract hooks when the same React binding must be reused across multiple distinct components. Full guidance: `docs/zh/010-FRONTEND-CODING.md`.
-- In frontend TypeScript/React code, avoid extracting single-use helper functions, reducers, or type guards when the logic is simple and local. Prefer named inline functions at the call site unless reuse, complexity, or independent testing clearly justifies extraction.
-- Prefer pure functions, derived state, lifted/domain-owned state, and explicit data flow over effect-driven synchronization. `useEffect` is for external side effects and must use named inline effect/cleanup functions when present. Full guidance: `docs/zh/010-FRONTEND-CODING.md`.
+- Frontend SolidJS 2.0 code must avoid single-use custom helper/primitive overdesign. Keep route-private form/controller logic with the owning component, do not destructure reactive props or read reactive values untracked at component top level, and only extract shared reactive helpers when the same Solid binding must be reused across multiple distinct components. Full guidance: `docs/zh/007-WEB-UI.md`.
+- In frontend TypeScript/Solid code, avoid extracting single-use helper functions, reducers, or type guards when the logic is simple and local. Prefer named inline functions at the call site unless reuse, complexity, or independent testing clearly justifies extraction.
+- Prefer pure functions, `createMemo` derived state, lifted/domain-owned state, and explicit data flow over effect-driven synchronization. Use Solid 2.0 two-argument `createEffect(compute, apply)` or `onSettled` strictly for external side effects and explicit synchronization boundaries. Full guidance: `docs/zh/007-WEB-UI.md`.
 - For enum-like string domains, use `export const Foo = { ... } as const` + `export type Foo = (typeof Foo)[keyof typeof Foo]` as the canonical source of truth. Do not use `['a', 'b'] as const` + `[number]` as the primary domain definition. If stable iteration order is needed for UI or tests, derive a separate ordered array from the object const.
 - Bash scripts should use `set -e`, `[[ ]]`, and quoted variables.
 - YAML uses 2-space indentation and quotes only when necessary.
@@ -72,17 +78,8 @@ A task is complete only when:
 - New behavior has an appropriate test or verification path.
 - Relevant docs are updated when product, architecture, API, database, sync, security, browser capability, or delivery semantics change.
 
-### Multi-language Docs
+## Documentation
 
-**Directory Structure:**
-- English docs: `docs/{lang}/00x-TITLE.md` (e.g., `docs/en/00x-TITLE.md`)
-
-**Rules:**
-- Translate user-facing docs only (README, docs/00x-*.md); do NOT translate machine-oriented docs (AGENTS.md, CLAUDE.md, etc.)
-- Each doc should have bidirectional language links at the bottom: `[English](../en/xxx.md) | [中文](xxx.md)` (in Chinese docs) or `[English](xxx.md) | [中文](../zh/xxx.md)` (in English docs)
-- Non-English docs must link to other docs in the same language folder when available (e.g., `docs/zh/` links point to `docs/zh/`)
-- For future languages, create `docs/{lang}/` folder and follow the same pattern (e.g., `docs/es/`, `docs/ja/`)
-
-**Current languages:**
-- English: `docs/en/00x-TITLE.md`
-- Chinese: `docs/zh/00x-TITLE.md`
+- Edit English convention documents (`README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`) at the root. Their same-name entries under `docs/en/` are relative symbolic links. Keep the legal license at the root, unchanged.
+- Edit translations in `docs/zh/` and numbered topics under `docs/en/` and `docs/zh/`. Match relative paths, link both languages from each page footer, and resolve links relative to the canonical source. Do not translate agent instructions.
+- Use actual file symlinks on every contributor platform. See [Contributing](CONTRIBUTING.md) for Windows setup. Run `just check-docs-worktree` while editing and `just check-docs` to verify delivery, including Git index mode `120000`.

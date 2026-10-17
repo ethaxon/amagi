@@ -4,25 +4,24 @@
 
 本文档定义 amagi Dashboard Web 与 Extension Web 的信息架构、关键页面、前端数据流、UI 组件标准与推荐目录结构。
 
-`just dev` 初步体验已经暴露出当前前端仍停留在工程草稿状态：组件大量裸写浏览器原生样式，功能堆在单屏，缺乏菜单/路由/层级组织，extension popup 只是轻量入口而不是完整扩展应用，React 代码也用大量局部 hook 手动模拟数据同步。后续前端主线必须先偿还这部分架构与 UX 债务，再继续扩张功能。
+`just dev` 初步体验已经暴露出当前前端仍停留在工程草稿状态：组件大量裸写浏览器原生样式，功能堆在单屏，缺乏菜单/路由/层级组织，extension popup 只是轻量入口而不是完整扩展应用，前端代码也用大量局部状态手动模拟数据同步。后续前端主线必须先偿还这部分架构与 UX 债务，再继续扩张功能。
 
 当前前端基线调整为：
 
-- Vite
-- React 19+，优先使用 Suspense / concurrent-friendly 数据边界
-- shadcn/ui + Tailwind CSS 作为默认组件与样式系统；项目默认通过 `pnpm dlx shadcn@latest apply --preset bJMSkfGi` 应用 shadcn preset
-- TanStack Router 用于 Dashboard Web 与 Extension Web SPA 路由
-- TanStack Query 用于服务端数据获取、缓存、失效与同步
-- TanStack DB 用于在 Query 基础上增强响应式、客户端优先 API 数据存储
-- TanStack Form 用于表单填写、校验与提交状态
-- TanStack Table 用于表格/列表展示
-- Jotai 用于跨组件局部共享 UI 状态或复杂客户端状态
-- RxJS 用于复杂异步事件流，例如 extension runtime messages、browser capability state 与 sync progress stream
-- `injection-js` 用于构造不可变领域服务；React 只消费服务暴露的 atoms、queries、forms 与命令
+- Vite + `@solidjs/vite-plugin`
+- SolidJS 2.0（`solid-js` + `@solidjs/web`），利用原生 async reactive graph 与 `<Loading>` / `<Errored>` 数据边界
+- DaisyUI v5 + Tailwind CSS v4 作为默认组件与样式系统（配 `@lucide/solid` 图标与 `solid-sonner` 通知）
+- TanStack Router（`@tanstack/solid-router`）用于 Dashboard Web 与 Extension Web SPA 路由
+- TanStack Query（`@tanstack/solid-query`）用于服务端数据获取、缓存、失效与同步
+- TanStack Form（基于 `@tanstack/form-core` + `@tanstack/solid-store` 的 Solid 2.0 薄绑定，待 `@tanstack/solid-form` 发布 v2 后平滑对齐）用于表单填写、校验与提交状态
+- TanStack Store（`@tanstack/solid-store`）与 Solid 信号用于跨组件局部共享 UI 状态或复杂客户端状态
+- 表格/列表在需要复杂列模型时采用 TanStack Table（`@tanstack/table-core` / Solid 2 适配），不手写重复表格状态机
+- RxJS 用于复杂异步事件流，例如扩展消息通道事件、browser capability state 与 sync progress stream
+- Effect Layer 用于构造不可变领域服务；Solid 只通过细粒度响应式读桥接消费服务暴露的 streams、queries、forms 与命令
 
-不再接受把正式用户路径实现成裸 `<button>` / `<select>` / inline style / demo form 的草稿 UI。少量原生元素只能存在于 shadcn 封装内部或不可替代的文件输入等边界。
+不再接受把正式用户路径实现成裸无样式 `<button>` / `<select>` / inline style / demo form 的草稿 UI。交互控件应统一使用 DaisyUI 语义类与 Tailwind layout/spacing 节奏。
 
-若已有 shadcn preset，可不再把 AI 设计稿作为视觉权威。Google Stitch / Figma 草图只用于探索信息架构、页面层级和状态覆盖；最终视觉 tokens、组件形态和交互基线以项目 preset、Tailwind theme 与实际代码为准。
+视觉 tokens、组件形态和交互基线以 DaisyUI 主题系统、Tailwind theme 与实际代码为准。Google Stitch / Figma 草图只用于探索信息架构、页面层级和状态覆盖，不作为最终视觉权威。
 
 当前开发期调用约定：
 
@@ -31,7 +30,7 @@
 - 默认本地开发组合是 `http://localhost:4174` 或 `http://127.0.0.1:4174` -> API server `http://127.0.0.1:7800`
 - API server 提供受限 CORS baseline 允许这两个 Dashboard dev origin 发起带 `Authorization` / `X-Amagi-Oidc-Source` 的请求
 
-架构见 `001-ARCHITECTURE.md`。
+架构见 `000-OVERVIEW.md`。
 API 见 `004-API.md`。
 
 ---
@@ -77,7 +76,7 @@ Dashboard Web 与 Extension Web 应共享同一套功能信息架构，只按容
 - 已取得 server meta 但没有当前已认证 source 时，只显示 `Welcome` 与 `Client Settings`；不得展示 Libraries / Search / Sync / Transfers / Native 等受保护功能入口。
 - “已登录”不是 `selectedAuthSource` 非空，也不是某个 token 字段存在；它必须由 `AmagiAuthService` 基于 SecurityDept registry/service 派生的当前选中 source authenticated predicate 与有效 authorization header 表达。
 - 已登录后，Dashboard 默认进入 Libraries，Extension popup 默认进入 Sync / Export 主操作面。
-- 受保护 route 的 loader / beforeLoad / route wrapper 必须统一消费 `AmagiAuthService`。如果 SecurityDept 已提供对应 TanStack Router guard，优先使用 SecurityDept guard；覆盖不到的非 React 上下文直接从 injector 取服务，未通过时回到 Welcome。
+- 受保护 route 的 loader / beforeLoad / route wrapper 必须统一消费 `AmagiAuthService`。如果 SecurityDept 已提供对应 TanStack Router guard，优先使用 SecurityDept guard；覆盖不到的非组件上下文直接从宿主的 `AppServices` 取服务，未通过时回到 Welcome。
 
 应用 shell 至少需要：
 
@@ -156,34 +155,26 @@ Welcome 是状态引导页，不是 marketing landing page。
 - preview history
 - last sync status
 
-当前 Iter11 baseline 只实现 sync profile 管理第一屏，包含：
+配置页管理 profile、target 和规则，API 错误应显示 code 和 message。创建普通库必须由用户发起，不能由同步预览隐式触发。
 
-- auth panel：API base URL、OIDC source、SecurityDept backend-oidc 登录 / 清理本地 token-set state、认证状态展示
-- normal library action：显式 `Create Demo Library` 按钮，调用 `/api/v1/dashboard/libraries` 创建 `kind=normal`，用于解除 extension manual sync 的空 library 前置条件；该动作不得由 sync preview/background 静默触发
-- 早期 advanced dev bearer fallback 已判定为过渡债务；后续正式 UI 不保留 `devBearerToken` 或同类手填 bearer 配置
-- profile list：name、enabled、mode、default direction、conflict policy
-- selected profile detail：编辑 profile、列出 targets、add/delete target、列出 rules、add/edit/delete rule
-- error panel：显示 API error code / message
+共享 UI 约束：
 
-当前 Dashboard / Extension 已共享同一个 `packages/amagi-app-core` 组合根，并继续沿这个基线扩展正式 bookmark 管理 UI：
-
-- 新增或重构 `packages/amagi-app-core` / 前端共享 app 层，基于 shadcn + Tailwind CSS 与 `injection-js` 非 reflect-metadata 模式，不再用 Dashboard / Extension 内 demo form 或裸原生控件拼装书签管理体验。
+- `packages/amagi-app-core` 前端共享 app 层基于 SolidJS 2.0 + DaisyUI + Tailwind CSS 与 Effect Layer，不再用 Dashboard / Extension 内 demo form 或无样式原生控件拼装书签管理体验。
 - 当前共享包基础必须演进为可复用的 bookmark tree、node editor、create actions、move target picker、delete/restore 操作入口、HTML import/export panel、native transfer panel、command/search entry、responsive layout primitive，以及 loading / empty / error / populated / stale 状态。
 - HTML import/export panel 由容器传入 typed callbacks；共享 UI 负责文件读取、模式选择、target/root selector、exclude paths/titles、preview summary、apply confirmation 与 export download，不直接拥有 auth、API base URL 或业务 client。
 - Extension popup 是完整 amagi extension SPA 的紧凑形态，应承载云端 bookmark CRUD、搜索、sync preview/apply、HTML import/export、native browser tree transfer 的主要入口；由于宽度受限，popup 可以用 navigation menu、tabs、drill-down、command palette 与 bottom actions 重排层级，但不能把核心功能长期转移到 options 才能操作。
 - Extension options / side panel 复用同一套 routes、feature components 与数据层。Options 主要承载连接设置、权限、调试、长表单和高级配置；side panel 提供更适合持续管理的宽布局。只有浏览器能力或文件选择限制明确要求时，某个动作才可以在 options 中作为唯一入口。
-- `apps/dashboard-web` 与 `apps/extension-web` 现在都挂载同一个 `packages/amagi-app-core` `AppCore` 组合根。Dashboard 使用 browser history；extension popup / options / sidepanel 复用同一套路由树，通过 host config 与 memory history 决定默认入口。宿主只负责创建 host providers、history 与 capability adapter，并在 composition root 绑定 host-specific `StorageService`；`provideSettings()` 从 `storageService.local` 读取默认 seed，auth client handle 则从同一套 service 派生 persistent/session record store，而不是把领域内部初始化细节平铺在 host 里。
-- Extension host 的异步存储边界应封装在 `StorageService` 内，并暴露底层 browser local/session storage area；各个领域自己在这些 raw area 之上定义 key、codec 与 prefix 规则。host 自身只负责创建 injector、显示 shell，并可异步调用 `runAppInitializers()` 分发 provider initializer。不要把 shell render 挂在 `runAppInitializers()` 完成上，也不要把 per-domain seed orchestration 回退到 host 层，更不要回退到每个 entrypoint 各自复制 router/providers 壳或重新引入 runtime 形状的共享 UI 主路径依赖。
+- Dashboard 使用浏览器 history；popup、options 和 side panel 使用同一路由树、各自的 memory history 和服务容器。宿主传入存储、认证入口、业务 client factory 及手动同步能力；不支持手动同步时显式传 `null`。
+- 宿主获得类型化的 `AppServices` 后挂载共享路由与 Solid shell；这不等待存储恢复、网络探测或登录判定。需要这些结果的页面只等待对应的领域输出。
 - UI 必须响应式适配：
   - PC Dashboard 宽屏
   - mobile Web / PWA 窄屏
   - browser extension popup
   - browser extension side panel / options page
-- 共享 app 包不直接拥有 auth 或 API base URL；Dashboard Web / Extension Web 只在 composition root 通过 injector 绑定 API client、authorization header、feature flags、navigation/history 与宿主 capability adapter。
-- shadcn component 生成物、Tailwind tokens 与设计约束应放在共享包或可复用 theme 层，避免 Dashboard 与 Extension 各自 fork 一套按钮、表格、树节点样式。
-- shadcn preset 的应用命令为 `pnpm dlx shadcn@latest apply --preset bJMSkfGi`。worker 应优先应用该 preset，再围绕产品信息架构补组件和布局，不应根据外部 AI mockup 另起一套视觉风格。
-- feature components 不应长期持有 API fetch、auth header 拼装、URL 拼接、browser API mock 或多层 `useEffect` 数据编排；这些逻辑应下沉到 route loaders、Query hooks、client packages、Jotai atoms 或 RxJS stream 边界。
-- shell 级不应再人为引入一个“全局 bootstrap ready”来挂住整个应用；是否使用 suspense-capable bridge 还是带初值的 bridge，必须由具体输出的资源语义决定。当前 `settings$` 通过 suspense-capable bridge 表达“首个真实 settings 值”这一 ready，而 endpoints/auth 某些 bridge 则保留有意义的 initial value；路由等待必须绑定具体输出，而不是绑定一个假的全局初始化阶段。
+- 共享 app 包不直接拥有 auth 或 API base URL；Dashboard Web / Extension Web 只在 composition root 通过 Effect Layer 绑定 API client、authorization header、feature flags、navigation/history 与宿主 capability adapter。
+- DaisyUI 主题配置、Tailwind tokens 与共享布局/原语应放在 `packages/amagi-app-core`，避免 Dashboard 与 Extension 各自 fork 一套按钮、表格、树节点样式。
+- feature components 不应长期持有 API fetch、auth header 拼装、URL 拼接、browser API mock 或多层 effect 数据编排；这些逻辑应下沉到 route loaders、TanStack Query、client packages、TanStack Store 或 RxJS stream 边界。
+- shell 级不应再人为引入一个“全局 bootstrap ready”来挂住整个应用；是否通过 `<Loading>` 挂起还是保留初值，必须由具体输出的资源语义决定。当前 `settings$` 通过 `useObservable` 表达“首个真实 settings 值”这一 ready，而 session 行状态等读桥接则保留有意义的 initial value；路由等待必须绑定具体输出，而不是绑定一个假的全局初始化阶段。
 
 ### 4.5 Vault 页面
 
@@ -231,32 +222,31 @@ Client Settings 的结构必须与以下语义一致：
 
 ## 5. 状态管理策略
 
-### 5.0 客户端 runtime 与 auth 状态
+### 5.0 客户端服务容器与 auth 状态
 
-服务端 API 源、server meta、启用登录源、当前登录源、登录态、主题/日志级别等跨组件状态不得绑定在 React 页面局部变量里。它们应由领域服务自己持有，并以 RxJS trigger/resource/effect streams 作为核心运行时模型。host composition root 只负责组合不可变领域服务与环境 adapter；React 通过附着在服务对象上的 Jotai atoms、`atomWithObservable` 或等价读桥接消费这些服务输出，不承载业务状态机、resource-local ready 判定或 host capability 编排。
+服务端 API 源、server meta、启用登录源、当前登录源、登录态、主题/日志级别等跨组件状态不得绑定在页面局部变量里。它们应由领域服务自己持有，并以 RxJS trigger/resource/effect streams 作为核心响应式状态管线。host composition root 只负责组合不可变领域服务与环境 adapter；Solid 组件通过 `useObservable` 等细粒度响应式读桥接消费这些服务输出（返回 Solid `Accessor<T>`），不承载业务状态机、resource-local ready 判定或 host capability 编排。
 
 `AmagiAuthService` 是前端 auth 的标准领域服务：
 
-- 服务对象不可变；依赖通过 `injection-js` 的 token 注入，服务内部使用 `x = inject(TOKEN)` 获取 dependency。
+- 使用 Effect `Context.Service` 标识依赖，在 `Layer.effect` 中通过 `yield*` 取得依赖，再显式传给领域服务的构造函数；不要在服务方法中查找容器，也不要为每个服务单独创建 UI Provider。
 - 服务内部持有 SecurityDept token-set registry、相关 SecurityDept service、host environment、persistence adapter、callback/location/history/fetch/storage 等必要能力，并通过 RxJS streams 统一建模 settings seeds、session decisions、authorization header 和 side effects。
-- SecurityDept registry 是 multi-client/source/session truth；amagi 不再维护平行 `handles`、`sessions`、`currentAuthSelection` 或自有 auth runtime。
-- 服务附着细粒度 Jotai atoms，例如 `settingsAtom`、`serverMetaAtom`、`enabledSourcesAtom`、`selectedSourceAtom`、`selectedSessionAtom`、`authorizationHeaderAtom`、`isAuthenticatedAtom`、`connectionStatusAtom` 等；这些 atoms 是从服务内部的 RxJS resource/decision streams 派生出来的 React 读桥接，而不是领域核心状态源。bridge 是否带初值、是否进入 Suspense，都必须服从对应输出流的资源语义，而不是套用统一模板。
+- SecurityDept registry 是 multi-client/source/session truth；amagi 不再维护平行 `handles`、`sessions`、`currentAuthSelection` 或自建认证会话管理器。
+- 领域服务暴露纯粹的 RxJS streams（例如 `enabledClients$`、`selectedClient$`、`usableAuthorizationHeader$`、`isAuthenticated$`），由薄的 Solid 读桥接（如 `useAppCoreEnabledAuthClients`、`useAppCoreSelectedAuthClient`、`useAppCoreIsAuthenticated`）转成响应式 `Accessor<T>`。bridge 是否带初值、是否触发 `<Loading>`，都必须服从对应输出流的资源语义，而不是套用统一模板。
 - `ready` 必须绑定具体输出流定义，而不是当成所有领域共用的一段生命周期。对于 settings，下游若等待首个 `settings$` 值即可视为 ready；对于 auth，下游如果真正依赖的是 `isAuthenticated$`，就应按该输出定义 ready。
-- 常用读取可以提供薄 hooks；其余 UI 直接从 `AmagiAuthService` 取得 atom 并使用标准 `useAtom` / `useAtomValue`，不要再另造同义 context hook。
-- 复杂 auth event、SecurityDept auth event stream、background/session restore、callback resume、browser runtime message 等直接属于服务内部的 RxJS runtime；provider bundle 只负责把外部 options 转成初始 seed 输入，普通局部 UI 交互再保持在组件或 route-local atom controller 中。
-- 领域服务内部订阅统一通过 `DestroyRef` / `destroyRef$` 清理；Jotai bridge 只负责 React 读侧，不额外承担服务生命周期管理。
-- TanStack Router guard、TanStack Query query client、API client factory 等非 React 上下文直接从 injector 获取 `AmagiAuthService`；不要为它们再建立 React provider / context 传递路径。
+- 复杂 auth event、SecurityDept auth event stream、background/session restore、callback resume、浏览器扩展消息等直接属于服务内部的 RxJS 事件管线；领域 Layer 只负责把外部 options 转成初始 seed 输入，普通局部 UI 交互保持在组件信号或 `@tanstack/solid-store` 中。
+- 领域服务内部订阅统一通过 `DestroyRef` / `destroyRef$` 清理；Solid 读桥接通过 `onCleanup` 自动退订，不额外承担服务生命周期管理。
+- TanStack Router guard、TanStack Query query client、API client factory 等非组件上下文直接从宿主的 `AppServices` 获取 `AmagiAuthService`；不要为它们再建立额外 UI context 传递路径。
 
 要求：
 
 - Dashboard localStorage 与 Extension chrome storage 只是 persistence adapter，不是组件直接读写的状态源。
-- 登录状态由 `AmagiAuthService` 从 SecurityDept registry/service 派生的 atom 或 service 方法表达。
+- 登录状态由 `AmagiAuthService` 从 SecurityDept registry/service 派生的 stream 或 service 方法表达。
 - 应用组件不得自行读取 `access_token`、`tokens.accessToken` 或 localStorage token 字段判断是否登录。
 - `devBearerToken`、`manualBearerToken`、`fallbackBearerToken` 等手填 bearer 字段不得进入正式 UI 或持久配置。调试需要时只能提供与正式 auth service 同形状的 development/mock service。
 
 ### 5.1 服务端状态
 
-服务端状态默认交给 TanStack Query，必要时由 TanStack DB 提供响应式、客户端优先的 collection / local mutation layer。Query-owned state 包括：
+服务端状态默认交给 TanStack Query（`@tanstack/solid-query`）。Query-owned state 包括：
 
 - current user
 - libraries
@@ -267,11 +257,11 @@ Client Settings 的结构必须与以下语义一致：
 - conflicts
 - unlock state
 
-禁止用组件内 `useEffect` + `useState` 作为主要数据获取与缓存策略。组件可以消费 Query / DB 结果，或触发 mutation；数据失效、乐观更新、重试、后台刷新和错误状态应由 Query / DB 边界表达。
+禁止用组件内 `createEffect` + `createSignal` 作为主要数据获取与缓存策略。在 Solid Query v6（Solid 2.0 原生 async 模型）中，读取 `query.data` 会在 pending 时挂起 `<Loading>`、在 error 时冒泡到 `<Errored>`；需要页内降级展示错误或局部骨架时，应先检查 `query.isSuccess` 再读取 `query.data`。数据失效、乐观更新、重试、后台刷新和错误状态应由 Query 边界表达。
 
 ### 5.2 路由状态
 
-Dashboard Web 与 Extension Web 的 SPA 路由默认使用 TanStack Router + URL。Router-owned state 包括：
+Dashboard Web 与 Extension Web 的 SPA 路由默认使用 TanStack Router（`@tanstack/solid-router`）+ URL。Router-owned state 包括：
 
 - selected library
 - selected folder
@@ -280,11 +270,11 @@ Dashboard Web 与 Extension Web 的 SPA 路由默认使用 TanStack Router + URL
 - pagination
 - active tab
 
-route loaders 可以与 Query preload / Suspense 协作，避免页面初次进入时出现手写 loading waterfall。
+route loaders 可以与 Query preload / `<Loading>` 协作，避免页面初次进入时出现手写 loading waterfall。
 
 ### 5.3 表单状态
 
-新增、编辑、移动、import/export、sync profile/rule、连接设置等表单默认使用 TanStack Form。表单层负责：
+新增、编辑、移动、import/export、sync profile/rule、连接设置等表单默认使用 TanStack Form（当前基于 `@tanstack/form-core` + `@tanstack/solid-store` 的 Solid 2.0 适配层 `createForm`）。表单层负责：
 
 - field-level validation
 - submit lifecycle
@@ -292,7 +282,7 @@ route loaders 可以与 Query preload / Suspense 协作，避免页面初次进�
 - disabled / pending state
 - server error mapping
 
-不要把复杂表单拆成分散的 `useState` 与 ad-hoc `onChange` 组合。
+不要把复杂表单拆成分散的 `createSignal` 与 ad-hoc `onInput` 组合。
 
 ### 5.4 本地 UI 状态
 
@@ -304,13 +294,13 @@ route loaders 可以与 Query preload / Suspense 协作，避免页面初次进�
 - right panel collapse
 - inline form draft
 
-跨组件共享的局部 UI 状态使用 Jotai，例如 selected rows、command palette、panel layout、active transfer draft。服务端数据、API response cache 与 bookmark tree source of truth 不放入 Jotai。
+跨组件共享的局部 UI 状态使用 Solid signals / `@tanstack/solid-store`，例如 selected rows、command palette、panel layout、active transfer draft。服务端数据、API response cache 与 bookmark tree source of truth 不放入本地 UI store。
 
 ### 5.5 异步事件流
 
 复杂流式或多源事件使用 RxJS，例如：
 
-- extension background / popup / options runtime messages
+- extension background / popup / options 扩展消息
 - browser capability detection state
 - sync progress / pending preview recovery
 - debounced command/search input 与取消
@@ -476,132 +466,48 @@ vault 不应像普通 folder 一样混在 normal tree 中。建议在导航层�
 
 ---
 
-## 10. 推荐前端目录结构
+## 10. UI 风格建议
 
-Dashboard Web、Extension Web 与共享 UI 包应进入多页面 SPA 结构，不再继续扩张单文件 `App.tsx`、本地 `api.ts`、局部 CSS 的草稿模式。
+### 10.0 正式组件标准
 
-```
-src/
-  app/
-    router.tsx
-    providers.tsx
-  routes/
-    __root.tsx
-    libraries.tsx
-    search.tsx
-    devices.tsx
-    sync.tsx
-    vault.tsx
-    conflicts.tsx
-    settings.tsx
-  features/
-    libraries/
-    search/
-    devices/
-    sync/
-    vault/
-    conflicts/
-    auth/
-  components/
-    tree/
-    table/
-    diff/
-    forms/
-    layout/
-  lib/
-    api/
-    query/
-    utils/
-    auth/
-  styles/
-```
-
-Extension Web 应在 WXT entrypoints 下只保留宿主装配：
-
-```
-entrypoints/
-  popup/
-  options/
-  sidepanel/
-src/
-  app/
-  routes/
-  features/
-  extension/
-  lib/
-```
-
-`popup`、`options`、`sidepanel` 应复用同一个 router、providers、feature modules 和共享 UI。差异通过 layout mode、route defaults、capability flags 与容器尺寸处理，而不是 fork 三套功能实现。
-
----
-
-## 11. API 客户端建议
-
-当前 Iter11 baseline 已至少要求把请求从组件 JSX 中抽离。后续多资源阶段建议建立 `lib/api/`，按资源分文件：
-
-- `me.ts`
-- `libraries.ts`
-- `nodes.ts`
-- `search.ts`
-- `devices.ts`
-- `syncProfiles.ts`
-- `sync.ts`
-- `vault.ts`
-- `conflicts.ts`
-
-不要把所有请求写在组件里。
-
----
-
-## 12. UI 风格建议
-
-### 12.0 正式组件标准
-
-正式 UI 必须使用 shadcn/ui + Tailwind CSS 作为基础。按钮、输入框、选择器、菜单、tabs、dialog、popover、toast、table、badge、alert、tooltip、command palette 等不能长期停留在浏览器原生默认样式。
+正式 UI 必须使用 DaisyUI v5 + Tailwind CSS v4 作为基础。按钮、输入框、选择器、菜单、tabs、dialog、collapse、toast、table、badge、alert、stats 等不能长期停留在浏览器原生无样式默认外观。
 
 要求：
 
-- 先应用项目 shadcn preset：`pnpm dlx shadcn@latest apply --preset bJMSkfGi`。
-- Tailwind tokens / theme 是主要样式入口，避免 feature component 内大段 inline style。
+- 在 `packages/amagi-app-core/src/styles/globals.css` 统一启用 Tailwind CSS v4 与 `@plugin "daisyui"`（默认支持 `light` / `dark` 跟随系统主题），配合 Inter 字体与 `@lucide/solid` 图标。
+- DaisyUI 语义类与 Tailwind tokens 是主要样式入口，避免 feature component 内大段 inline style。
 - 不以 Stitch / Figma 生成稿作为最终配色或组件 authority；生成稿只能作为 IA / flow reference。
 - layout 使用明确的 app shell、navigation、content area、inspector、toolbar、responsive breakpoint。
-- 功能分组使用 routes、tabs、menus、dialogs 和 progressive disclosure，不把所有操作堆到一个页面。
+- 功能分组使用 routes、tabs、menus、collapse、dialogs 和 progressive disclosure，不把所有操作堆到一个页面。
 - destructive actions 必须有可读的 confirmation 与影响摘要。
 - loading、empty、error、unauthenticated、permission denied、capability missing 都必须有明确状态。
 - 宽屏、mobile、extension popup、side panel / options 必须有视觉验证路径。
 
-### 12.0.1 shadcn preset / preview 使用原则
+### 10.0.1 DaisyUI 组件与布局原则
 
-参考官方 preset 创建页与 preview 页：
-
-- `https://ui.shadcn.com/create?preset=bJMSkfGi`
-- `https://ui.shadcn.com/create?preset=bJMSkfGi&item=preview`
-
-该 preset 的视觉原则不是紫色 marketing 风格，而是 Nova + Stone + Inter + Lucide 的低饱和、工具型界面。官方示例把主题 token、图标、表单、图表、列表、tabs、button group、badge、dialog、empty state 组合在同一套中性色系统里，靠层级、留白和组件结构表达状态，而不是靠大面积渐变或强装饰。
+Amagi 采用低噪音、工具型控制台视觉基线，靠语义层级、留白和 DaisyUI 组件结构表达状态，而不是靠大面积渐变或强装饰。
 
 实现要求：
 
 - 页面使用单一 app shell 和清晰 content grid；不要在一个 route main 里再嵌套旧 sidebar/main shell，避免三列挤压。
-- 卡片用于独立信息块或工具面板；不要 card-in-card。卡片内部应使用类似 `CardHeader` / `CardContent` / `CardFooter` 的结构化节奏，而不是散落的 `.panel` 和任意 margin。
-- 主题 token 只定义基线；真实页面质量来自组件组合。表单、列表、表格、图表、状态提示、操作按钮应按任务聚合成可扫描的模块。
-- 默认留白应接近 Tailwind/shadcn 的 `gap-4`、`gap-6`、`p-4`、`p-6` 节奏；紧凑模式可以降低密度，但不能牺牲 label、行高、触控目标和 section 间距。
-- 多列表单和表格必须有响应式断点、横向 overflow 或分组折叠；不能固定四列/六列挤压。
-- shadcn `Button` 默认高度适合单行 action；多行列表项、导航项和 profile row 应使用专门的 item/card/list primitive，或显式取消固定高度并设置稳定 padding。
-- 表单必须使用真实 label / aria 关系；视觉 label 不能只是相邻 `span`。
-- preview 页可以作为组件组合参考，但不能把示例业务卡片逐字复制到产品。Amagi 应复用其主题、spacing、component rhythm 和层级方法，再映射到书签、同步、导入导出、设置等真实任务。
+- 卡片使用 DaisyUI `card` + `card-body` / `card-title` / `card-actions` 表达独立信息块或工具面板；不要 card-in-card，不再保留散落的自定义 `.panel` 类。
+- 默认留白保持 `gap-4`、`gap-6`、`p-4`、`p-5`、`p-6` 节奏；紧凑模式可以降低密度，但不能牺牲 label、行高、触控目标和 section 间距。
+- 多列表单和表格必须有响应式断点、横向 overflow 或分组折叠（例如原生 `<details class="collapse collapse-arrow ...">`）；不能固定四列/六列挤压。
+- DaisyUI `btn` 默认高度适合单行 action；多行列表项、导航项和 profile row 应使用 `menu` 或显式 `h-auto` + 稳定 padding。
+- 表单必须使用真实 `<label for="...">` / `aria-label` / `<fieldset>` 关系；视觉 label 不能只是相邻 `span`。
 
-### 12.1 normal vs vault
+### 10.1 normal vs vault
 
 必须有清晰视觉区分：
 
 - vault 用 lock/shield 风格标识
 - normal 用普通 folder/bookmark 图标
 
-### 12.2 风险提示
+### 10.2 风险提示
 
 同步与冲突相关操作必须有明确提示，不应弱化。
 
-### 12.3 高密度但不拥挤
+### 10.3 高密度但不拥挤
 
 面向 power user：
 
@@ -610,7 +516,7 @@ src/
 
 ---
 
-## 13. 可访问性与键盘操作
+## 11. 可访问性与键盘操作
 
 至少应支持：
 
@@ -622,27 +528,34 @@ src/
 
 ---
 
-## 14. 首阶段交付重点
+## SolidJS 2.0 与领域服务
 
-1. Libraries 主界面
-2. Search
-3. Devices
-4. Sync Profiles：Iter11 已有第一屏管理 baseline
-5. Preview/Apply Viewer
-6. Vault Unlock
-7. Conflicts
+- Solid 负责渲染与细粒度响应式交互。类型化依赖在 `infra/app/layers.ts` 的 Layer 中用 `yield*` 取得并显式传给领域构造函数。运行 `just typecheck`；`appDomainLayer` 唯一剩余的输入应为 `AppHost`。守卫与 Solid 共享 `AppServices`，不另建服务容器。
+- 遵循 Solid 2.0 响应式契约：不解构组件 `props`，不在组件顶层 untracked 地读取 signal / accessor；通过 `createMemo` 派生状态，表单草稿留在拥有该表单的组件；只有跨区块约束才提升协调逻辑。
+- 单处使用的响应式 helper、简单工具函数或类型守卫保留在调用点；有真实复用、复杂性或独立测试需求时再提取。渲染保持纯净，不依赖可变模块状态。
+- 外部副作用使用 Solid 2.0 双参数 `createEffect(compute, apply)` 或 `onSettled(() => cleanup)`，不用 effect 串联领域状态。
 
-不要求首阶段做到完整的历史时间线或复杂多用户共享界面。
+### 服务的启动、读取和释放
 
----
+每个页面宿主在 UI 树外创建一个 Effect `ManagedRuntime`。宿主提供 storage、认证入口、业务 client factory 和原生同步能力（不支持时为 `null`）。Layer 创建领域实例并投递一次初始 seed；领域自己拥有持久化 key、codec 和恢复逻辑。切换路由不重建服务。宿主关闭或构造失败时释放 scope，finalizer 触发 `destroyed$`，终止订阅和等待中的命令。
 
-## 15. 与其他文档关系
+构造完成不等于业务数据已就绪。读取客户端配置只等首个 `settings$`；进入受保护路由只等当前来源的认证判定，不能被另一个来源的慢恢复阻塞。公开写命令若与恢复竞态，应先等它依赖的输出，避免默认值覆盖已保存设置。同步 peek 只能作为私有快路径；公开方法应返回可用值、等待它，或在服务释放时明确终止。只在实际需要该数据的子树设置 `<Loading>`。
 
-- 架构：`001-ARCHITECTURE.md`
-- API：`004-API.md`
-- 同步：`005-SYNC.md`
-- 安全与解锁：`008-SECURITY.md`
+探测端点和认证客户端使用基础 HTTP；访问受保护资源的业务客户端才经过依赖 settings/auth 的 interceptor。不要让认证请求再次经过依赖认证的拦截器，也不要用动态服务查找来隐藏环。资源请求、错误映射和 DTO 放在共享客户端，不放在组件或各宿主的点击处理器中。
 
----
+### 表单与副作用的评审例子
+
+以 API endpoint 编辑为例：已保存值属于 SettingsService，正在输入的值属于此区块的 TanStack Form（`createForm`）。Reset 读回已保存值，Save 才提交并检查连接。按钮的 disabled 条件由 `form.Subscribe` / `createMemo` 从 draft、校验和提交状态派生，不再维护一个靠 effect 更新的布尔量。只有两个区块确实共享约束时才把协调逻辑提升到页面。
+
+评审自定义响应式 helper 时，先找第二个使用同一 Solid 绑定的组件。若阅读一个表单需要在 route、controller 与 view 间往返，而 helper 只重新打包回调和字段，应将其放回本区块。独立可测试的规范化逻辑可以是纯函数。必须订阅外部系统时，使用 `onSettled` 返回显式 cleanup，例如：
+
+```tsx
+onSettled(() => {
+  const subscription = updates$.subscribe(onUpdate);
+  return () => {
+    subscription.unsubscribe();
+  };
+});
+```
 
 [English](../en/007-WEB-UI.md) | [中文](007-WEB-UI.md)

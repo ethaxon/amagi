@@ -1,6 +1,6 @@
 use amagi_config::{ApiServerConfig, OidcSharedSourceConfig, OidcSourceConfig, SecretString};
 use amagi_securitydept::{
-    AuthRuntime, BackendOidcModeAuthorizeQuery, BackendOidcModeUserInfoRequest,
+    AuthGateway, BackendOidcModeAuthorizeQuery, BackendOidcModeUserInfoRequest,
     OidcCodeCallbackSearchParams,
 };
 use amagi_test_utils::dex::{
@@ -47,9 +47,9 @@ async fn dex_backed_start_and_user_info_work_against_real_provider() {
             .await;
     let issuer_base = dex.issuer_base().to_owned();
     let config = sample_config(format!("{issuer_base}/.well-known/openid-configuration"));
-    let runtime = AuthRuntime::from_api_config(&config);
+    let gateway = AuthGateway::from_api_config(&config);
 
-    let start_response = runtime
+    let start_response = gateway
         .oidc_start("primary", &BackendOidcModeAuthorizeQuery::default())
         .await
         .expect("oidc start succeeds against dex");
@@ -88,7 +88,7 @@ async fn dex_backed_start_and_user_info_work_against_real_provider() {
         .as_str()
         .expect("id token is present");
 
-    let user_info = runtime
+    let user_info = gateway
         .oidc_user_info(
             "primary",
             &BackendOidcModeUserInfoRequest {
@@ -120,9 +120,9 @@ async fn dex_backed_callback_body_return_exchanges_real_authorization_code() {
             .await;
     let issuer_base = dex.issuer_base().to_owned();
     let config = sample_config(format!("{issuer_base}/.well-known/openid-configuration"));
-    let runtime = AuthRuntime::from_api_config(&config);
+    let gateway = AuthGateway::from_api_config(&config);
 
-    let start_response = runtime
+    let start_response = gateway
         .oidc_start("primary", &BackendOidcModeAuthorizeQuery::default())
         .await
         .expect("oidc start succeeds against dex");
@@ -144,7 +144,7 @@ async fn dex_backed_callback_body_return_exchanges_real_authorization_code() {
         .find_map(|(key, value)| (key == "state").then(|| value.into_owned()))
         .expect("callback state is present");
 
-    let callback_body = runtime
+    let callback_body = gateway
         .oidc_callback_body_return(
             "primary",
             OidcCodeCallbackSearchParams {

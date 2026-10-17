@@ -1,6 +1,4 @@
-import type { InjectionToken } from "injection-js";
-import { InjectionToken as InjectionTokenCtor } from "injection-js";
-import { useAppCoreInjector } from "../app";
+import { useAppServices } from "../app";
 
 export * from "./adapter";
 export * from "./api";
@@ -32,11 +30,6 @@ export interface AppCoreManualSyncClient {
 	runApply(): Promise<AppCoreManualSyncState>;
 }
 
-export const APP_CORE_MANUAL_SYNC_CLIENT: InjectionToken<AppCoreManualSyncClient> =
-	new InjectionTokenCtor<AppCoreManualSyncClient>(
-		"APP_CORE_MANUAL_SYNC_CLIENT",
-	);
-
 export function useOptionalAppCoreManualSyncClient(): AppCoreManualSyncClient | null {
-	return useAppCoreInjector().get(APP_CORE_MANUAL_SYNC_CLIENT, null);
+	return useAppServices().manualSync;
 }

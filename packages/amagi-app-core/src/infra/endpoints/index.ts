@@ -4,8 +4,19 @@ export {
 	type ClientOidcSourceMeta,
 	ClientOidcSourceType,
 	ConnectionStatus,
+	createCheckingEndpointsSnapshot,
+	createInitialEndpointsSnapshot,
+	createUnreachableEndpointsSnapshotWithEmptyApiBaseUrl,
+	type DeterminedEndpointsSnapshot,
+	type EndpointsSnapshot,
 	type FetchClientMetaOptions,
 	fetchClientMeta,
+	isEndpointsSnapshotDetermined,
+	isReachableEndpointsSnapshot,
+	isUnreachableEndpointsSnapshot,
+	type ReachableEndpointsSnapshot,
+	type UndeterminedEndpointsSnapshot,
+	type UnreachableEndpointsSnapshot,
 } from "./core";
 export {
 	useAppCoreConnectionMessage,
@@ -13,15 +24,4 @@ export {
 	useAppCoreEndpointSnapshot,
 	useAppCoreEndpointsService,
 } from "./hooks";
-export {
-	APP_CORE_ENDPOINTS_SERVICE,
-	EndpointsService,
-	type ProvideEndpointsOptions,
-	provideEndpoints,
-	provideEndpointsService,
-} from "./service";
-export {
-	createInitialEndpointsSnapshot,
-	type EndpointsSnapshot,
-	isEndpointsSnapshotAvailable,
-} from "./utils";
+export { EndpointsService } from "./service";

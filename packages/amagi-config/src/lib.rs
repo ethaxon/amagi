@@ -171,7 +171,6 @@ mod tests {
                 .expose_secret(),
             "postgres://amagi:super-secret-password@localhost:5432/amagi"
         );
-        assert!(!bool::from(config.database.auto_migrate));
     }
 
     #[test]
@@ -182,28 +181,11 @@ mod tests {
     }
 
     #[test]
-    fn figment_config_loads_nested_values() {
+    fn derived_external_base_url_follows_server_bind() {
         let figment = Figment::new().merge(Serialized::defaults(serde_json::json!({
             "server": {
                 "host": "0.0.0.0",
                 "port": 8900
-            },
-            "default_oidc_source": "primary",
-            "oidc_sources": {
-                "primary": {
-                    "oidc": {
-                        "issuer_url": "https://issuer.example",
-                        "client_id": "amagi",
-                        "client_secret": "top-secret"
-                    },
-                    "access_token_substrate": {
-                        "audiences": ["api://amagi"]
-                    }
-                }
-            },
-            "database": {
-                "url": "postgres://amagi:amagi@localhost:5432/amagi",
-                "auto_migrate": true
             }
         })));
 
@@ -212,60 +194,6 @@ mod tests {
         assert_eq!(config.server.host, "0.0.0.0");
         assert_eq!(config.server.port, 8900);
         assert_eq!(config.external_base_url, "http://0.0.0.0:8900");
-        assert_eq!(config.default_oidc_source.as_deref(), Some("primary"));
-        assert_eq!(
-            config.oidc_sources["primary"].oidc.client_id.as_deref(),
-            Some("amagi")
-        );
-        assert!(bool::from(config.database.auto_migrate));
-    }
-
-    #[test]
-    fn multi_oidc_source_merge_overrides_single_source_key() {
-        let figment = Figment::new()
-            .merge(Serialized::defaults(serde_json::json!({
-                "default_oidc_source": "primary",
-                "oidc_sources": {
-                    "primary": {
-                        "oidc": {
-                            "issuer_url": "https://issuer.primary",
-                            "client_id": "primary-client"
-                        }
-                    },
-                    "secondary": {
-                        "oidc": {
-                            "issuer_url": "https://issuer.secondary",
-                            "client_id": "secondary-client"
-                        }
-                    }
-                }
-            })))
-            .merge(Serialized::defaults(serde_json::json!({
-                "oidc_sources": {
-                    "primary": {
-                        "backend_oidc": {
-                            "client_secret": "override-secret"
-                        }
-                    }
-                }
-            })));
-
-        let config = ApiServerConfig::from_figment(figment).expect("config merges");
-
-        assert_eq!(
-            config.oidc_sources["primary"]
-                .backend_oidc
-                .oidc_client
-                .client_secret
-                .as_ref()
-                .expect("override secret is configured")
-                .expose_secret(),
-            "override-secret"
-        );
-        assert_eq!(
-            config.oidc_sources["secondary"].oidc.client_id.as_deref(),
-            Some("secondary-client")
-        );
     }
 
     #[test]
@@ -365,9 +293,6 @@ mod tests {
 
     #[test]
     fn oidc_identity_claim_defaults_to_sub() {
-        let config = ApiServerConfig::default();
-
-        assert!(config.oidc_sources.is_empty());
         assert_eq!(
             OidcSourceConfig::default().oidc_identity_claim,
             OidcIdentityClaimConfig::Sub

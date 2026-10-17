@@ -1,4 +1,4 @@
-import type { RecordStore } from "./core";
+import type { StorageTrait } from "./core";
 
 export interface BrowserStorageAreaLike {
 	get(
@@ -15,7 +15,7 @@ export interface CreateBrowserStorageRecordStoreOptions {
 
 export function createBrowserStorageRecordStore(
 	options: CreateBrowserStorageRecordStoreOptions,
-): RecordStore {
+): StorageTrait {
 	const prefix = options.prefix ?? "";
 
 	return {

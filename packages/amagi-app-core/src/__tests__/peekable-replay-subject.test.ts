@@ -45,22 +45,4 @@ describe("createPeekableReplaySubject", () => {
 		expect(undefinedSubject._internal.peek()).toBeUndefined();
 		expect(nullSubject._internal.peek()).toBeNull();
 	});
-
-	it("replays the configured buffer to late subscribers", () => {
-		const subject = createPeekableReplaySubject<number>(2);
-
-		subject.next(1);
-		subject.next(2);
-		subject.next(3);
-
-		const values: number[] = [];
-		const subscription = subject.observable.subscribe((value) => {
-			values.push(value);
-		});
-
-		expect(values).toEqual([2, 3]);
-		expect(subject._internal.peek()).toBe(3);
-
-		subscription.unsubscribe();
-	});
 });

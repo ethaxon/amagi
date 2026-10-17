@@ -28,7 +28,7 @@ WXT's positioning should be limited to:
 - Extension development scaffolding
 - Build and cross-browser output layer for manifest/background/popup/options/side panel
 - Extension UI container and entry orchestration layer
-- Accessing browser runtime capabilities via `wxt/browser` / WebExtension API
+- Accessing browser extension capabilities via `wxt/browser` / WebExtension API
 
 The following capabilities should not be frozen in the WXT app shell:
 
@@ -47,7 +47,7 @@ Safari is a special case. The first stage should not promise full bidirectional 
 
 ## 3. Adapter Abstract Interface
 
-The current Iter9 baseline lands shared abstractions in `packages/amagi-app-core/src/infra/manual-sync`:
+Shared sync operations live in `packages/amagi-app-core/src/infra/manual-sync`:
 
 ```typescript
 interface LocalApplyResult {
@@ -94,7 +94,7 @@ Considered the primary platform, targeting support for:
 - Background message shell
 - Popup/options placeholder UI
 
-The current Iter10 baseline implements a WXT + WebExtension baseline:
+The WXT extension uses the following WebExtension capabilities:
 
 - `packages/amagi-app-core/src/infra/webext`
   - `createWebExtBookmarkAdapter({ browser })`
@@ -111,7 +111,7 @@ The current Iter10 baseline implements a WXT + WebExtension baseline:
   - Chrome MV3 real extension load smoke (Playwright Chromium persistent context + popup page check)
   - Firefox / Safari build + manifest smoke baseline
   - Host permissions limited to `http://localhost/*` and `http://127.0.0.1/*`
-  - Runtime config validation before options save and background sync
+  - Extension config validation before options save and background sync
 
 Currently not yet implemented:
 
@@ -119,7 +119,7 @@ Currently not yet implemented:
 - Side panel
 - Complete preview/apply UI interaction
 
-After Iter15, the adapter main line adds these requirements:
+Adapter requirements:
 
 - Select sync source and target subtrees by native browser folder id / path; do not default to whole-tree sync.
 - Special Chromium / Firefox roots such as bookmarks toolbar, other bookmarks, and mobile bookmarks must be normalized by the adapter layer into stable selectors, while UI displays friendly localized names.
@@ -127,7 +127,7 @@ After Iter15, the adapter main line adds these requirements:
 - Extension popup / options / side panel and Dashboard should all expose user entrypoints for bookmark HTML import/export; the popup is a compact SPA, not a lite entrypoint. If browser file selection, permissions, or space constraints prevent a flow from completing inside the popup, the popup must hand off to options or side panel with the same route/context instead of hiding the feature permanently in options.
 - `packages/amagi-app-core/src/infra/manual-sync` owns the unified transfer mode and selector/exclusion types; future native-tree extension modes should reuse those types.
 - `apps/extension-web` may host popup/options/side-panel containers, but sync modes, dedupe, and HTML tree parse/serialize logic must move down into shared slices inside `packages/amagi-app-core`.
-- Starting in Iter17, `packages/amagi-app-core/src/infra/webext` exposes native root/folder discovery, selected subtree load, and browser target preview/apply; Chrome / Firefox toolbar, other/unfiled, mobile, root, and ordinary folders are normalized into `BrowserBookmarkTargetView`. Missing `browser.bookmarks` API or unwritable root targets return typed errors.
+- `packages/amagi-app-core/src/infra/webext` exposes native root/folder discovery, selected subtree load, and browser target preview/apply; Chrome / Firefox toolbar, other/unfiled, mobile, root, and ordinary folders are normalized into `BrowserBookmarkTargetView`. Missing `browser.bookmarks` API or unwritable root targets return typed errors.
 - For Amagi -> browser `overwrite_export`, preview summary counts nodes that will be deleted, and apply prefers `removeTree` for folder/subtree deletion; separators do not participate in dedupe and are not treated as delete keep keys.
 - Conflict resolution UI
 - Real extension OIDC / token-set login loop
@@ -146,7 +146,7 @@ WXT is only used for:
 
 - Organizing the above extension entrypoints
 - Producing build output for Chromium / Firefox
-- Hosting React / Vite and other UI page containers
+- Hosting SolidJS / Vite and other UI page containers
 
 The actual sync flow orchestration should call the shared manual-sync / webext slices inside `packages/amagi-app-core`, rather than writing business logic directly in extension entrypoint files.
 
@@ -170,14 +170,14 @@ Should at minimum include:
 - Last sync status
 - Conflict count
 
-### 4.5 Host Permission and Runtime Config Baseline
+### 4.5 Host Permission and Extension Config Baseline
 
 - Do not add `<all_urls>` to the manifest
 - First-stage host permissions stay limited to `http://localhost/*` and `http://127.0.0.1/*`
 - Validate `apiBaseUrl` and `enabledAuthSources` / `selectedAuthSource` before both options save and background sync (the canonical `ClientSettingsV1` contract comes from the shared app-core settings/auth domain and must not be redefined per extension entrypoint)
-- The extension app-core host should provide a generic `StorageService` over browser local/session storage areas. Client Settings, auth persistent/session record stores, and other domain data should derive their keys and codecs from that shared raw storage boundary so popup/options/background/runtime do not duplicate storage-key and prefix wiring.
+- The extension app-core host should provide a generic `StorageService` over browser local/session storage areas. Client Settings, auth persistent/session record stores, and other domain data should derive their keys and codecs from that shared raw storage boundary so popup/options/background controllers do not duplicate storage-key and prefix wiring.
 - The popup is the extension's primary operation surface. It exposes login / clear auth, cloud bookmark CRUD, search, manual sync preview/apply, HTML import/export, and native browser tree transfer entrypoints; options mainly carries connection settings, permissions, debugging, long forms, and advanced configuration, while reusing the same routes and feature components as popup / side panel
-- Background manual sync obtains `AmagiAuthService` from the injector and uses its SecurityDept registry-backed authorization header; it must not rely on a manually entered bearer token or custom auth runtime as a product path
+- Background manual sync restores the selected source's session using the shared SecurityDept client and extension storage. The worker does not mount a page service container or accept a manually entered bearer.
 - Production self-hosted HTTPS hosts and optional permissions remain future work
 - WXT dev runner should keep persistent browser profiles under `temp/chrome-user-data` and `temp/firefox-user-data` so local extension options and test bookmark trees survive `just dev` restarts. These directories are local-only and ignored by git.
 
@@ -192,7 +192,7 @@ Should at minimum include:
 
 ### 5.1 Overall Strategy
 
-Firefox is no longer planned as a separate first-class adapter package by default. It should reuse the same WXT app and WebExtension adapter, handling differences through WXT's browser target, manifest version target, and runtime feature detection.
+Firefox is no longer planned as a separate first-class adapter package by default. It should reuse the same WXT app and WebExtension adapter, handling differences through WXT's browser target, manifest version target, and feature detection.
 
 ### 5.2 Difference Handling
 
@@ -294,7 +294,7 @@ Recommend establishing:
 - `packages/amagi-app-core/src/infra/webext` or `apps/extension-web/src/extension`
 - `apps/extension-web` (WXT-based extension shell)
 
-Iter9 completes the migration from `packages/browser-adapter-chromium` to the WebExtension adapter slice now hosted inside `packages/amagi-app-core/src/infra/webext`. The path forward should not expand into three separate packages (`browser-adapter-chromium`, `browser-adapter-firefox`, `browser-adapter-safari`), but continue converging in a WXT/WebExtension adapter with limited platform capability overrides.
+Use one WXT/WebExtension adapter; express platform differences as capability overrides.
 
 ### 8.1 `sync-client` Responsibilities
 
@@ -319,9 +319,9 @@ Iter9 completes the migration from `packages/browser-adapter-chromium` to the We
 - Manifest and entrypoint declarations
 - Background/popup/options/side panel hosting and assembly
 - Build, packaging, cross-browser output
-- Mounting the shared `AppCore` shell, host injector, and calling shared packages
+- Mounting the shared `AppCore` shell, host service container, and calling shared packages
 
-Popup, options, and side panel are not three separate products. They should reuse the same `AppCore` shell, routes, feature modules, injector-backed domain services, and React read bridges, changing default route, navigation, and layout density only by container width, permissions, and browser capability. The popup must complete most amagi extension user paths; options is not the only surface for ordinary functionality.
+Popup, options, and side panel are not three separate products. They should reuse the same `AppCore` shell, routes, feature modules, Effect-managed domain services, and Solid read bridges, changing default route, navigation, and layout density only by container width, permissions, and browser capability. The popup must complete most amagi extension user paths; options is not the only surface for ordinary functionality.
 
 Do not deposit the following in this layer:
 
@@ -413,15 +413,6 @@ All critical state must ultimately be recoverable from the server side.
 ### 12.4 Vault Leak Risk
 
 Do not cache vault content into regular extension local state unless there is a very clear security design.
-
----
-
-## 13. Relationship to Other Documents
-
-- Sync semantics: `005-SYNC.md`
-- Web UI: `007-WEB-UI.md`
-- Security boundaries: `008-SECURITY.md`
-- Delivery plan: `009-REPOSITORY-AND-DELIVERY.md`
 
 ---
 

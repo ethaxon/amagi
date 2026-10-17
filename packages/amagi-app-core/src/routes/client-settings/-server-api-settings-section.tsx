@@ -1,33 +1,28 @@
-import { Badge } from "@ethaxon/amagi-app-core/components/ui/badge";
-import { Button } from "@ethaxon/amagi-app-core/components/ui/button";
-import {
-	Field,
-	FieldContent,
-	FieldDescription,
-	FieldLabel,
-	FieldSet,
-} from "@ethaxon/amagi-app-core/components/ui/field";
-import { Input } from "@ethaxon/amagi-app-core/components/ui/input";
 import {
 	connectionStatusLabel,
 	connectionStatusTone,
 } from "@ethaxon/amagi-app-core/infra/app";
 import {
+	createCheckingEndpointsSnapshot,
 	createInitialEndpointsSnapshot,
 	type EndpointsSnapshot,
-	isEndpointsSnapshotAvailable,
+	isReachableEndpointsSnapshot,
+	type ReachableEndpointsSnapshot,
 	useAppCoreEndpointSnapshot,
 	useAppCoreEndpointsService,
 } from "@ethaxon/amagi-app-core/infra/endpoints";
+import { createForm } from "@ethaxon/amagi-app-core/infra/form";
+import { useAppCoreMessageService } from "@ethaxon/amagi-app-core/infra/message";
 import {
+	type ClientSettingsV1,
+	normalizeSettingsApiBaseUrl,
 	useAppCoreSettings,
 	useAppCoreSettingsService,
 } from "@ethaxon/amagi-app-core/infra/settings";
-import { useForm } from "@tanstack/react-form";
-import { RotateCcw, Save, Wifi } from "lucide-react";
-import { useEffect, useState } from "react";
-import { firstValueFrom, take } from "rxjs";
-import type { ClientSettingsV1 } from "../../infra/settings";
+import { RotateCcw, Save, Wifi } from "@lucide/solid";
+import { firstValueFrom, take, takeLast } from "rxjs";
+import { createEffect, createMemo, createSignal, Show } from "solid-js";
+import { ConnectionStatus } from "../../infra/endpoints/core";
 
 type ServerApiFormValues = {
 	apiBaseUrl: string;
@@ -39,10 +34,10 @@ function resolveApiBaseUrlSavePlan(options: {
 	draftEndpointSnapshot: EndpointsSnapshot;
 }): {
 	apiBaseUrlToPersist: string;
-	probedSnapshotToCommit: EndpointsSnapshot | null;
+	probedSnapshotToCommit: ReachableEndpointsSnapshot | null;
 } {
-	const savedApiBaseUrl = options.savedApiBaseUrl.trim();
-	const draftApiBaseUrl = options.draftApiBaseUrl.trim();
+	const savedApiBaseUrl = normalizeSettingsApiBaseUrl(options.savedApiBaseUrl);
+	const draftApiBaseUrl = normalizeSettingsApiBaseUrl(options.draftApiBaseUrl);
 	if (draftApiBaseUrl === savedApiBaseUrl) {
 		return {
 			apiBaseUrlToPersist: draftApiBaseUrl,
@@ -52,7 +47,7 @@ function resolveApiBaseUrlSavePlan(options: {
 
 	if (
 		options.draftEndpointSnapshot.apiBaseUrl !== draftApiBaseUrl ||
-		!isEndpointsSnapshotAvailable(options.draftEndpointSnapshot)
+		!isReachableEndpointsSnapshot(options.draftEndpointSnapshot)
 	) {
 		return {
 			apiBaseUrlToPersist: savedApiBaseUrl,
@@ -66,6 +61,24 @@ function resolveApiBaseUrlSavePlan(options: {
 	};
 }
 
+function describeDraftEndpointSnapshot(snapshot: EndpointsSnapshot): string {
+	switch (snapshot.connectionStatus) {
+		case ConnectionStatus.Reachable: {
+			const sourceCount = snapshot.meta.oidcSources.length;
+			return `Connected. ${sourceCount} auth source${sourceCount === 1 ? "" : "s"} available.`;
+		}
+		case ConnectionStatus.Unreachable:
+			return (
+				snapshot.connectionMessage ??
+				"Connection check failed for this endpoint."
+			);
+		case ConnectionStatus.Checking:
+			return "Checking connection...";
+		case ConnectionStatus.Unknown:
+			return "No connection probe has completed yet.";
+	}
+}
+
 function valuesFromServerApiSettings(
 	settings: ClientSettingsV1,
 ): ServerApiFormValues {
@@ -74,37 +87,38 @@ function valuesFromServerApiSettings(
 	};
 }
 
-export function ServerApiSettingsSection({
-	onClearSettingsPersistenceError,
-	settingsPersistenceError,
-}: {
+export function ServerApiSettingsSection(props: {
 	onClearSettingsPersistenceError: () => void;
 	settingsPersistenceError: string | null;
 }) {
 	const endpointSnapshot = useAppCoreEndpointSnapshot();
 	const endpointsService = useAppCoreEndpointsService();
+	const messageService = useAppCoreMessageService();
 	const settings = useAppCoreSettings();
 	const settingsService = useAppCoreSettingsService();
-	const [saveError, setSaveError] = useState<string | null>(null);
-	const [isCheckingConnection, setIsCheckingConnection] = useState(false);
-	const [draftEndpointSnapshot, setDraftEndpointSnapshot] =
-		useState<EndpointsSnapshot>(() => endpointSnapshot);
-	const form = useForm({
-		defaultValues: valuesFromServerApiSettings(settings),
+
+	const [saveError, setSaveError] = createSignal<string | null>(null);
+	const [isCheckingConnection, setIsCheckingConnection] = createSignal(false);
+	const [probedDraftSnapshot, setProbedDraftSnapshot] =
+		createSignal<EndpointsSnapshot | null>(null);
+
+	const form = createForm<ServerApiFormValues>(() => ({
+		defaultValues: valuesFromServerApiSettings(settings()),
 		onSubmit: async ({ value }) => {
 			setSaveError(null);
-			onClearSettingsPersistenceError();
+			props.onClearSettingsPersistenceError();
 			try {
-				const draftApiBaseUrl = value.apiBaseUrl.trim();
+				const currentSettings = settings();
+				const draftApiBaseUrl = normalizeSettingsApiBaseUrl(value.apiBaseUrl);
 				const { apiBaseUrlToPersist, probedSnapshotToCommit } =
 					resolveApiBaseUrlSavePlan({
-						savedApiBaseUrl: settings.apiBaseUrl,
+						savedApiBaseUrl: currentSettings.apiBaseUrl,
 						draftApiBaseUrl,
-						draftEndpointSnapshot,
+						draftEndpointSnapshot: draftEndpointSnapshot(),
 					});
 
 				if (
-					draftApiBaseUrl !== settings.apiBaseUrl.trim() &&
+					draftApiBaseUrl !== currentSettings.apiBaseUrl &&
 					probedSnapshotToCommit === null
 				) {
 					setSaveError(
@@ -119,77 +133,121 @@ export function ServerApiSettingsSection({
 					);
 				}
 				await settingsService.replaceSettings({
-					...settings,
+					...currentSettings,
 					apiBaseUrl: apiBaseUrlToPersist,
 				});
+				messageService.success("Server API settings applied", {
+					description: `Using ${apiBaseUrlToPersist}`,
+				});
+				setProbedDraftSnapshot(null);
 				form.reset(
 					valuesFromServerApiSettings(
 						await firstValueFrom(settingsService.settings$.pipe(take(1))),
 					),
 				);
 			} catch (error) {
-				setSaveError(error instanceof Error ? error.message : String(error));
+				const errorMessage =
+					error instanceof Error ? error.message : String(error);
+				setSaveError(errorMessage);
+				messageService.error("Failed to apply API endpoint", {
+					description: errorMessage,
+				});
 				throw error;
 			}
 		},
-	});
+	}));
 
-	useEffect(
-		function syncServerApiFormFromSavedSettings() {
+	const formDraftApiBaseUrl = form.useStore((state) => state.values.apiBaseUrl);
+	const isFormDirty = form.useStore((state) => state.isDirty);
+
+	createEffect(
+		() => settings(),
+		(nextSettings) => {
 			if (form.state.isDirty) {
 				return;
 			}
-			form.reset(valuesFromServerApiSettings(settings));
+			form.reset(valuesFromServerApiSettings(nextSettings));
 		},
-		[form, settings],
+		{ defer: true },
 	);
 
-	useEffect(
-		function syncSavedEndpointSnapshotIntoCleanDraft() {
-			if (form.state.isDirty) {
+	createEffect(
+		() => ({ snapshot: endpointSnapshot(), dirty: isFormDirty() }),
+		({ dirty }) => {
+			if (dirty) {
 				return;
 			}
-			setDraftEndpointSnapshot(endpointSnapshot);
+			setProbedDraftSnapshot(null);
 			setSaveError(null);
 		},
-		[endpointSnapshot, form.state.isDirty],
+		{ defer: true },
 	);
 
-	useEffect(
-		function syncDraftSnapshotWithDraftApiBaseUrl() {
-			const draftApiBaseUrl = form.state.values.apiBaseUrl.trim();
-			setDraftEndpointSnapshot((current) =>
-				current.apiBaseUrl === draftApiBaseUrl
-					? current
-					: createInitialEndpointsSnapshot(draftApiBaseUrl),
-			);
-		},
-		[form.state.values.apiBaseUrl],
-	);
+	const draftEndpointSnapshot = createMemo<EndpointsSnapshot>(() => {
+		const normalizedDraft = normalizeSettingsApiBaseUrl(formDraftApiBaseUrl());
+		const probed = probedDraftSnapshot();
+		if (probed && probed.apiBaseUrl === normalizedDraft) {
+			return probed;
+		}
+		const saved = endpointSnapshot();
+		if (saved.apiBaseUrl === normalizedDraft) {
+			return saved;
+		}
+		return createInitialEndpointsSnapshot(normalizedDraft);
+	});
 
-	const canApplyCheckedEndpoint =
-		form.state.values.apiBaseUrl.trim() === settings.apiBaseUrl.trim() ||
-		(draftEndpointSnapshot.apiBaseUrl === form.state.values.apiBaseUrl.trim() &&
-			isEndpointsSnapshotAvailable(draftEndpointSnapshot));
-	const displayedSaveError = saveError ?? settingsPersistenceError;
+	const canApplyCheckedEndpoint = createMemo(() => {
+		const normalizedDraft = normalizeSettingsApiBaseUrl(formDraftApiBaseUrl());
+		const currentDraftSnapshot = draftEndpointSnapshot();
+		return (
+			normalizedDraft === settings().apiBaseUrl ||
+			(currentDraftSnapshot.apiBaseUrl === normalizedDraft &&
+				isReachableEndpointsSnapshot(currentDraftSnapshot))
+		);
+	});
+
+	const displayedSaveError = createMemo(
+		() => saveError() ?? props.settingsPersistenceError,
+	);
 
 	async function checkDraftConnection(
 		apiBaseUrl: string,
 	): Promise<EndpointsSnapshot> {
+		const normalizedApiBaseUrl = normalizeSettingsApiBaseUrl(apiBaseUrl);
 		setSaveError(null);
-		onClearSettingsPersistenceError();
+		props.onClearSettingsPersistenceError();
 		setIsCheckingConnection(true);
+		setProbedDraftSnapshot(
+			createCheckingEndpointsSnapshot(normalizedApiBaseUrl),
+		);
 		try {
 			const probedSnapshot = await firstValueFrom(
-				endpointsService.probeServerMeta$(apiBaseUrl),
+				endpointsService.probeServerMeta$(apiBaseUrl).pipe(takeLast(1)),
 			);
-			setDraftEndpointSnapshot(probedSnapshot);
-			if (probedSnapshot.apiBaseUrl === settings.apiBaseUrl.trim()) {
+			setProbedDraftSnapshot(probedSnapshot);
+			if (!isReachableEndpointsSnapshot(probedSnapshot)) {
+				messageService.error("Connection check failed", {
+					description:
+						probedSnapshot.connectionMessage ??
+						"Connection check failed for this endpoint.",
+				});
+				return probedSnapshot;
+			}
+
+			if (probedSnapshot.apiBaseUrl === settings().apiBaseUrl) {
 				await firstValueFrom(
 					endpointsService.commitProbedSnapshot$(probedSnapshot),
 				);
 			}
 			return probedSnapshot;
+		} catch (error) {
+			const errorMessage =
+				error instanceof Error ? error.message : String(error);
+			setSaveError(errorMessage);
+			messageService.error("Connection check failed", {
+				description: errorMessage,
+			});
+			throw error;
 		} finally {
 			setIsCheckingConnection(false);
 		}
@@ -197,37 +255,37 @@ export function ServerApiSettingsSection({
 
 	return (
 		<form
-			className="space-y-4"
+			class="space-y-4"
 			onSubmit={(event) => {
 				event.preventDefault();
 				event.stopPropagation();
 				void form.handleSubmit();
 			}}
 		>
-			<section className="space-y-4" data-section="server-api">
-				<div className="space-y-1">
-					<h3 className="font-semibold text-foreground text-sm">
+			<section class="space-y-4" data-section="server-api">
+				<div class="space-y-1">
+					<h3 class="font-semibold text-base-content text-sm">
 						Server API settings
 					</h3>
-					<p className="text-muted-foreground text-xs">
+					<p class="text-base-content/70 text-xs">
 						Check validates the current draft endpoint locally. Apply endpoint
 						only commits a checked endpoint draft.
 					</p>
 				</div>
-				<div className="flex flex-wrap items-center gap-2">
-					<Badge
-						variant={connectionStatusTone(
-							draftEndpointSnapshot.connectionStatus,
-						)}
+				<div class="flex flex-wrap items-center gap-2">
+					<span
+						class={[
+							"badge badge-sm",
+							connectionStatusTone(draftEndpointSnapshot().connectionStatus),
+						]}
 					>
-						{connectionStatusLabel(draftEndpointSnapshot.connectionStatus)}
-					</Badge>
+						{connectionStatusLabel(draftEndpointSnapshot().connectionStatus)}
+					</span>
 				</div>
-				<p className="rounded-xl border border-border/60 bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
-					{draftEndpointSnapshot.connectionMessage ??
-						"No connection probe has completed yet."}
+				<p class="rounded-box border border-base-300 bg-base-200/60 px-4 py-3 text-base-content/75 text-sm">
+					{describeDraftEndpointSnapshot(draftEndpointSnapshot())}
 				</p>
-				<FieldSet>
+				<fieldset class="fieldset gap-2">
 					<form.Field
 						name="apiBaseUrl"
 						validators={{
@@ -238,41 +296,51 @@ export function ServerApiSettingsSection({
 						}}
 					>
 						{(field) => (
-							<Field>
-								<FieldLabel htmlFor="client-settings-api-base-url">
+							<div class="space-y-1.5">
+								<label
+									class="label font-medium text-sm"
+									for="client-settings-api-base-url"
+								>
 									API base URL
-								</FieldLabel>
-								<FieldContent>
-									<Input
-										id="client-settings-api-base-url"
-										name={field.name}
-										onBlur={field.handleBlur}
-										onChange={(event) => field.handleChange(event.target.value)}
-										placeholder="http://127.0.0.1:7800"
-										value={field.state.value}
-									/>
-									<FieldDescription>
-										Local development accepts `http://localhost` and
-										`http://127.0.0.1`; non-local endpoints must use HTTPS.
-									</FieldDescription>
-									{field.state.meta.errors.length > 0 ? (
-										<p className="text-destructive text-xs">
-											{field.state.meta.errors.join(", ")}
-										</p>
-									) : null}
-								</FieldContent>
-							</Field>
+								</label>
+								<input
+									class="input input-bordered w-full"
+									id="client-settings-api-base-url"
+									name={field().name}
+									onBlur={() => field().handleBlur()}
+									onChange={(event) =>
+										field().handleChange(event.currentTarget.value)
+									}
+									onInput={(event) =>
+										field().handleChange(event.currentTarget.value)
+									}
+									placeholder="http://127.0.0.1:7800"
+									type="text"
+									value={field().state.value}
+								/>
+								<p class="text-base-content/60 text-xs">
+									Local development accepts `http://localhost` and
+									`http://127.0.0.1`; non-local endpoints must use HTTPS.
+								</p>
+								<Show when={field().state.meta.errors.length > 0}>
+									<p class="text-error text-xs">
+										{field().state.meta.errors.join(", ")}
+									</p>
+								</Show>
+							</div>
 						)}
 					</form.Field>
-				</FieldSet>
-				{displayedSaveError ? (
-					<p
-						className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-2 text-destructive text-xs"
-						data-section="server-api-error"
-					>
-						{displayedSaveError}
-					</p>
-				) : null}
+				</fieldset>
+				<Show when={displayedSaveError()}>
+					{(errorMessage) => (
+						<p
+							class="alert alert-error alert-soft py-2 text-xs"
+							data-section="server-api-error"
+						>
+							{errorMessage()}
+						</p>
+					)}
+				</Show>
 				<form.Subscribe
 					selector={(state) => ({
 						canSubmit: state.canSubmit,
@@ -280,46 +348,47 @@ export function ServerApiSettingsSection({
 						isSubmitting: state.isSubmitting,
 					})}
 				>
-					{({ canSubmit, isDirty, isSubmitting }) => (
-						<div className="flex flex-wrap gap-3">
-							<Button
+					{(state) => (
+						<div class="flex flex-wrap gap-3">
+							<button
+								class="btn btn-primary btn-sm"
 								disabled={
-									!canSubmit ||
-									!isDirty ||
-									isSubmitting ||
-									isCheckingConnection ||
-									!canApplyCheckedEndpoint
+									!state().canSubmit ||
+									!state().isDirty ||
+									state().isSubmitting ||
+									isCheckingConnection() ||
+									!canApplyCheckedEndpoint()
 								}
 								type="submit"
 							>
-								<Save className="size-4" />
-								{isSubmitting ? "Applying..." : "Apply endpoint"}
-							</Button>
-							<Button
-								disabled={!isDirty || isSubmitting}
+								<Save class="size-4" />
+								{state().isSubmitting ? "Applying..." : "Apply endpoint"}
+							</button>
+							<button
+								class="btn btn-outline btn-sm"
+								disabled={!state().isDirty || state().isSubmitting}
 								onClick={() => {
 									setSaveError(null);
-									onClearSettingsPersistenceError();
-									form.reset(valuesFromServerApiSettings(settings));
-									setDraftEndpointSnapshot(endpointSnapshot);
+									props.onClearSettingsPersistenceError();
+									form.reset(valuesFromServerApiSettings(settings()));
+									setProbedDraftSnapshot(null);
 								}}
 								type="button"
-								variant="outline"
 							>
-								<RotateCcw className="size-4" />
+								<RotateCcw class="size-4" />
 								Reset endpoint draft
-							</Button>
-							<Button
-								disabled={isSubmitting || isCheckingConnection}
+							</button>
+							<button
+								class="btn btn-secondary btn-sm"
+								disabled={state().isSubmitting || isCheckingConnection()}
 								onClick={() => {
 									void checkDraftConnection(form.state.values.apiBaseUrl);
 								}}
 								type="button"
-								variant="secondary"
 							>
-								<Wifi className="size-4" />
-								{isCheckingConnection ? "Checking..." : "Check connection"}
-							</Button>
+								<Wifi class="size-4" />
+								{isCheckingConnection() ? "Checking..." : "Check connection"}
+							</button>
 						</div>
 					)}
 				</form.Subscribe>

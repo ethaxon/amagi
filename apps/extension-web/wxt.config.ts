@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import { platform } from "node:os";
 import path from "node:path";
+import solid from "@solidjs/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
-import react from "@vitejs/plugin-react";
 import type { AutoIconsOptions } from "@wxt-dev/auto-icons";
 import { defineConfig, type UserConfig } from "wxt";
 
@@ -20,7 +20,7 @@ function createAppCoreRouterPlugins() {
 			"../../packages/amagi-app-core/src/routeTree.gen.ts",
 		),
 		routeFileIgnorePrefix: "-",
-		target: "react",
+		target: "solid",
 		autoCodeSplitting: true,
 	});
 
@@ -35,7 +35,7 @@ function createAppCoreRouterPlugins() {
 export default defineConfig({
 	modules: ["@wxt-dev/auto-icons"],
 	vite: () => ({
-		plugins: [...createAppCoreRouterPlugins(), react(), tailwindcss()],
+		plugins: [...createAppCoreRouterPlugins(), solid(), tailwindcss()],
 	}),
 	hooks: {
 		"build:before": () => {

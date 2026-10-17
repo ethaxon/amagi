@@ -199,7 +199,7 @@ amagi 领域可以分为六个子域：
 - 元数据不应与核心节点表过度耦合
 - 首阶段不要求完整爬取与归档
 
-### 4.4 当前实现状态（Iter6）
+### 4.4 持久化契约
 
 当前 bookmark 领域实现位于 `packages/amagi-bookmarks`。本阶段已落地 normal library / node / revision 的第一条后端纵切片：
 
@@ -331,7 +331,7 @@ folder path 只是一种显示/匹配语义，不应作为实体主标识。
 
 - revision 是同步增量的基础
 - 不是所有 UI 事件都要一一暴露给用户，但必须可用于调试与同步
-- Iter6 中每个 bookmark tree mutation 都写入 `node_revisions`，`actor_type=user`，`actor_id` 为已绑定 amagi `user_id`。
+- 每个 bookmark tree mutation 都写入 `node_revisions`，`actor_type=user`，`actor_id` 为已绑定 amagi `user_id`。
 
 ### 7.2 LibraryHead
 
@@ -508,14 +508,6 @@ Conflict 不是异常日志，而是显式领域对象，必须可展示、可�
 - step-up auth
 - unlock vault
 - revoke unlock session
-
----
-
-## 12. 后续阅读
-
-- 数据库存储：`003-DATABASE.md`
-- API 形状：`004-API.md`
-- 同步行为：`005-SYNC.md`
 
 ---
 

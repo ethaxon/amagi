@@ -329,7 +329,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn user_info_requires_bearer_token_before_runtime_call() {
+    async fn user_info_requires_bearer_token_before_gateway_call() {
         let app = build_app(build_state(sample_config()).await);
 
         let response = app

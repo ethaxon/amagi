@@ -11,3 +11,5 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 - Updated `README.md` and `AGENTS.md`.
 - Updated docs
+
+[English](CHANGELOG.md) | [中文](docs/zh/CHANGELOG.md)

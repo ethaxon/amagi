@@ -1,13 +1,3 @@
-import {
-	type FactoryProvider,
-	InjectionToken,
-	Injector,
-	inject,
-	type Provider,
-	runInInjectionContext,
-} from "injection-js";
-import { atomWithObservable } from "jotai/utils";
-import { createStore } from "jotai/vanilla";
 import { isEqual } from "es-toolkit";
 import type { Observable } from "rxjs";
 import {
@@ -16,24 +6,21 @@ import {
 	defaultIfEmpty,
 	distinctUntilChanged,
 	firstValueFrom,
+	map,
 	of,
 	Subject,
 	takeUntil,
 	throwIfEmpty,
 } from "rxjs";
-import { type InitializerType, initializedToObservable } from "../app";
-import { APP_CORE_DESTROY_REF } from "../app/destroy-ref";
-import { provideAppInitializer } from "../app/initializer";
+import { type AppCoreDestroyRef, ScopedService } from "../app/destroy-ref";
 import {
-	APP_CORE_STORAGE_SERVICE,
-	type StorageService,
-} from "../storage/service";
+	type InitializerType,
+	initializedToObservable,
+} from "../app/initializer";
+import type { StorageService } from "../storage/service";
 import { makeSubjectAutoDisposable, PeekableReplaySubject } from "../utils/rx";
 import type { ClientSettingsV1 } from "./core";
-import {
-	emptyClientSettings,
-	normalizeAppCoreClientSettings,
-} from "./utils";
+import { emptyClientSettings, normalizeAppCoreClientSettings } from "./utils";
 
 export interface SettingsPersistenceFailure {
 	settings: ClientSettingsV1;
@@ -44,21 +31,14 @@ export type AppCoreSettingsInitializer = InitializerType<
 	ClientSettingsV1 | null | undefined
 >;
 
-export interface ProvideSettingsOptions {
-	initializer?: AppCoreSettingsInitializer;
-}
-
 export const APP_CORE_CLIENT_SETTINGS_STORAGE_KEY = "amagi.client.settings";
 
-export const APP_CORE_SETTINGS_SERVICE = new InjectionToken<SettingsService>(
-	"APP_CORE_SETTINGS_SERVICE",
-);
+interface SettingsDependencies {
+	destroyRef: AppCoreDestroyRef;
+	storageService: StorageService;
+}
 
-export class SettingsService {
-	private readonly destroyRef = inject(APP_CORE_DESTROY_REF);
-	private readonly storageService = inject<StorageService>(
-		APP_CORE_STORAGE_SERVICE,
-	);
+export class SettingsService extends ScopedService<SettingsDependencies> {
 	private readonly destroy$ = this.destroyRef.destroyed$;
 	readonly init$ = new Subject<AppCoreSettingsInitializer | undefined>();
 	private readonly persistenceRequestsSubject = new Subject<ClientSettingsV1>();
@@ -68,15 +48,27 @@ export class SettingsService {
 		new PeekableReplaySubject<ClientSettingsV1>(1),
 		this.destroyRef,
 	);
-	readonly store = createStore();
 	readonly settings$ = this.settingsSubject
 		.asObservable()
-		.pipe(distinctUntilChanged((left, right) => isEqual(left, right)));
-	readonly settingsAtom = atomWithObservable(() => this.settings$);
+		.pipe(distinctUntilChanged<ClientSettingsV1>(isEqual));
+	readonly apiBaseUrl$ = this.settings$.pipe(
+		map((settings) => settings.apiBaseUrl),
+	);
+	readonly enabledAuthSources$ = this.settings$.pipe(
+		map((settings) => settings.enabledAuthSources),
+	);
+	readonly selectedAuthSource$ = this.settings$.pipe(
+		map((settings) => settings.selectedAuthSource),
+	);
+	readonly logLevel$ = this.settings$.pipe(
+		map((settings) => settings.logLevel),
+	);
+
 	readonly persistenceFailures$ =
 		this.persistenceFailuresSubject.asObservable();
 
-	constructor() {
+	constructor(deps: SettingsDependencies) {
+		super(deps);
 		this.init$
 			.pipe(
 				concatMap((initializer) => this.createInitialization$(initializer)),
@@ -141,7 +133,7 @@ export class SettingsService {
 		settings: ClientSettingsV1,
 	): Promise<void> {
 		try {
-			await this.storageService.local.setJson(
+			await this.deps.storageService.local.setJson(
 				APP_CORE_CLIENT_SETTINGS_STORAGE_KEY,
 				settings,
 			);
@@ -204,29 +196,8 @@ export class SettingsService {
 
 	private createStorageInitializer(): AppCoreSettingsInitializer {
 		return () =>
-			this.storageService.local.getJson<ClientSettingsV1>(
+			this.deps.storageService.local.getJson<ClientSettingsV1>(
 				APP_CORE_CLIENT_SETTINGS_STORAGE_KEY,
 			);
 	}
-}
-
-export function provideSettingsService(): FactoryProvider {
-	return {
-		provide: APP_CORE_SETTINGS_SERVICE,
-		useFactory: (injector: Injector) =>
-			runInInjectionContext(injector, () => new SettingsService()),
-		deps: [Injector],
-	};
-}
-
-export function provideSettings(
-	options: ProvideSettingsOptions = {},
-): Provider[] {
-	return [
-		provideSettingsService(),
-		provideAppInitializer(() => {
-			const service = inject<SettingsService>(APP_CORE_SETTINGS_SERVICE);
-			service.init$.next(options.initializer);
-		}),
-	];
 }

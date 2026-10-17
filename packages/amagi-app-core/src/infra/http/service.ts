@@ -1,15 +1,4 @@
-import {
-	type FactoryProvider,
-	InjectionToken,
-	Injector,
-	inject,
-	runInInjectionContext,
-} from "injection-js";
-import {
-	APP_CORE_HTTP_INTERCEPTOR,
-	type HttpInterceptor,
-	runHttpInterceptorChain,
-} from "./interceptor";
+import { type HttpInterceptor, runHttpInterceptorChain } from "./interceptor";
 import { resolveHttpRequestTarget } from "./utils";
 
 export interface HttpRequestOptions extends RequestInit {
@@ -21,18 +10,10 @@ export interface HttpService {
 	request(options: HttpRequestOptions): Promise<Response>;
 }
 
-export interface ProvideFetchHttpServiceOptions {
-	fetchImpl?: typeof fetch;
-}
-
 export interface CreateFetchHttpServiceOptions {
 	fetchImpl?: typeof fetch;
 	interceptors?: readonly HttpInterceptor[];
 }
-
-export const APP_CORE_HTTP_SERVICE = new InjectionToken<HttpService>(
-	"APP_CORE_HTTP_SERVICE",
-);
 
 class FetchHttpService implements HttpService {
 	constructor(
@@ -76,22 +57,4 @@ export function createFetchHttpService(
 	})();
 
 	return new FetchHttpService(fetchImpl, options.interceptors ?? []);
-}
-
-export function provideFetchHttpService(
-	options: ProvideFetchHttpServiceOptions = {},
-): FactoryProvider {
-	return {
-		provide: APP_CORE_HTTP_SERVICE,
-		useFactory: (injector: Injector) =>
-			runInInjectionContext(injector, () => {
-				const interceptors =
-					inject(APP_CORE_HTTP_INTERCEPTOR, { optional: true }) ?? [];
-				return createFetchHttpService({
-					fetchImpl: options.fetchImpl,
-					interceptors,
-				});
-			}),
-		deps: [Injector],
-	};
 }

@@ -1,0 +1,63 @@
+# Contributing
+
+## Local development
+
+Local setup:
+
+```bash
+just setup
+```
+
+Start local development dependencies, including PostgreSQL and the local Dex OIDC provider:
+
+```bash
+just dev-deps
+```
+
+The local API uses `dev/amagi.config.local.toml` by default. Sign in to the dashboard using the local Dex demo account (`amagi/amagi`) and create a normal library before the first sync.
+
+Common loops:
+
+```bash
+just dev-api
+just dev-dashboard
+just dev-extension-chrome
+just lint
+just typecheck
+just test
+just build
+```
+
+After setup, use the developer CLI to discover and run workspace commands.
+
+```sh
+just dev-cli --help
+just dev-cli dev --help
+just dev-cli deps start
+just dev-cli api probe
+just dev-cli test cli
+```
+
+See the [engineering guide](docs/en/009-REPOSITORY-AND-DELIVERY.md#developer-cli) for command groups, local dependency cleanup, and configuration tooling.
+
+If your non-interactive shell cannot find tools managed by `mise`, wrap commands for that shell only:
+
+```bash
+mise exec --command "just lint"
+```
+
+Do not add `mise exec` noise to project recipes solely for agent shells.
+
+## Editing documentation
+
+Edit the English README, contribution guide and changelog at the repository root. Their names under `docs/en/` are real relative symbolic links. Edit translations and numbered topic guides in their locale directories. When adding a page, update its counterpart, language links and overview index. Resolve links relative to the canonical source file.
+
+On Windows, use a filesystem that supports symlinks and enable Developer Mode or use an account with symlink privileges:
+
+```sh
+git clone -c core.symlinks=true https://github.com/ethaxon/amagi.git
+```
+
+Changing the configuration on an existing checkout will not convert text placeholders into links. Preserve local changes before recreating the checkout. Run `just check-docs-worktree` while editing and `just check-docs` to also verify link modes and targets in the Git index before delivery. Neither command writes files or stages changes.
+
+[English](CONTRIBUTING.md) | [中文](docs/zh/CONTRIBUTING.md)

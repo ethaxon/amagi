@@ -1,4 +1,3 @@
-import { InjectionToken } from "injection-js";
 import type { Observable } from "rxjs";
 import { ReplaySubject } from "rxjs";
 
@@ -38,9 +37,14 @@ class DefaultAppCoreDestroyRef implements AppCoreDestroyRef {
 	}
 }
 
-export const APP_CORE_DESTROY_REF = new InjectionToken<AppCoreDestroyRef>(
-	"APP_CORE_DESTROY_REF",
-);
+export abstract class ScopedService<
+	D extends { destroyRef: AppCoreDestroyRef },
+> {
+	constructor(protected readonly deps: D) {}
+	protected get destroyRef() {
+		return this.deps.destroyRef;
+	}
+}
 
 export function createAppCoreDestroyRef(): AppCoreDestroyRef {
 	return new DefaultAppCoreDestroyRef();

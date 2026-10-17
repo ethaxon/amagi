@@ -69,44 +69,6 @@
 			}
 		},
 		{
-			"includes": ["packages/amagi-app-core/src/components/ui/**/*"],
-			"javascript": {
-				"formatter": {
-					"quoteStyle": "double"
-				}
-			},
-			"assist": {
-				"actions": {
-					"source": {
-						"organizeImports": "off"
-					}
-				}
-			},
-			"linter": {
-				"rules": {
-					"style": {
-						"useBlockStatements": "off",
-						"useImportType": "off"
-					},
-					"suspicious": {
-						"noArrayIndexKey": "off",
-						"noDocumentCookie": "off"
-					},
-					"nursery": {
-						"useSortedClasses": "off"
-					},
-					"a11y": {
-						"noRedundantRoles": "off",
-						"useFocusableInteractive": "off",
-						"useSemanticElements": "off"
-					},
-					"complexity": {
-						"noExcessiveCognitiveComplexity": "off"
-					}
-				}
-			}
-		},
-		{
 			// Disable noNonNullAssertion for test files (both package unit tests and workspace examples)
 			"includes": [
 				"**/__tests__/**/*.ts",

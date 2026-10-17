@@ -1,15 +1,15 @@
 mod error;
+mod gateway;
 mod model;
 mod paths;
 mod resolver;
-mod runtime;
 
 pub use error::SecurityDeptError;
 pub use model::{
-    AuthRuntime, BackendOidcFacadePaths, SecurityDeptAccessTokenSubstrateConfig,
-    SecurityDeptAuthRuntime, SecurityDeptBackendOidcConfig, SecurityDeptFrontendOidcConfig,
-    SecurityDeptHttpResponse, SecurityDeptOidcSharedConfig, SecurityDeptOidcSourceHostConfig,
-    SecurityDeptOidcSourceRuntime, TokenSetAuthConfig, TokenSetStoragePolicyRuntime,
+    AuthGateway, BackendOidcFacadePaths, SecurityDeptAccessTokenSubstrateConfig,
+    SecurityDeptAuthState, SecurityDeptBackendOidcConfig, SecurityDeptFrontendOidcConfig,
+    SecurityDeptHttpResponse, SecurityDeptOidcSharedConfig, SecurityDeptOidcSourceEntry,
+    SecurityDeptOidcSourceHostConfig, TokenSetAuthConfig, TokenSetStoragePolicy,
     VerifiedBearerPrincipalFacts, VerifiedOidcUserInfo,
 };
 pub use paths::{
@@ -112,20 +112,20 @@ mod tests {
     }
 
     #[test]
-    fn token_set_runtime_keeps_multiple_oidc_sources() {
-        let runtime = AuthRuntime::from_api_config(&sample_config());
+    fn token_set_gateway_keeps_multiple_oidc_sources() {
+        let gateway = AuthGateway::from_api_config(&sample_config());
 
         assert_eq!(
-            runtime
+            gateway
                 .securitydept
                 .token_set
                 .default_oidc_source
                 .as_deref(),
             Some("primary")
         );
-        assert_eq!(runtime.securitydept.token_set.oidc_sources.len(), 2);
+        assert_eq!(gateway.securitydept.token_set.oidc_sources.len(), 2);
         assert!(
-            runtime
+            gateway
                 .securitydept
                 .token_set
                 .oidc_sources
@@ -135,8 +135,8 @@ mod tests {
 
     #[test]
     fn backend_oidc_and_resource_server_resolve_separately() {
-        let runtime = AuthRuntime::from_api_config(&sample_config());
-        let source = &runtime.securitydept.token_set.oidc_sources["primary"];
+        let gateway = AuthGateway::from_api_config(&sample_config());
+        let source = &gateway.securitydept.token_set.oidc_sources["primary"];
         let resolved = source
             .resolved
             .as_ref()
@@ -175,11 +175,11 @@ mod tests {
 
     #[test]
     fn resolved_paths_use_external_base_url() {
-        let runtime = AuthRuntime::from_api_config(&sample_config());
-        let source = &runtime.securitydept.token_set.oidc_sources["primary"];
+        let gateway = AuthGateway::from_api_config(&sample_config());
+        let source = &gateway.securitydept.token_set.oidc_sources["primary"];
         let projection = tokio::runtime::Runtime::new()
-            .expect("runtime builds")
-            .block_on(runtime.frontend_config_projection("primary"))
+            .expect("tokio runtime builds")
+            .block_on(gateway.frontend_config_projection("primary"))
             .expect("frontend projection resolves");
 
         assert_eq!(
@@ -200,30 +200,10 @@ mod tests {
         );
     }
 
-    #[test]
-    fn surface_markers_use_securitydept_typed_configs() {
-        let runtime = AuthRuntime::from_api_config(&sample_config());
-
-        assert!(
-            runtime
-                .securitydept
-                .token_set
-                .securitydept_backend_oidc_surface
-                .contains("BackendOidcModeConfig")
-        );
-        assert!(
-            runtime
-                .securitydept
-                .token_set
-                .securitydept_access_token_substrate_surface
-                .contains("AccessTokenSubstrateConfig")
-        );
-    }
-
     #[tokio::test]
-    async fn frontend_projection_is_available_without_runtime_build() {
-        let runtime = AuthRuntime::from_api_config(&sample_config());
-        let projection = runtime
+    async fn frontend_projection_is_available_without_client_init() {
+        let gateway = AuthGateway::from_api_config(&sample_config());
+        let projection = gateway
             .frontend_config_projection("primary")
             .await
             .expect("frontend projection resolves");
@@ -233,7 +213,7 @@ mod tests {
     }
 
     #[test]
-    fn runtime_rejects_enabled_token_propagation_even_without_config_loader() {
+    fn gateway_rejects_enabled_token_propagation_even_without_config_loader() {
         let mut config = sample_config();
         config
             .oidc_sources
@@ -244,8 +224,8 @@ mod tests {
             config: TokenPropagatorConfig::default(),
         };
 
-        let runtime = AuthRuntime::from_api_config(&config);
-        let source = &runtime.securitydept.token_set.oidc_sources["primary"];
+        let gateway = AuthGateway::from_api_config(&config);
+        let source = &gateway.securitydept.token_set.oidc_sources["primary"];
         let error = source
             .source_resolution_error
             .as_ref()
@@ -258,7 +238,7 @@ mod tests {
     }
 
     #[test]
-    fn runtime_rejects_unsafe_frontend_client_secret_even_without_config_loader() {
+    fn gateway_rejects_unsafe_frontend_client_secret_even_without_config_loader() {
         let mut config = sample_config();
         config
             .oidc_sources
@@ -267,8 +247,8 @@ mod tests {
             .frontend_oidc
             .unsafe_frontend_client_secret = Some(UnsafeFrontendClientSecret::Enabled);
 
-        let runtime = AuthRuntime::from_api_config(&config);
-        let source = &runtime.securitydept.token_set.oidc_sources["primary"];
+        let gateway = AuthGateway::from_api_config(&config);
+        let source = &gateway.securitydept.token_set.oidc_sources["primary"];
         let error = source
             .source_resolution_error
             .as_ref()

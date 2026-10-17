@@ -199,7 +199,7 @@ Notes:
 - Metadata should not be overly coupled with the core node table
 - The first stage does not require full crawling and archiving
 
-### 4.4 Current Implementation Status (Iter6)
+### 4.4 Persistence contract
 
 The current bookmark domain implementation is located in `packages/amagi-bookmarks`. This phase has landed the first backend vertical slice for normal library / node / revision:
 
@@ -331,7 +331,7 @@ Notes:
 
 - Revisions are the basis for sync deltas
 - Not all UI events need to be exposed to users, but must be usable for debugging and sync
-- In Iter6, each bookmark tree mutation writes to `node_revisions`, with `actor_type=user` and `actor_id` as the bound amagi `user_id`
+- Each bookmark tree mutation writes to `node_revisions`, with `actor_type=user` and `actor_id` as the bound amagi `user_id`
 
 ### 7.2 LibraryHead
 
@@ -508,14 +508,6 @@ If a rebuild is needed, a reindex/resync flow should be explicitly triggered.
 - step-up auth
 - unlock vault
 - revoke unlock session
-
----
-
-## 12. Next Reading
-
-- Database storage: `003-DATABASE.md`
-- API shape: `004-API.md`
-- Sync behavior: `005-SYNC.md`
 
 ---
 

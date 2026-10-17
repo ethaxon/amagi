@@ -1,7 +1,7 @@
 import path from "node:path";
+import solid from "@solidjs/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
-import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 export default defineConfig({
@@ -16,11 +16,11 @@ export default defineConfig({
 				"../../packages/amagi-app-core/src/routeTree.gen.ts",
 			),
 			routeFileIgnorePrefix: "-",
-			target: "react",
+			target: "solid",
 			autoCodeSplitting: true,
 		}),
 		tailwindcss(),
-		react(),
+		solid(),
 	],
 	server: {
 		port: 4174,

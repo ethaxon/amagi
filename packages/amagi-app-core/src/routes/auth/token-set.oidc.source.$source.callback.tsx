@@ -1,4 +1,4 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/solid-router";
 import { resolveAuthCallbackRedirect } from "../../infra/auth/guards";
 
 export const Route = createFileRoute(
@@ -7,7 +7,7 @@ export const Route = createFileRoute(
 	component: AuthCallbackPendingRoute,
 	async beforeLoad({ context }) {
 		throw redirect({
-			to: await resolveAuthCallbackRedirect(context.injector),
+			to: await resolveAuthCallbackRedirect(context.services),
 			replace: true,
 		});
 	},
@@ -15,8 +15,8 @@ export const Route = createFileRoute(
 
 function AuthCallbackPendingRoute() {
 	return (
-		<div className="rounded-xl border border-border/70 bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
-			Completing sign-in...
+		<div class="alert alert-info alert-soft text-sm">
+			<span>Completing sign-in...</span>
 		</div>
 	);
 }

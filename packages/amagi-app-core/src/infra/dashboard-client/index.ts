@@ -1,7 +1,5 @@
-import type { InjectionToken } from "injection-js";
-import { InjectionToken as InjectionTokenCtor } from "injection-js";
-import { useMemo } from "react";
-import { useAppCoreInjection } from "../app";
+import { type Accessor, createMemo } from "solid-js";
+import { useAppServices } from "../app";
 import { useAppCoreUsableAuthorizationHeader } from "../auth";
 import {
 	useAppCoreApiBaseUrl,
@@ -235,30 +233,24 @@ export type AppCoreDashboardClientFactory = (
 	options: CreateAppCoreDashboardClientOptions,
 ) => AppCoreDashboardClient | null;
 
-export const APP_CORE_DASHBOARD_CLIENT_FACTORY: InjectionToken<AppCoreDashboardClientFactory> =
-	new InjectionTokenCtor<AppCoreDashboardClientFactory>(
-		"APP_CORE_DASHBOARD_CLIENT_FACTORY",
-	);
-
-export function useAppCoreDashboardClient(): AppCoreDashboardClient | null {
-	const clientFactory = useAppCoreInjection(APP_CORE_DASHBOARD_CLIENT_FACTORY);
+export function useAppCoreDashboardClient(): Accessor<AppCoreDashboardClient | null> {
+	const clientFactory = useAppServices().dashboardClient;
 	const apiBaseUrl = useAppCoreApiBaseUrl();
 	const selectedAuthSource = useAppCoreSelectedAuthSource();
 	const authorizationHeader = useAppCoreUsableAuthorizationHeader();
 
-	return useMemo(() => {
-		if (!selectedAuthSource) {
-			return null;
-		}
-		if (!authorizationHeader) {
+	return createMemo(() => {
+		const source = selectedAuthSource();
+		const header = authorizationHeader();
+		if (!source || !header) {
 			return null;
 		}
 		return clientFactory({
-			apiBaseUrl,
-			selectedAuthSource,
-			authorizationHeader,
+			apiBaseUrl: apiBaseUrl(),
+			selectedAuthSource: source,
+			authorizationHeader: header,
 		});
-	}, [apiBaseUrl, authorizationHeader, clientFactory, selectedAuthSource]);
+	});
 }
 
 export function dashboardLibrariesQueryKey(options: {

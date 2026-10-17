@@ -835,11 +835,11 @@ impl SyncService {
     }
 
     async fn begin_owner_txn(&self, owner_user_id: Uuid) -> SyncResult<DatabaseTransaction> {
-        let runtime = self
+        let handle = self
             .database
-            .runtime()
+            .handle()
             .ok_or(SyncError::DatabaseUnavailable)?;
-        let txn = runtime
+        let txn = handle
             .connection()
             .begin()
             .await

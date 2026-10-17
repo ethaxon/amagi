@@ -3,7 +3,7 @@ mod error;
 mod health;
 mod migrate;
 mod rls;
-mod runtime;
+mod service;
 
 pub use error::{DbError, DbResult, StartupIssueKind};
 pub use health::{DatabaseReport, DatabaseState};
@@ -12,4 +12,4 @@ pub use rls::{
     AuthLookupIdentity, CurrentUserId, current_auth_lookup_identity, current_user_id,
     set_auth_lookup_identity, set_current_user_id,
 };
-pub use runtime::{DatabaseService, DbRuntime, ping};
+pub use service::{DatabaseService, DbHandle, ping};

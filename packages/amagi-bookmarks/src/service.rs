@@ -191,11 +191,11 @@ impl BookmarkService {
     }
 
     pub async fn begin_owner_txn(&self, user_id: Uuid) -> BookmarkResult<DatabaseTransaction> {
-        let runtime = self
+        let handle = self
             .database
-            .runtime()
+            .handle()
             .ok_or(BookmarkError::DatabaseUnavailable)?;
-        let txn = runtime
+        let txn = handle
             .connection()
             .begin()
             .await

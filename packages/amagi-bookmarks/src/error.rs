@@ -4,7 +4,7 @@ pub type BookmarkResult<T> = Result<T, BookmarkError>;
 
 #[derive(Debug, Snafu)]
 pub enum BookmarkError {
-    #[snafu(display("bookmark database runtime is not available"))]
+    #[snafu(display("bookmark database connection is not available"))]
     DatabaseUnavailable,
 
     #[snafu(display("bookmark database operation failed during {action}"))]

@@ -1,21 +1,13 @@
-import { ReflectiveInjector } from "injection-js";
 import { describe, expect, it } from "vitest";
-import { APP_CORE_AUTH_SERVICE, type AuthService } from "../infra/auth/service";
 import {
-	APP_CORE_HTTP_SERVICE,
+	createDefaultAuthHttpInterceptor,
+	createFetchHttpService,
+	type HttpInterceptor,
 	type HttpResolvedRequest,
-	type HttpService,
-	provideDefaultAuthHttpInterceptor,
-	provideFetchHttpService,
-	provideHttpInterceptor,
 } from "../infra/http";
 import { defaultClientSettings } from "../infra/settings";
-import {
-	APP_CORE_SETTINGS_SERVICE,
-	type SettingsService,
-} from "../infra/settings/service";
 
-function createHttpTestInjector(options: {
+function createHttpHarness(options: {
 	fetchImpl: typeof fetch;
 	apiBaseUrl?: string;
 	authorizationHeader?: string | null;
@@ -24,47 +16,42 @@ function createHttpTestInjector(options: {
 }) {
 	const seenRequests: Array<{ url: string; headers: Headers }> = [];
 	let capturedRequest: HttpResolvedRequest | null = null;
-	const injector = ReflectiveInjector.resolveAndCreate([
-		{
-			provide: APP_CORE_SETTINGS_SERVICE,
-			useValue: {
-				whenSettingsReady: async () =>
-					defaultClientSettings(options.apiBaseUrl ?? "http://127.0.0.1:7800"),
-			} satisfies Pick<SettingsService, "whenSettingsReady">,
-		},
-		{
-			provide: APP_CORE_AUTH_SERVICE,
-			useValue: {
-				whenUsableAuthorizationHeaderReady: async () =>
-					options.authorizationHeader ?? null,
-			} satisfies Pick<AuthService, "whenUsableAuthorizationHeaderReady">,
-		},
-		provideFetchHttpService({
-			fetchImpl: async (input, init) => {
-				seenRequests.push({
-					url: input instanceof URL ? input.toString() : String(input),
-					headers: new Headers(init?.headers),
-				});
-				return options.fetchImpl(input, init);
+	const interceptors: HttpInterceptor[] = [];
+	if (options.includeCaptureInterceptor)
+		interceptors.push({
+			intercept(request, next) {
+				capturedRequest = request;
+				return next();
 			},
-		}),
-		...(options.includeCaptureInterceptor
-			? [
-					provideHttpInterceptor({
-						intercept(request, next) {
-							capturedRequest = request;
-							return next();
-						},
-					}),
-				]
-			: []),
-		...(options.includeDefaultAuthInterceptor
-			? [provideDefaultAuthHttpInterceptor()]
-			: []),
-	]);
+		});
+	if (options.includeDefaultAuthInterceptor)
+		interceptors.push(
+			createDefaultAuthHttpInterceptor({
+				settingsService: {
+					whenSettingsReady: async () =>
+						defaultClientSettings(
+							options.apiBaseUrl ?? "http://127.0.0.1:7800",
+						),
+				},
+				authService: {
+					whenUsableAuthorizationHeaderReady: async () =>
+						options.authorizationHeader ?? null,
+				},
+			}),
+		);
+	const httpService = createFetchHttpService({
+		interceptors,
+		fetchImpl: async (input, init) => {
+			seenRequests.push({
+				url: input instanceof URL ? input.toString() : String(input),
+				headers: new Headers(init?.headers),
+			});
+			return options.fetchImpl(input, init);
+		},
+	});
 
 	return {
-		httpService: injector.get(APP_CORE_HTTP_SERVICE) as HttpService,
+		httpService,
 		seenRequests,
 		getCapturedRequest: () => capturedRequest,
 	};
@@ -72,7 +59,7 @@ function createHttpTestInjector(options: {
 
 describe("HttpService", () => {
 	it("passes resolvedUrl and normalizedApiBase to interceptors after a single URL resolution", async () => {
-		const { httpService, getCapturedRequest } = createHttpTestInjector({
+		const { httpService, getCapturedRequest } = createHttpHarness({
 			fetchImpl: async () => new Response("", { status: 200 }),
 			includeCaptureInterceptor: true,
 		});
@@ -90,7 +77,7 @@ describe("HttpService", () => {
 	});
 
 	it("injects authorization for relative protected URLs on the current api base", async () => {
-		const { httpService, seenRequests } = createHttpTestInjector({
+		const { httpService, seenRequests } = createHttpHarness({
 			fetchImpl: async () => new Response("", { status: 200 }),
 			authorizationHeader: "Bearer test-token",
 			includeDefaultAuthInterceptor: true,
@@ -112,7 +99,7 @@ describe("HttpService", () => {
 	});
 
 	it("injects authorization for absolute protected URLs on the current api base", async () => {
-		const { httpService, seenRequests } = createHttpTestInjector({
+		const { httpService, seenRequests } = createHttpHarness({
 			fetchImpl: async () => new Response("", { status: 200 }),
 			authorizationHeader: "Bearer test-token",
 			includeDefaultAuthInterceptor: true,
@@ -129,7 +116,7 @@ describe("HttpService", () => {
 	});
 
 	it("does not inject authorization for public paths or other api bases", async () => {
-		const { httpService, seenRequests } = createHttpTestInjector({
+		const { httpService, seenRequests } = createHttpHarness({
 			fetchImpl: async () => new Response("", { status: 200 }),
 			authorizationHeader: "Bearer test-token",
 			includeDefaultAuthInterceptor: true,
@@ -150,7 +137,7 @@ describe("HttpService", () => {
 	});
 
 	it("does not overwrite an explicit authorization header", async () => {
-		const { httpService, seenRequests } = createHttpTestInjector({
+		const { httpService, seenRequests } = createHttpHarness({
 			fetchImpl: async () => new Response("", { status: 200 }),
 			authorizationHeader: "Bearer injected-token",
 			includeDefaultAuthInterceptor: true,

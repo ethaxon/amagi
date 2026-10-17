@@ -1,21 +1,7 @@
-import { Button } from "@ethaxon/amagi-app-core/components/ui/button";
-import {
-	Field,
-	FieldContent,
-	FieldLabel,
-	FieldSet,
-} from "@ethaxon/amagi-app-core/components/ui/field";
-import {
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
-} from "@ethaxon/amagi-app-core/components/ui/select";
-import { useForm } from "@tanstack/react-form";
-import { RotateCcw, Save } from "lucide-react";
-import { useEffect, useState } from "react";
+import { createForm } from "@ethaxon/amagi-app-core/infra/form";
+import { RotateCcw, Save } from "@lucide/solid";
 import { firstValueFrom, take } from "rxjs";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import {
 	ClientLogLevel,
 	type ClientSettingsV1,
@@ -43,24 +29,22 @@ function valuesFromDeveloperSettings(
 	};
 }
 
-export function AdvancedDeveloperSettingsPanel({
-	onClearSettingsPersistenceError,
-	settingsPersistenceError,
-}: {
+export function AdvancedDeveloperSettingsPanel(props: {
 	onClearSettingsPersistenceError: () => void;
 	settingsPersistenceError: string | null;
 }) {
 	const settings = useAppCoreSettings();
 	const settingsService = useAppCoreSettingsService();
-	const [saveError, setSaveError] = useState<string | null>(null);
-	const form = useForm({
-		defaultValues: valuesFromDeveloperSettings(settings),
+	const [saveError, setSaveError] = createSignal<string | null>(null);
+
+	const form = createForm<DeveloperSettingsFormValues>(() => ({
+		defaultValues: valuesFromDeveloperSettings(settings()),
 		onSubmit: async ({ value }) => {
 			setSaveError(null);
-			onClearSettingsPersistenceError();
+			props.onClearSettingsPersistenceError();
 			try {
 				await settingsService.replaceSettings({
-					...settings,
+					...settings(),
 					logLevel: value.logLevel,
 				});
 				form.reset(
@@ -73,98 +57,107 @@ export function AdvancedDeveloperSettingsPanel({
 				throw error;
 			}
 		},
-	});
+	}));
 
-	useEffect(
-		function syncDeveloperSettingsFormFromSavedSettings() {
+	createEffect(
+		() => settings(),
+		(nextSettings) => {
 			if (form.state.isDirty) {
 				return;
 			}
-			form.reset(valuesFromDeveloperSettings(settings));
+			form.reset(valuesFromDeveloperSettings(nextSettings));
 		},
-		[form, settings],
+		{ defer: true },
 	);
-	const displayedSaveError = saveError ?? settingsPersistenceError;
+
+	const displayedSaveError = createMemo(
+		() => saveError() ?? props.settingsPersistenceError,
+	);
 
 	return (
 		<form
-			className="space-y-3"
+			class="space-y-3"
 			onSubmit={(event) => {
 				event.preventDefault();
 				event.stopPropagation();
 				void form.handleSubmit();
 			}}
 		>
-			<section className="space-y-3" data-section="advanced-developer">
-				<div className="space-y-1">
-					<h3 className="font-semibold text-foreground text-sm">
+			<section class="space-y-3" data-section="advanced-developer">
+				<div class="space-y-1">
+					<h3 class="font-semibold text-base-content text-sm">
 						Developer settings
 					</h3>
-					<p className="text-muted-foreground text-xs">
-						Trace and debug levels emit verbose runtime logs. Save developer
+					<p class="text-base-content/70 text-xs">
+						Trace and debug levels emit verbose diagnostic logs. Save developer
 						settings to persist the change.
 					</p>
 				</div>
-				<FieldSet>
+				<fieldset class="fieldset gap-2">
 					<form.Field name="logLevel">
 						{(field) => (
-							<Field>
-								<FieldLabel htmlFor="client-settings-log-level">
+							<div class="space-y-1.5">
+								<label
+									class="label font-medium text-sm"
+									for="client-settings-log-level"
+								>
 									Log level
-								</FieldLabel>
-								<FieldContent>
-									<Select
-										onValueChange={(value) =>
-											field.handleChange(value as ClientLogLevel)
-										}
-										value={field.state.value}
-									>
-										<SelectTrigger id="client-settings-log-level">
-											<SelectValue placeholder="Select a log level" />
-										</SelectTrigger>
-										<SelectContent>
-											{logLevelOptions.map((option) => (
-												<SelectItem key={option} value={option}>
-													{option}
-												</SelectItem>
-											))}
-										</SelectContent>
-									</Select>
-								</FieldContent>
-							</Field>
+								</label>
+								<select
+									class="select select-bordered w-full max-w-xs"
+									id="client-settings-log-level"
+									name={field().name}
+									onChange={(event) =>
+										field().handleChange(
+											event.currentTarget.value as ClientLogLevel,
+										)
+									}
+									value={field().state.value}
+								>
+									<For each={logLevelOptions}>
+										{(option) => <option value={option}>{option}</option>}
+									</For>
+								</select>
+							</div>
 						)}
 					</form.Field>
-				</FieldSet>
-				{displayedSaveError ? (
-					<p className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-2 text-destructive text-xs">
-						{displayedSaveError}
-					</p>
-				) : null}
+				</fieldset>
+				<Show when={displayedSaveError()}>
+					{(errorMessage) => (
+						<p class="alert alert-error alert-soft py-2 text-xs">
+							{errorMessage()}
+						</p>
+					)}
+				</Show>
 				<form.Subscribe
 					selector={(state) => ({
 						isDirty: state.isDirty,
 						isSubmitting: state.isSubmitting,
 					})}
 				>
-					{({ isDirty, isSubmitting }) => (
-						<div className="flex flex-wrap gap-3">
-							<Button disabled={!isDirty || isSubmitting} type="submit">
-								<Save className="size-4" />
-								{isSubmitting ? "Saving..." : "Save developer settings"}
-							</Button>
-							<Button
-								disabled={!isDirty || isSubmitting}
+					{(state) => (
+						<div class="flex flex-wrap gap-3">
+							<button
+								class="btn btn-primary btn-sm"
+								disabled={!state().isDirty || state().isSubmitting}
+								type="submit"
+							>
+								<Save class="size-4" />
+								{state().isSubmitting ? "Saving..." : "Save developer settings"}
+							</button>
+							<button
+								class="btn btn-outline btn-sm"
+								disabled={!state().isDirty || state().isSubmitting}
 								onClick={() => {
 									setSaveError(null);
-									onClearSettingsPersistenceError();
-									form.reset(valuesFromDeveloperSettings(settings));
+									props.onClearSettingsPersistenceError();
+									form.reset(valuesFromDeveloperSettings(settings()));
 								}}
 								type="button"
-								variant="outline"
 							>
-								<RotateCcw className="size-4" />
+								<RotateCcw class="size-4" />
 								Reset developer settings
-							</Button>
+							</button>
 						</div>
 					)}
 				</form.Subscribe>

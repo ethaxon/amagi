@@ -1,15 +1,7 @@
-import { Button } from "@ethaxon/amagi-app-core/components/ui/button";
-import { Checkbox } from "@ethaxon/amagi-app-core/components/ui/checkbox";
-import {
-	Field,
-	FieldContent,
-	FieldDescription,
-	FieldLabel,
-} from "@ethaxon/amagi-app-core/components/ui/field";
-import { useForm } from "@tanstack/react-form";
-import { RotateCcw, Save, Trash2, TriangleAlert } from "lucide-react";
-import { useEffect, useState } from "react";
+import { createForm } from "@ethaxon/amagi-app-core/infra/form";
+import { RotateCcw, Save, Trash2, TriangleAlert } from "@lucide/solid";
 import { firstValueFrom, take } from "rxjs";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import {
 	ConnectionStatus,
 	useAppCoreEndpointSnapshot,
@@ -32,46 +24,50 @@ function valuesFromAuthSourcesSettings(
 	};
 }
 
-export function AuthSourceManagementSection({
-	onClearSettingsPersistenceError,
-	settingsPersistenceError,
-}: {
+export function AuthSourceManagementSection(props: {
 	onClearSettingsPersistenceError: () => void;
 	settingsPersistenceError: string | null;
 }) {
 	const endpointSnapshot = useAppCoreEndpointSnapshot();
 	const settings = useAppCoreSettings();
 	const settingsService = useAppCoreSettingsService();
-	const [saveError, setSaveError] = useState<string | null>(null);
-	const metaReachable =
-		endpointSnapshot.connectionStatus === ConnectionStatus.Reachable;
-	const sources = (endpointSnapshot.meta?.oidcSources ?? []).map((entry) => ({
-		displayName: entry.displayName,
-		source: entry.source,
-	}));
-	const staleSources =
-		metaReachable && endpointSnapshot.meta !== null
-			? settings.enabledAuthSources.filter(
-					(source) =>
-						!endpointSnapshot.meta?.oidcSources.some(
-							(entry) => entry.source === source,
-						),
-				)
-			: [];
-	const form = useForm({
-		defaultValues: valuesFromAuthSourcesSettings(settings),
+	const [saveError, setSaveError] = createSignal<string | null>(null);
+
+	const metaReachable = createMemo(
+		() => endpointSnapshot().connectionStatus === ConnectionStatus.Reachable,
+	);
+	const sources = createMemo(() =>
+		(endpointSnapshot().meta?.oidcSources ?? []).map((entry) => ({
+			displayName: entry.displayName,
+			source: entry.source,
+		})),
+	);
+	const staleSources = createMemo(() => {
+		const snapshot = endpointSnapshot();
+		if (!metaReachable() || snapshot.meta === null) {
+			return [];
+		}
+		return settings().enabledAuthSources.filter(
+			(source) =>
+				!snapshot.meta?.oidcSources.some((entry) => entry.source === source),
+		);
+	});
+
+	const form = createForm<AuthSourcesFormValues>(() => ({
+		defaultValues: valuesFromAuthSourcesSettings(settings()),
 		onSubmit: async ({ value }) => {
 			setSaveError(null);
-			onClearSettingsPersistenceError();
+			props.onClearSettingsPersistenceError();
 			try {
+				const currentSettings = settings();
 				const enabled = value.enabledAuthSources;
 				const selected =
-					settings.selectedAuthSource &&
-					enabled.includes(settings.selectedAuthSource)
-						? settings.selectedAuthSource
+					currentSettings.selectedAuthSource &&
+					enabled.includes(currentSettings.selectedAuthSource)
+						? currentSettings.selectedAuthSource
 						: (enabled[0] ?? null);
 				await settingsService.replaceSettings({
-					...settings,
+					...currentSettings,
 					enabledAuthSources: enabled,
 					selectedAuthSource: selected,
 				});
@@ -85,92 +81,94 @@ export function AuthSourceManagementSection({
 				throw error;
 			}
 		},
-	});
+	}));
 
-	useEffect(
-		function syncAuthSourcesFormFromSavedSettings() {
+	createEffect(
+		() => settings(),
+		(nextSettings) => {
 			if (form.state.isDirty) {
 				return;
 			}
-			form.reset(valuesFromAuthSourcesSettings(settings));
+			form.reset(valuesFromAuthSourcesSettings(nextSettings));
 		},
-		[form, settings],
+		{ defer: true },
 	);
-	const displayedSaveError = saveError ?? settingsPersistenceError;
+
+	const displayedSaveError = createMemo(
+		() => saveError() ?? props.settingsPersistenceError,
+	);
 
 	return (
 		<form
-			className="space-y-3"
+			class="space-y-3"
 			onSubmit={(event) => {
 				event.preventDefault();
 				event.stopPropagation();
 				void form.handleSubmit();
 			}}
 		>
-			<section className="space-y-3" data-section="auth-source-management">
-				<div className="space-y-1">
-					<h3 className="font-semibold text-foreground text-sm">
+			<section class="space-y-3" data-section="auth-source-management">
+				<div class="space-y-1">
+					<h3 class="font-semibold text-base-content text-sm">
 						Auth source management
 					</h3>
-					<p className="text-muted-foreground text-xs">
-						{metaReachable
+					<p class="text-base-content/70 text-xs">
+						{metaReachable()
 							? "Enable the sources returned by the server. At least one must remain enabled. Disabling a source clears its local token-set state on the next auth-source save."
 							: "Check the server connection to manage auth sources."}
 					</p>
 				</div>
-				{staleSources.length > 0 ? (
+				<Show when={staleSources().length > 0}>
 					<form.Field name="enabledAuthSources">
 						{(field) => (
 							<div
-								className="space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/5 px-4 py-3 text-xs"
+								class="space-y-2 rounded-box border border-warning/40 bg-warning/10 px-4 py-3 text-xs"
 								data-section="stale-auth-sources"
 							>
-								<div className="flex items-start gap-2">
+								<div class="flex items-start gap-2">
 									<TriangleAlert
-										aria-hidden
-										className="mt-0.5 size-4 shrink-0 text-amber-600"
+										aria-hidden="true"
+										class="mt-0.5 size-4 shrink-0 text-warning"
 									/>
-									<div className="space-y-1">
-										<p className="font-medium text-foreground">
+									<div class="space-y-1">
+										<p class="font-medium text-base-content">
 											Stale enabled sources
 										</p>
-										<p className="text-muted-foreground">
+										<p class="text-base-content/70">
 											These sources are still enabled locally but were removed
 											from the server. Save auth sources after cleanup.
 										</p>
 									</div>
 								</div>
-								<ul className="space-y-1">
-									{staleSources.map((source) => (
-										<li
-											className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-background/60 px-3 py-1.5"
-											key={source}
-										>
-											<span className="truncate font-mono text-foreground">
-												{source}
-											</span>
-											<Button
-												onClick={() => {
-													field.handleChange(
-														field.state.value.filter(
-															(entry) => entry !== source,
-														),
-													);
-												}}
-												size="sm"
-												type="button"
-												variant="ghost"
-											>
-												<Trash2 className="size-4" />
-												Remove
-											</Button>
-										</li>
-									))}
+								<ul class="space-y-1">
+									<For each={staleSources()}>
+										{(source) => (
+											<li class="flex items-center justify-between gap-2 rounded-box border border-warning/30 bg-base-100/80 px-3 py-1.5">
+												<span class="truncate font-mono text-base-content">
+													{source}
+												</span>
+												<button
+													class="btn btn-ghost btn-xs"
+													onClick={() => {
+														field().handleChange(
+															field().state.value.filter(
+																(entry) => entry !== source,
+															),
+														);
+													}}
+													type="button"
+												>
+													<Trash2 class="size-4" />
+													Remove
+												</button>
+											</li>
+										)}
+									</For>
 								</ul>
 							</div>
 						)}
 					</form.Field>
-				) : null}
+				</Show>
 				<form.Field
 					name="enabledAuthSources"
 					validators={{
@@ -183,72 +181,82 @@ export function AuthSourceManagementSection({
 					{(field) => (
 						<fieldset
 							aria-label="Enabled auth sources"
-							className="space-y-2"
-							disabled={!metaReachable}
+							class="space-y-2"
+							disabled={!metaReachable()}
 						>
-							{sources.length === 0 ? (
-								<p className="rounded-xl border border-dashed border-border/70 px-4 py-3 text-sm text-muted-foreground">
-									No auth source has been returned by the server yet. Save auth
-									sources after checking the connection to load source metadata.
-								</p>
-							) : (
-								sources.map((source) => {
-									const enabled = field.state.value.includes(source.source);
-									return (
-										<Field
-											className="rounded-xl border border-border/60 px-3 py-2"
-											key={source.source}
-											orientation="horizontal"
-										>
-											<Checkbox
-												aria-label={`Enable ${source.displayName}`}
-												checked={enabled}
-												disabled={!metaReachable}
-												id={`auth-source-enabled-${source.source}`}
-												onCheckedChange={(checked) => {
-													if (checked === true) {
-														if (!enabled) {
-															field.handleChange([
-																...field.state.value,
-																source.source,
-															]);
+							<Show
+								fallback={
+									<p class="rounded-box border border-dashed border-base-300 px-4 py-3 text-base-content/70 text-sm">
+										No auth source has been returned by the server yet. Save
+										auth sources after checking the connection to load source
+										metadata.
+									</p>
+								}
+								when={sources().length > 0}
+							>
+								<For each={sources()}>
+									{(source) => {
+										const enabled = createMemo(() =>
+											field().state.value.includes(source.source),
+										);
+										return (
+											<div class="flex items-start gap-3 rounded-box border border-base-300 px-3 py-2">
+												<input
+													aria-label={`Enable ${source.displayName}`}
+													checked={enabled()}
+													class="checkbox checkbox-sm mt-0.5"
+													disabled={!metaReachable()}
+													id={`auth-source-enabled-${source.source}`}
+													onChange={(event) => {
+														const checked = event.currentTarget.checked;
+														if (checked) {
+															if (!enabled()) {
+																field().handleChange([
+																	...field().state.value,
+																	source.source,
+																]);
+															}
+														} else {
+															field().handleChange(
+																field().state.value.filter(
+																	(entry) => entry !== source.source,
+																),
+															);
 														}
-													} else {
-														field.handleChange(
-															field.state.value.filter(
-																(entry) => entry !== source.source,
-															),
-														);
-													}
-												}}
-											/>
-											<FieldContent>
-												<FieldLabel
-													htmlFor={`auth-source-enabled-${source.source}`}
-												>
-													{source.displayName}
-												</FieldLabel>
-												<FieldDescription>
-													Source key: {source.source}
-												</FieldDescription>
-											</FieldContent>
-										</Field>
-									);
-								})
-							)}
-							{field.state.meta.errors.length > 0 ? (
-								<p className="text-destructive text-xs">
-									{field.state.meta.errors.join(", ")}
+													}}
+													type="checkbox"
+												/>
+												<div class="space-y-0.5">
+													<label
+														class="block cursor-pointer font-medium text-sm"
+														for={`auth-source-enabled-${source.source}`}
+													>
+														{source.displayName}
+													</label>
+													<p class="text-base-content/60 text-xs">
+														Source key: {source.source}
+													</p>
+												</div>
+											</div>
+										);
+									}}
+								</For>
+							</Show>
+							<Show when={field().state.meta.errors.length > 0}>
+								<p class="text-error text-xs">
+									{field().state.meta.errors.join(", ")}
 								</p>
-							) : null}
+							</Show>
 						</fieldset>
 					)}
 				</form.Field>
-				{displayedSaveError ? (
-					<p className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-2 text-destructive text-xs">
-						{displayedSaveError}
-					</p>
-				) : null}
+				<Show when={displayedSaveError()}>
+					{(errorMessage) => (
+						<p class="alert alert-error alert-soft py-2 text-xs">
+							{errorMessage()}
+						</p>
+					)}
+				</Show>
 				<form.Subscribe
 					selector={(state) => ({
 						canSubmit: state.canSubmit,
@@ -256,30 +264,34 @@ export function AuthSourceManagementSection({
 						isSubmitting: state.isSubmitting,
 					})}
 				>
-					{({ canSubmit, isDirty, isSubmitting }) => (
-						<div className="flex flex-wrap gap-3">
-							<Button
+					{(state) => (
+						<div class="flex flex-wrap gap-3">
+							<button
+								class="btn btn-primary btn-sm"
 								disabled={
-									!metaReachable || !canSubmit || !isDirty || isSubmitting
+									!metaReachable() ||
+									!state().canSubmit ||
+									!state().isDirty ||
+									state().isSubmitting
 								}
 								type="submit"
 							>
-								<Save className="size-4" />
-								{isSubmitting ? "Saving..." : "Save auth sources"}
-							</Button>
-							<Button
-								disabled={!isDirty || isSubmitting}
+								<Save class="size-4" />
+								{state().isSubmitting ? "Saving..." : "Save auth sources"}
+							</button>
+							<button
+								class="btn btn-outline btn-sm"
+								disabled={!state().isDirty || state().isSubmitting}
 								onClick={() => {
 									setSaveError(null);
-									onClearSettingsPersistenceError();
-									form.reset(valuesFromAuthSourcesSettings(settings));
+									props.onClearSettingsPersistenceError();
+									form.reset(valuesFromAuthSourcesSettings(settings()));
 								}}
 								type="button"
-								variant="outline"
 							>
-								<RotateCcw className="size-4" />
+								<RotateCcw class="size-4" />
 								Reset auth sources
-							</Button>
+							</button>
 						</div>
 					)}
 				</form.Subscribe>

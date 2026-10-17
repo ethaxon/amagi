@@ -1,10 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import {
-	AppCoreAuthenticatedHomePath,
-	createAppCoreInjector,
-	runAppInitializers,
-} from "../infra/app";
-import { AuthSourceSessionStatus } from "../infra/auth";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { AppCoreAuthenticatedHomePath, createAppContainer } from "../infra/app";
 import {
 	redirectAuthenticatedUsers,
 	requireAuthenticatedRoute,
@@ -12,7 +7,7 @@ import {
 } from "../infra/auth/guards";
 import { ConnectionStatus } from "../infra/endpoints";
 import { defaultClientSettings } from "../infra/settings";
-import { createTestHostProviders, createTestSnapshot } from "./host-fixtures";
+import { createTestSnapshot, testHostOptions } from "./host-fixtures";
 
 function createDeferred() {
 	let resolve!: () => void;
@@ -62,15 +57,17 @@ describe("AppCore auth guards", () => {
 				default: {
 					source: "default",
 					displayName: "Default",
-					status: AuthSourceSessionStatus.Authenticated,
 					subject: "user-1",
-					message: null,
 					authorizationHeader: "Bearer token",
+					syncSettled: true,
+					syncInFlight: false,
+					loginInFlight: false,
+					lastSyncError: null,
 				},
 			},
 		});
-		const injector = createAppCoreInjector({
-			hostProviders: createTestHostProviders({
+		const container = createAppContainer({
+			...testHostOptions({
 				snapshot,
 				onEnsureReady: ensureReady,
 			}),
@@ -78,9 +75,10 @@ describe("AppCore auth guards", () => {
 				authenticatedHomePath: AppCoreAuthenticatedHomePath.Sync,
 			},
 		});
-		await runAppInitializers(injector);
+		onTestFinished(() => container.dispose());
+		const services = await container.ready;
 
-		const redirectPromise = redirectAuthenticatedUsers(injector);
+		const redirectPromise = redirectAuthenticatedUsers(services);
 		let resolved = false;
 		void redirectPromise.then(() => {
 			resolved = true;
@@ -98,29 +96,31 @@ describe("AppCore auth guards", () => {
 		const snapshot = createTestSnapshot({
 			settings: defaultClientSettings(""),
 		});
-		const injector = createAppCoreInjector({
-			hostProviders: createTestHostProviders({ snapshot }),
+		const container = createAppContainer({
+			...testHostOptions({ snapshot }),
 		});
-		await runAppInitializers(injector);
+		onTestFinished(() => container.dispose());
+		const services = await container.ready;
 
-		await expect(requireAuthenticatedRoute(injector)).resolves.toBe(
+		await expect(requireAuthenticatedRoute(services)).resolves.toBe(
 			"/client-settings",
 		);
 	});
 
 	it("does not wait for auth synchronization before sending unconfigured clients to settings", async () => {
 		const ensureReady = vi.fn(() => new Promise<void>(() => {}));
-		const injector = createAppCoreInjector({
-			hostProviders: createTestHostProviders({
+		const container = createAppContainer({
+			...testHostOptions({
 				snapshot: createTestSnapshot({
 					settings: defaultClientSettings(""),
 				}),
 				onEnsureReady: ensureReady,
 			}),
 		});
-		await runAppInitializers(injector);
+		onTestFinished(() => container.dispose());
+		const services = await container.ready;
 
-		await expect(requireAuthenticatedRoute(injector)).resolves.toBe(
+		await expect(requireAuthenticatedRoute(services)).resolves.toBe(
 			"/client-settings",
 		);
 		expect(ensureReady).not.toHaveBeenCalled();
@@ -130,12 +130,13 @@ describe("AppCore auth guards", () => {
 		const snapshot = createTestSnapshot({
 			connectionStatus: ConnectionStatus.Unreachable,
 		});
-		const injector = createAppCoreInjector({
-			hostProviders: createTestHostProviders({ snapshot }),
+		const container = createAppContainer({
+			...testHostOptions({ snapshot }),
 		});
-		await runAppInitializers(injector);
+		onTestFinished(() => container.dispose());
+		const services = await container.ready;
 
-		await expect(requireAuthenticatedRoute(injector)).resolves.toBe("/welcome");
+		await expect(requireAuthenticatedRoute(services)).resolves.toBe("/welcome");
 	});
 
 	it("allows configured authenticated users through protected routes", async () => {
@@ -158,20 +159,23 @@ describe("AppCore auth guards", () => {
 				default: {
 					source: "default",
 					displayName: "Default",
-					status: AuthSourceSessionStatus.Authenticated,
 					subject: "user-1",
-					message: null,
 					authorizationHeader: "Bearer token",
+					syncSettled: true,
+					syncInFlight: false,
+					loginInFlight: false,
+					lastSyncError: null,
 				},
 			},
 		});
-		const injector = createAppCoreInjector({
-			hostProviders: createTestHostProviders({ snapshot }),
+		const container = createAppContainer({
+			...testHostOptions({ snapshot }),
 		});
-		await runAppInitializers(injector);
+		onTestFinished(() => container.dispose());
+		const services = await container.ready;
 
-		await expect(requireAuthenticatedRoute(injector)).resolves.toBeNull();
-		await expect(resolveAuthCallbackRedirect(injector)).resolves.toBe(
+		await expect(requireAuthenticatedRoute(services)).resolves.toBeNull();
+		await expect(resolveAuthCallbackRedirect(services)).resolves.toBe(
 			AppCoreAuthenticatedHomePath.Libraries,
 		);
 	});
@@ -196,21 +200,24 @@ describe("AppCore auth guards", () => {
 				default: {
 					source: "default",
 					displayName: "Default",
-					status: AuthSourceSessionStatus.Authenticated,
 					subject: "user-1",
-					message: null,
 					authorizationHeader: null,
+					syncSettled: true,
+					syncInFlight: false,
+					loginInFlight: false,
+					lastSyncError: null,
 				},
 			},
 		});
-		const injector = createAppCoreInjector({
-			hostProviders: createTestHostProviders({ snapshot }),
+		const container = createAppContainer({
+			...testHostOptions({ snapshot }),
 		});
-		await runAppInitializers(injector);
+		onTestFinished(() => container.dispose());
+		const services = await container.ready;
 
-		await expect(requireAuthenticatedRoute(injector)).resolves.toBe("/welcome");
-		await expect(redirectAuthenticatedUsers(injector)).resolves.toBeNull();
-		await expect(resolveAuthCallbackRedirect(injector)).resolves.toBe(
+		await expect(requireAuthenticatedRoute(services)).resolves.toBe("/welcome");
+		await expect(redirectAuthenticatedUsers(services)).resolves.toBeNull();
+		await expect(resolveAuthCallbackRedirect(services)).resolves.toBe(
 			"/welcome",
 		);
 	});
@@ -235,21 +242,24 @@ describe("AppCore auth guards", () => {
 				default: {
 					source: "default",
 					displayName: "Default",
-					status: AuthSourceSessionStatus.Authenticated,
 					subject: "user-1",
-					message: null,
 					authorizationHeader: "   ",
+					syncSettled: true,
+					syncInFlight: false,
+					loginInFlight: false,
+					lastSyncError: null,
 				},
 			},
 		});
-		const injector = createAppCoreInjector({
-			hostProviders: createTestHostProviders({ snapshot }),
+		const container = createAppContainer({
+			...testHostOptions({ snapshot }),
 		});
-		await runAppInitializers(injector);
+		onTestFinished(() => container.dispose());
+		const services = await container.ready;
 
-		await expect(requireAuthenticatedRoute(injector)).resolves.toBe("/welcome");
-		await expect(redirectAuthenticatedUsers(injector)).resolves.toBeNull();
-		await expect(resolveAuthCallbackRedirect(injector)).resolves.toBe(
+		await expect(requireAuthenticatedRoute(services)).resolves.toBe("/welcome");
+		await expect(redirectAuthenticatedUsers(services)).resolves.toBeNull();
+		await expect(resolveAuthCallbackRedirect(services)).resolves.toBe(
 			"/welcome",
 		);
 	});

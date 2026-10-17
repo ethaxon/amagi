@@ -99,7 +99,7 @@ impl SecurityDeptError {
         }
     }
 
-    pub(crate) fn runtime_build(
+    pub(crate) fn client_init(
         source_key: &str,
         code: &'static str,
         message: impl Into<Cow<'static, str>>,

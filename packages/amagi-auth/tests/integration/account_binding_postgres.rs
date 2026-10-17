@@ -6,7 +6,7 @@ use amagi_auth::{
 };
 use amagi_config::ApiServerConfig;
 use amagi_db::{CurrentUserId, DatabaseService, entities::audit_events, set_current_user_id};
-use amagi_securitydept::{AuthRuntime, VerifiedBearerPrincipalFacts};
+use amagi_securitydept::{AuthGateway, VerifiedBearerPrincipalFacts};
 use amagi_test_utils::postgres::start_amagi_postgres;
 use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, TransactionTrait};
 use serde_json::json;
@@ -54,7 +54,7 @@ async fn account_binding_repository_lookup_insert_and_reuse_work_with_testcontai
     );
     let service = AuthFacadeService::new(
         Arc::new(config.clone()),
-        AuthRuntime::from_api_config(&config),
+        AuthGateway::from_api_config(&config),
         database.clone(),
     );
     let external_id = format!("subject-{}", Uuid::now_v7());
@@ -137,8 +137,8 @@ async fn account_binding_repository_lookup_insert_and_reuse_work_with_testcontai
     );
     assert_eq!(bearer_principal.oidc_subject, external_id);
 
-    let runtime = database.runtime().expect("database runtime is present");
-    let txn = runtime
+    let handle = database.handle().expect("database handle is present");
+    let txn = handle
         .connection()
         .begin()
         .await

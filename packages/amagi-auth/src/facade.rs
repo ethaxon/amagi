@@ -3,10 +3,10 @@ use std::{collections::BTreeMap, sync::Arc};
 use amagi_config::{ApiServerConfig, OidcIdentityClaimConfig};
 use amagi_db::DatabaseService;
 use amagi_securitydept::{
-    AuthRuntime, BackendOidcModeAuthorizeQuery, BackendOidcModeMetadataRedemptionRequest,
+    AuthGateway, BackendOidcModeAuthorizeQuery, BackendOidcModeMetadataRedemptionRequest,
     BackendOidcModeMetadataRedemptionResponse, BackendOidcModeRefreshPayload,
     BackendOidcModeUserInfoRequest, FrontendOidcModeConfigProjection, OidcCodeCallbackSearchParams,
-    SecurityDeptHttpResponse, SecurityDeptOidcSourceRuntime, VerifiedBearerPrincipalFacts,
+    SecurityDeptHttpResponse, SecurityDeptOidcSourceEntry, VerifiedBearerPrincipalFacts,
     VerifiedOidcUserInfo,
 };
 use serde::Serialize;
@@ -22,7 +22,7 @@ use crate::{
 #[derive(Debug, Clone)]
 pub struct AuthFacadeService {
     config: Arc<ApiServerConfig>,
-    runtime: AuthRuntime,
+    gateway: AuthGateway,
     bindings: AccountBindingRepository,
     audit: AuthAuditWriter,
 }
@@ -88,21 +88,21 @@ pub struct BearerBoundPrincipalView {
 impl AuthFacadeService {
     pub fn new(
         config: Arc<ApiServerConfig>,
-        runtime: AuthRuntime,
+        gateway: AuthGateway,
         database: DatabaseService,
     ) -> Self {
-        Self::with_audit_writer(config, runtime, database, AuthAuditWriter::new())
+        Self::with_audit_writer(config, gateway, database, AuthAuditWriter::new())
     }
 
     pub fn with_audit_writer(
         config: Arc<ApiServerConfig>,
-        runtime: AuthRuntime,
+        gateway: AuthGateway,
         database: DatabaseService,
         audit: AuthAuditWriter,
     ) -> Self {
         Self {
             config,
-            runtime,
+            gateway,
             bindings: AccountBindingRepository::new(database),
             audit,
         }
@@ -112,13 +112,13 @@ impl AuthFacadeService {
         &self,
         source: &str,
     ) -> AuthResult<FrontendOidcConfigProjection> {
-        let source_runtime = self.source_runtime(source)?;
-        let projection = self.runtime.frontend_config_projection(source).await?;
+        let source_entry = self.source_entry(source)?;
+        let projection = self.gateway.frontend_config_projection(source).await?;
 
         Ok(FrontendOidcConfigProjection {
-            source: source_runtime.host.source_key.clone(),
-            redirect_path: source_runtime.host.frontend_callback_path.clone(),
-            config_projection_path: source_runtime.host.frontend_config_projection_path.clone(),
+            source: source_entry.host.source_key.clone(),
+            redirect_path: source_entry.host.frontend_callback_path.clone(),
+            config_projection_path: source_entry.host.frontend_config_projection_path.clone(),
             frontend_oidc: projection,
         })
     }
@@ -129,7 +129,7 @@ impl AuthFacadeService {
         query: &BackendOidcModeAuthorizeQuery,
     ) -> AuthResult<SecurityDeptHttpResponse> {
         let result = self
-            .runtime
+            .gateway
             .oidc_start(source, query)
             .await
             .map_err(Into::into);
@@ -146,13 +146,13 @@ impl AuthFacadeService {
         source: &str,
         query: &BTreeMap<String, String>,
     ) -> AuthResult<FrontendCallbackShellResponse> {
-        let source_runtime = self.source_runtime(source)?;
+        let source_entry = self.source_entry(source)?;
 
         Ok(FrontendCallbackShellResponse {
-            source: source_runtime.host.source_key.clone(),
+            source: source_entry.host.source_key.clone(),
             message: "Frontend callback path is reserved for the browser app shell.",
-            frontend_callback_path: source_runtime.host.frontend_callback_path.clone(),
-            config_projection_path: source_runtime.host.frontend_config_projection_path.clone(),
+            frontend_callback_path: source_entry.host.frontend_callback_path.clone(),
+            config_projection_path: source_entry.host.frontend_config_projection_path.clone(),
             query: sanitize_query_envelope(query),
         })
     }
@@ -167,7 +167,7 @@ impl AuthFacadeService {
             ("state".to_owned(), query.state.clone().unwrap_or_default()),
         ]);
         let result = self
-            .runtime
+            .gateway
             .oidc_callback_body_return(
                 source,
                 OidcCodeCallbackSearchParams {
@@ -207,7 +207,7 @@ impl AuthFacadeService {
             ("state".to_owned(), query.state.clone().unwrap_or_default()),
         ]);
         let result = self
-            .runtime
+            .gateway
             .oidc_callback_fragment_return(
                 source,
                 OidcCodeCallbackSearchParams {
@@ -243,7 +243,7 @@ impl AuthFacadeService {
         payload: &BackendOidcModeRefreshPayload,
     ) -> AuthResult<Value> {
         let result = self
-            .runtime
+            .gateway
             .oidc_refresh_body_return(source, payload)
             .await
             .map_err(Into::into);
@@ -263,7 +263,7 @@ impl AuthFacadeService {
         source: &str,
         request: &BackendOidcModeMetadataRedemptionRequest,
     ) -> AuthResult<BackendOidcModeMetadataRedemptionResponse> {
-        let result = match self.runtime.oidc_metadata_redeem(source, request).await {
+        let result = match self.gateway.oidc_metadata_redeem(source, request).await {
             Ok(Some(response)) => Ok(response),
             Ok(None) => Err(AuthError::MetadataRedemptionNotFound {
                 source_key: source.to_owned(),
@@ -296,7 +296,7 @@ impl AuthFacadeService {
             }
         };
         let user_info = match self
-            .runtime
+            .gateway
             .oidc_user_info(source, request, access_token)
             .await
         {
@@ -326,7 +326,7 @@ impl AuthFacadeService {
         source: &str,
         claims_snapshot: Value,
     ) -> AuthResult<AccountBindingResolution> {
-        self.source_runtime(source)?;
+        self.source_entry(source)?;
 
         let identity_claim = self.oidc_identity_claim(source)?;
         let identity = ExternalOidcIdentity::new(source, identity_claim, claims_snapshot)?;
@@ -365,7 +365,7 @@ impl AuthFacadeService {
         }
 
         let facts = match self
-            .runtime
+            .gateway
             .authenticate_bearer(source, authorization_header)
             .await?
         {
@@ -382,7 +382,7 @@ impl AuthFacadeService {
         &self,
         facts: VerifiedBearerPrincipalFacts,
     ) -> AuthResult<BearerPrincipalResolution> {
-        self.source_runtime(&facts.source_key)?;
+        self.source_entry(&facts.source_key)?;
 
         let principal = match facts.subject.as_deref() {
             Some(subject) => self
@@ -406,8 +406,8 @@ impl AuthFacadeService {
 }
 
 impl AuthFacadeService {
-    fn source_runtime(&self, source: &str) -> AuthResult<&SecurityDeptOidcSourceRuntime> {
-        self.runtime
+    fn source_entry(&self, source: &str) -> AuthResult<&SecurityDeptOidcSourceEntry> {
+        self.gateway
             .securitydept
             .token_set
             .oidc_sources

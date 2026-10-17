@@ -5,7 +5,9 @@
 		"types": ["node"],
 		"module": "NodeNext",
 		"moduleResolution": "nodenext",
-		"allowImportingTsExtensions": true
+		"allowImportingTsExtensions": true,
+		"erasableSyntaxOnly": true,
+		"verbatimModuleSyntax": true
 	},
 	"include": [
 		"**/vite*.ts",

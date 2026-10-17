@@ -1,33 +1,20 @@
-import type { Injector } from "injection-js";
-import { resolveAppCoreHostConfig } from "../app";
-import {
-	APP_CORE_SETTINGS_SERVICE,
-	type SettingsService,
-} from "../settings/service";
+import type { AppServices } from "../app";
 import { isAppCoreClientSettingsConfigured } from "../settings/utils";
-import { APP_CORE_AUTH_SERVICE, type AuthService } from "./service";
 
-function getGuardServices(injector: Injector) {
-	return {
-		authService: injector.get<AuthService>(APP_CORE_AUTH_SERVICE),
-		settingsService: injector.get<SettingsService>(APP_CORE_SETTINGS_SERVICE),
-	};
-}
-
-export async function redirectAuthenticatedUsers(injector: Injector) {
-	const { authService, settingsService } = getGuardServices(injector);
+export async function redirectAuthenticatedUsers(services: AppServices) {
+	const { auth: authService, settings: settingsService } = services;
 	const settings = await settingsService.whenSettingsReady();
 	if (!isAppCoreClientSettingsConfigured(settings)) {
 		return null;
 	}
 
 	return (await authService.whenAuthenticatedReady())
-		? resolveAppCoreHostConfig(injector).authenticatedHomePath
+		? services.hostConfig.authenticatedHomePath
 		: null;
 }
 
-export async function requireAuthenticatedRoute(injector: Injector) {
-	const { authService, settingsService } = getGuardServices(injector);
+export async function requireAuthenticatedRoute(services: AppServices) {
+	const { auth: authService, settings: settingsService } = services;
 	const settings = await settingsService.whenSettingsReady();
 	if (!isAppCoreClientSettingsConfigured(settings)) {
 		return "/client-settings";
@@ -36,10 +23,10 @@ export async function requireAuthenticatedRoute(injector: Injector) {
 	return (await authService.whenAuthenticatedReady()) ? null : "/welcome";
 }
 
-export async function resolveAuthCallbackRedirect(injector: Injector) {
-	const { authService } = getGuardServices(injector);
+export async function resolveAuthCallbackRedirect(services: AppServices) {
+	const { auth: authService } = services;
 
 	return (await authService.whenAuthenticatedReady())
-		? resolveAppCoreHostConfig(injector).authenticatedHomePath
+		? services.hostConfig.authenticatedHomePath
 		: "/welcome";
 }

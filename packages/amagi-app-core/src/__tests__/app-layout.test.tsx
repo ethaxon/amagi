@@ -1,41 +1,41 @@
-import type { AnchorHTMLAttributes, ReactNode } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+// @vitest-environment happy-dom
+
+import { cleanup, render } from "@solidjs/testing-library";
+import type { JSX } from "@solidjs/web";
+import { omit } from "solid-js";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AppLayout } from "../components/layout/app-layout";
-import {
-	AppCoreInjectorProvider,
-	createAppCoreInjector,
-	runAppInitializers,
-} from "../infra/app";
-import { AuthSourceSessionStatus } from "../infra/auth";
-import { APP_CORE_AUTH_SERVICE, type AuthService } from "../infra/auth/service";
+import { AppServicesProvider, createAppContainer } from "../infra/app";
 import { ConnectionStatus } from "../infra/endpoints";
-import { createTestHostProviders, createTestSnapshot } from "./host-fixtures";
+import { createTestSnapshot, testHostOptions } from "./host-fixtures";
 
 const { mockLocation } = vi.hoisted(() => ({
 	mockLocation: { pathname: "/welcome" },
 }));
 
-type MockLinkProps = AnchorHTMLAttributes<HTMLAnchorElement> & {
-	children?: ReactNode;
+type MockLinkProps = JSX.AnchorHTMLAttributes<HTMLAnchorElement> & {
+	children?: JSX.Element;
 	to: string;
 };
 
-vi.mock("@tanstack/react-router", async () => {
-	const react = await import("react");
+vi.mock("@tanstack/solid-router", () => ({
+	Link: (props: MockLinkProps) => (
+		<a {...omit(props, "to", "children")} href={props.to}>
+			{props.children}
+		</a>
+	),
+	useLocation: () => () => mockLocation,
+}));
 
-	return {
-		Link: ({ children, to, ...props }: MockLinkProps) =>
-			react.createElement("a", { ...props, href: to }, children),
-		useLocation: () => mockLocation,
-	};
+afterEach(() => {
+	cleanup();
 });
 
 describe("AppLayout", () => {
 	it("keeps welcome and client settings visible before sign-in while hiding protected nav", async () => {
 		mockLocation.pathname = "/welcome";
-		const injector = createAppCoreInjector({
-			hostProviders: createTestHostProviders({
+		const appContainer = createAppContainer({
+			...testHostOptions({
 				snapshot: createTestSnapshot({
 					connectionStatus: ConnectionStatus.Unreachable,
 				}),
@@ -45,18 +45,18 @@ describe("AppLayout", () => {
 				shellTitle: "Sync and cloud bookmarks",
 			},
 		});
-		await runAppInitializers(injector);
-		await (
-			injector.get(APP_CORE_AUTH_SERVICE) as AuthService
-		).whenAuthenticatedReady();
+		onTestFinished(() => appContainer.dispose());
+		const services = await appContainer.ready;
+		await services.auth.whenAuthenticatedReady();
 
-		const markup = renderToStaticMarkup(
-			<AppCoreInjectorProvider injector={injector}>
+		const { container } = render(() => (
+			<AppServicesProvider services={services}>
 				<AppLayout>
 					<div>Welcome route body</div>
 				</AppLayout>
-			</AppCoreInjectorProvider>,
-		);
+			</AppServicesProvider>
+		));
+		const markup = container.innerHTML;
 
 		expect(markup).toContain("Extension Popup");
 		expect(markup).toContain("Sync and cloud bookmarks");
@@ -70,8 +70,8 @@ describe("AppLayout", () => {
 
 	it("shows protected nav and active session badge only after authentication", async () => {
 		mockLocation.pathname = "/libraries";
-		const injector = createAppCoreInjector({
-			hostProviders: createTestHostProviders({
+		const appContainer = createAppContainer({
+			...testHostOptions({
 				snapshot: createTestSnapshot({
 					connectionStatus: ConnectionStatus.Reachable,
 					connectionMessage: "ok",
@@ -92,27 +92,29 @@ describe("AppLayout", () => {
 						default: {
 							source: "default",
 							displayName: "Default Tenant",
-							status: AuthSourceSessionStatus.Authenticated,
 							subject: "user-1",
-							message: null,
 							authorizationHeader: "Bearer token-1",
+							syncSettled: true,
+							syncInFlight: false,
+							loginInFlight: false,
+							lastSyncError: null,
 						},
 					},
 				}),
 			}),
 		});
-		await runAppInitializers(injector);
-		await (
-			injector.get(APP_CORE_AUTH_SERVICE) as AuthService
-		).whenAuthenticatedReady();
+		onTestFinished(() => appContainer.dispose());
+		const services = await appContainer.ready;
+		await services.auth.whenAuthenticatedReady();
 
-		const markup = renderToStaticMarkup(
-			<AppCoreInjectorProvider injector={injector}>
+		const { container } = render(() => (
+			<AppServicesProvider services={services}>
 				<AppLayout>
 					<div>Libraries body</div>
 				</AppLayout>
-			</AppCoreInjectorProvider>,
-		);
+			</AppServicesProvider>
+		));
+		const markup = container.innerHTML;
 
 		expect(markup).toContain('href="/libraries"');
 		expect(markup).toContain('href="/sync"');
@@ -121,8 +123,8 @@ describe("AppLayout", () => {
 
 	it("does not present an enabled but unauthenticated source as the active session", async () => {
 		mockLocation.pathname = "/welcome";
-		const injector = createAppCoreInjector({
-			hostProviders: createTestHostProviders({
+		const appContainer = createAppContainer({
+			...testHostOptions({
 				snapshot: createTestSnapshot({
 					connectionStatus: ConnectionStatus.Reachable,
 					meta: {
@@ -142,27 +144,29 @@ describe("AppLayout", () => {
 						default: {
 							source: "default",
 							displayName: "Default Tenant",
-							status: AuthSourceSessionStatus.Unauthenticated,
 							subject: null,
-							message: null,
 							authorizationHeader: null,
+							syncSettled: true,
+							syncInFlight: false,
+							loginInFlight: false,
+							lastSyncError: null,
 						},
 					},
 				}),
 			}),
 		});
-		await runAppInitializers(injector);
-		await (
-			injector.get(APP_CORE_AUTH_SERVICE) as AuthService
-		).whenAuthenticatedReady();
+		onTestFinished(() => appContainer.dispose());
+		const services = await appContainer.ready;
+		await services.auth.whenAuthenticatedReady();
 
-		const markup = renderToStaticMarkup(
-			<AppCoreInjectorProvider injector={injector}>
+		const { container } = render(() => (
+			<AppServicesProvider services={services}>
 				<AppLayout>
 					<div>Welcome body</div>
 				</AppLayout>
-			</AppCoreInjectorProvider>,
-		);
+			</AppServicesProvider>
+		));
+		const markup = container.innerHTML;
 
 		expect(markup).not.toContain("Default Tenant");
 		expect(markup).toContain("Active session</span>");
@@ -171,8 +175,8 @@ describe("AppLayout", () => {
 
 	it("hides protected nav when session reports an empty-string authorization header", async () => {
 		mockLocation.pathname = "/welcome";
-		const injector = createAppCoreInjector({
-			hostProviders: createTestHostProviders({
+		const appContainer = createAppContainer({
+			...testHostOptions({
 				snapshot: createTestSnapshot({
 					connectionStatus: ConnectionStatus.Reachable,
 					meta: {
@@ -192,27 +196,29 @@ describe("AppLayout", () => {
 						default: {
 							source: "default",
 							displayName: "Default Tenant",
-							status: AuthSourceSessionStatus.Authenticated,
 							subject: "user-1",
-							message: null,
 							authorizationHeader: "   ",
+							syncSettled: true,
+							syncInFlight: false,
+							loginInFlight: false,
+							lastSyncError: null,
 						},
 					},
 				}),
 			}),
 		});
-		await runAppInitializers(injector);
-		await (
-			injector.get(APP_CORE_AUTH_SERVICE) as AuthService
-		).whenAuthenticatedReady();
+		onTestFinished(() => appContainer.dispose());
+		const services = await appContainer.ready;
+		await services.auth.whenAuthenticatedReady();
 
-		const markup = renderToStaticMarkup(
-			<AppCoreInjectorProvider injector={injector}>
+		const { container } = render(() => (
+			<AppServicesProvider services={services}>
 				<AppLayout>
 					<div>Welcome body</div>
 				</AppLayout>
-			</AppCoreInjectorProvider>,
-		);
+			</AppServicesProvider>
+		));
+		const markup = container.innerHTML;
 
 		expect(markup).not.toContain('href="/libraries"');
 		expect(markup).not.toContain('href="/sync"');

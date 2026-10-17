@@ -1,5 +1,3 @@
-import { InjectionToken, type Provider } from "injection-js";
-
 export interface HttpResolvedRequest {
 	readonly originalUrl: string | URL;
 	readonly resolvedUrl: URL;
@@ -21,10 +19,6 @@ export interface RunHttpInterceptorChainOptions {
 	request: HttpResolvedRequest;
 	terminal: (request: HttpResolvedRequest) => Promise<Response>;
 }
-
-export const APP_CORE_HTTP_INTERCEPTOR = new InjectionToken<
-	ReadonlyArray<HttpInterceptor>
->("APP_CORE_HTTP_INTERCEPTOR");
 
 export function runHttpInterceptorChain(
 	options: RunHttpInterceptorChainOptions,
@@ -74,12 +68,4 @@ export function runHttpInterceptorChain(
 	}
 
 	return runHttpInterceptorChainAtIndex(0, options.request.init);
-}
-
-export function provideHttpInterceptor(interceptor: HttpInterceptor): Provider {
-	return {
-		provide: APP_CORE_HTTP_INTERCEPTOR,
-		useValue: interceptor,
-		multi: true,
-	};
 }

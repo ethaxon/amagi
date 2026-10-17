@@ -1,42 +1,23 @@
 import {
-	APP_CORE_DASHBOARD_CLIENT_FACTORY,
-	APP_CORE_HTTP_SERVICE,
-	APP_CORE_MANUAL_SYNC_CLIENT,
 	AppCore,
 	AppCoreAuthenticatedHomePath,
 	type AppCoreHostConfig,
-	type AppCoreManualSyncClient,
-	createAppCoreHostProviders,
-	createAppCoreInjector,
-	type HttpService,
-	provideAuth,
-	provideDefaultAuthHttpInterceptor,
-	provideEndpoints,
-	provideFetchHttpService,
-	provideSettings,
-	provideStorageService,
+	type AppHostOptions,
+	type AppServices,
+	createAppContainer,
 } from "@ethaxon/amagi-app-core";
-import { runAppInitializers } from "@ethaxon/amagi-app-core/infra/app";
 import {
 	AmagiAuthHost,
+	createAmagiAuthClientEntry,
+	createAmagiAuthEnvironment,
 	createStorageAreaRecordStore,
 } from "@ethaxon/amagi-app-core/infra/auth";
-import { AmagiAuthClient } from "@ethaxon/amagi-app-core/infra/auth/client";
-import type { BrowserLike } from "@ethaxon/amagi-app-core/infra/webext";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createMemoryHistory } from "@tanstack/react-router";
-import { type Provider as InjectionProvider, Injector } from "injection-js";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
+import { createMemoryHistory } from "@tanstack/solid-router";
 import { browser } from "wxt/browser";
-import { ExtensionMessageType } from "../extension/messaging";
-import {
-	manualSyncResultToViewState,
-	requestExtensionStatus,
-	requestManualSync,
-} from "../extension/runtime";
-import type { ExtensionConfig } from "../extension/state";
 import { createExtensionStorageService } from "../infra/storage/service";
 import { createExtensionDashboardClientFactory } from "./dashboard-client";
+import { createExtensionManualSyncClient } from "./manual-sync-client";
 
 export type ExtensionSurface = "popup" | "options" | "sidepanel";
 
@@ -76,161 +57,81 @@ const extensionHostConfigBySurface: Record<
 	},
 };
 
-export function createExtensionManualSyncClient(
-	browserApi: BrowserLike = browser,
-): AppCoreManualSyncClient {
-	return {
-		readState: () => requestExtensionStatus(browserApi),
-		runPreview: () =>
-			requestManualSync(browserApi, {
-				type: ExtensionMessageType.Preview,
-			}).then(manualSyncResultToViewState),
-		runApply: () =>
-			requestManualSync(browserApi, {
-				type: ExtensionMessageType.Apply,
-			}).then(manualSyncResultToViewState),
-	};
-}
+const extensionManualSyncClient = createExtensionManualSyncClient(browser);
 
-const extensionManualSyncClient = createExtensionManualSyncClient();
-
-function createExtensionAuthClient(options: {
-	settings: ExtensionConfig;
-	source: string;
-	storageService: ReturnType<typeof createExtensionStorageService>;
-	endpointSnapshot$: ConstructorParameters<
-		typeof AmagiAuthClient
-	>[0]["endpointSnapshot$"];
-}) {
+function createExtensionAuthEntry(
+	options: Parameters<AppHostOptions["createAuthEntry"]>[0],
+) {
 	const optionsPageUrl = browser.runtime?.getURL?.("/options.html");
 
-	return new AmagiAuthClient({
+	return createAmagiAuthClientEntry({
 		baseUrl: options.settings.apiBaseUrl,
 		oidcSource: options.source,
-		endpointSnapshot$: options.endpointSnapshot$,
 		host: AmagiAuthHost.Extension,
+		httpService: options.httpService,
 		defaultPostAuthRedirectUri: optionsPageUrl,
-		persistentStore: createStorageAreaRecordStore({
-			storageArea: options.storageService.local,
-			prefix: `amagi.extension.auth.${options.source}.`,
-		}),
-		sessionStore: createStorageAreaRecordStore({
-			storageArea: options.storageService.session,
-			prefix: `amagi.extension.auth.${options.source}.`,
-		}),
-	});
-}
-
-function createExtensionInjector(surface: ExtensionSurface) {
-	const storageService = createExtensionStorageService(browser);
-	const providers: InjectionProvider[] = [
-		provideStorageService(storageService),
-		provideDefaultAuthHttpInterceptor(),
-		provideFetchHttpService(),
-		...provideSettings(),
-		...provideEndpoints(),
-		...provideAuth(),
-		{
-			provide: APP_CORE_DASHBOARD_CLIENT_FACTORY,
-			useFactory: (injector: Injector) =>
-				createExtensionDashboardClientFactory(
-					injector.get(APP_CORE_HTTP_SERVICE) as HttpService,
-				),
-			deps: [Injector],
-		},
-		{
-			provide: APP_CORE_MANUAL_SYNC_CLIENT,
-			useValue: extensionManualSyncClient,
-		},
-	];
-
-	const injector = createAppCoreInjector({
-		hostProviders: createAppCoreHostProviders({
-			createAuthClient: ({ settings, source, endpointSnapshot$ }) =>
-				createExtensionAuthClient({
-					settings: settings as ExtensionConfig,
-					source,
-					storageService,
-					endpointSnapshot$,
-				}),
-		}),
-		hostConfig: extensionHostConfigBySurface[surface],
-		providers,
-	});
-	return injector;
-}
-
-export function ExtensionApp({ surface }: { surface: ExtensionSurface }) {
-	const [queryClient] = useState(
-		() =>
-			new QueryClient({
-				defaultOptions: {
-					queries: {
-						refetchOnWindowFocus: false,
-						staleTime: 10_000,
-					},
-				},
+		environment: createAmagiAuthEnvironment({
+			persistentStorage: createStorageAreaRecordStore({
+				storageArea: options.storageService.local,
+				prefix: "amagi.extension.auth.",
 			}),
-	);
-	const [history] = useState(() =>
-		createMemoryHistory({
-			initialEntries: [extensionInitialPathBySurface[surface]],
+			sessionStorage: createStorageAreaRecordStore({
+				storageArea: options.storageService.session,
+				prefix: "amagi.extension.auth.",
+			}),
 		}),
-	);
-	const [bootstrapError, setBootstrapError] = useState<string | null>(null);
-	const injector = useMemo(() => createExtensionInjector(surface), [surface]);
-	const initializedInjectorRef = useRef<typeof injector | null>(null);
+	});
+}
 
-	useEffect(() => {
-		if (initializedInjectorRef.current === injector) {
-			return;
-		}
+export function createExtensionContainer(surface: ExtensionSurface) {
+	const storageService = createExtensionStorageService(browser);
+	return createAppContainer({
+		storageService,
+		createAuthEntry: createExtensionAuthEntry,
+		createDashboardClient: createExtensionDashboardClientFactory,
+		manualSync: extensionManualSyncClient,
+		hostConfig: extensionHostConfigBySurface[surface],
+	});
+}
 
-		initializedInjectorRef.current = injector;
-		let cancelled = false;
-		setBootstrapError(null);
-
-		void runAppInitializers(injector).catch((error: unknown) => {
-			if (!cancelled) {
-				setBootstrapError(
-					error instanceof Error ? error.message : String(error),
-				);
-			}
-		});
-
-		return () => {
-			cancelled = true;
-		};
-	}, [injector]);
-
+export function ExtensionApp(props: {
+	surface: ExtensionSurface;
+	services: AppServices;
+}) {
+	const queryClient = new QueryClient({
+		defaultOptions: {
+			queries: {
+				refetchOnWindowFocus: false,
+				staleTime: 10_000,
+			},
+		},
+	});
+	const history = createMemoryHistory({
+		initialEntries: [extensionInitialPathBySurface[props.surface]],
+	});
 	return (
 		<QueryClientProvider client={queryClient}>
-			{bootstrapError ? (
-				<ExtensionBootstrapNotice
-					message={bootstrapError}
-					title="Extension bootstrap failed"
-				/>
-			) : null}
-			<AppCore history={history} injector={injector} />
+			<AppCore history={history} services={props.services} />
 		</QueryClientProvider>
 	);
 }
 
-function ExtensionBootstrapNotice({
-	message,
-	title,
-}: {
+export function ExtensionBootstrapNotice(props: {
 	message: string;
 	title: string;
 }) {
 	return (
-		<div className="bg-background px-4 py-3 text-foreground">
-			<div className="mx-auto w-full max-w-4xl space-y-2 rounded-2xl border border-destructive/40 bg-destructive/10 p-4 shadow-sm">
-				<p className="font-medium text-[0.72rem] tracking-[0.24em] text-primary uppercase">
-					Amagi Extension
-				</p>
-				<h1 className="font-heading text-base tracking-tight">{title}</h1>
-				<p className="text-muted-foreground text-sm">{message}</p>
+		<div class="bg-base-100 px-4 py-3 text-base-content">
+			<div class="card mx-auto w-full max-w-4xl border border-error/40 bg-error/10 shadow-sm">
+				<div class="card-body gap-2 p-4">
+					<p class="font-medium text-[0.72rem] tracking-[0.24em] text-primary uppercase">
+						Amagi Extension
+					</p>
+					<h1 class="font-heading font-semibold text-base tracking-tight">
+						{props.title}
+					</h1>
+					<p class="text-base-content/75 text-sm">{props.message}</p>
+				</div>
 			</div>
 		</div>
 	);

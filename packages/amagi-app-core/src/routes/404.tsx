@@ -1,5 +1,5 @@
 import { AppNotFoundComponent } from "@ethaxon/amagi-app-core/components/layout/app-not-found";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/solid-router";
 
 export const Route = createFileRoute("/404")({
 	component: AppNotFoundComponent,

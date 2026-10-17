@@ -1,25 +1,24 @@
-import { useAtomValue } from "jotai";
-import { use } from "react";
-import { useAppCoreInjection } from "../app";
+import { type Accessor, createMemo } from "solid-js";
+import { useAppServices } from "../app/services-context";
+import { useObservable } from "../utils/rx";
 import type { ClientSettingsV1 } from "./core";
-import { APP_CORE_SETTINGS_SERVICE, type SettingsService } from "./service";
+import type { SettingsService } from "./service";
 
 export function useAppCoreSettingsService(): SettingsService {
-	return useAppCoreInjection(APP_CORE_SETTINGS_SERVICE);
+	return useAppServices().settings;
 }
 
-export function useAppCoreSettings(): ClientSettingsV1 {
+export function useAppCoreSettings(): Accessor<ClientSettingsV1> {
 	const service = useAppCoreSettingsService();
-	const settings = useAtomValue(service.settingsAtom, {
-		store: service.store,
-	});
-	return settings instanceof Promise ? use(settings) : settings;
+	return useObservable(service.settings$);
 }
 
-export function useAppCoreApiBaseUrl(): string {
-	return useAppCoreSettings().apiBaseUrl;
+export function useAppCoreApiBaseUrl(): Accessor<string> {
+	const settings = useAppCoreSettings();
+	return createMemo(() => settings().apiBaseUrl);
 }
 
-export function useAppCoreSelectedAuthSource(): string | null {
-	return useAppCoreSettings().selectedAuthSource;
+export function useAppCoreSelectedAuthSource(): Accessor<string | null> {
+	const settings = useAppCoreSettings();
+	return createMemo(() => settings().selectedAuthSource);
 }

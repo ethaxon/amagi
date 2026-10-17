@@ -1,4 +1,4 @@
-import type { UseQueryOptions } from "@tanstack/react-query";
+import type { QueryOptions } from "@tanstack/solid-query";
 
 import type {
 	createDashboardApiClient,
@@ -21,7 +21,7 @@ export const dashboardQueryKeys = {
 
 export function dashboardLibrariesQueryOptions(
 	client: LibrariesClient,
-): UseQueryOptions<
+): QueryOptions<
 	LibraryView[],
 	Error,
 	LibraryView[],
@@ -36,7 +36,7 @@ export function dashboardLibrariesQueryOptions(
 export function dashboardLibraryTreeQueryOptions(
 	client: LibraryTreeClient,
 	libraryId: string,
-): UseQueryOptions<
+): QueryOptions<
 	LibraryTreeView,
 	Error,
 	LibraryTreeView,
@@ -51,7 +51,7 @@ export function dashboardLibraryTreeQueryOptions(
 
 export function dashboardSyncProfilesQueryOptions(
 	client: SyncProfilesClient,
-): UseQueryOptions<
+): QueryOptions<
 	SyncProfileDetailView[],
 	Error,
 	SyncProfileDetailView[],

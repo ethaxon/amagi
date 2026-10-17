@@ -46,20 +46,6 @@ Do not wait for performance issues before adding an index strategy.
 
 ### 2.5 Current Migration Implementation Status
 
-Iter2 has established the backend migration crate:
-
-```text
-packages/amagi-db-migration/
-	Cargo.toml
-	src/
-		defs.rs
-		lib.rs
-		main.rs
-		m20260504_000001_create_core_tables.rs
-		rls.rs
-		schema.rs
-```
-
 Migration implementation baseline:
 
 - Uses SeaORM / `sea-orm-migration` 2.0.0-rc.x series.
@@ -83,21 +69,7 @@ The following subsequent objects are not established in this round:
 - FTS generated columns and FTS GIN index
 - team sharing / ACL tables
 
-Iter3 has added a database runtime crate:
-
-```text
-packages/amagi-db/
-	Cargo.toml
-	src/
-		error.rs
-		health.rs
-		lib.rs
-		migrate.rs
-		rls.rs
-		runtime.rs
-```
-
-Current database runtime behavior:
+Current database lifecycle behavior:
 
 - When the API server starts, it calls `amagi_db::DatabaseService::initialize()` which reads the typed `DatabaseConfig`.
 - When `database.url` is not configured, the service starts in no-db mode; `/healthz` returns `database.state=not_configured`, `/readyz` returns `503`.
@@ -130,7 +102,7 @@ Recommended conventions:
 - Service/admin maintenance paths must have clear roles or connection pool isolation, documented in code and docs
 - `oidc_account_bindings`, before the principal resolves `user_id`, may additionally use `amagi.auth_oidc_source`, `amagi.auth_oidc_subject`, and `amagi.auth_oidc_identity_key` for select-only lookup; this capability serves only auth binding repository / subsequent bearer principal resolution, not as a replacement for owner-scoped RLS
 
-Current runtime helpers are located in `packages/amagi-db/src/rls.rs`:
+Current transaction context helpers are located in `packages/amagi-db/src/rls.rs`:
 
 - `CurrentUserId` uses typed `Uuid`, does not accept empty strings or non-UUID values.
 - `set_current_user_id()` calls `set_config('amagi.current_user_id', ..., true)` within `DatabaseTransaction`, using transaction-local semantics.
@@ -142,7 +114,7 @@ RLS covers at minimum the owner-scoped core tables: `users`, `auth_users`, `oidc
 
 RLS policy predicates should ideally be generated using SeaQuery query / expression builders, such as owner column comparison, `EXISTS` subqueries, and join owner derivation. `ALTER TABLE ... ENABLE ROW LEVEL SECURITY`, `FORCE ROW LEVEL SECURITY`, `CREATE POLICY` and similar PostgreSQL policy DDL, if raw SQL is necessary, should keep only the minimal DDL shell and avoid writing predicates as fragile string concatenation.
 
-The current implementation generates owner comparison and multi-layer `EXISTS` subquery predicates via SeaQuery, then embeds the rendered result into PostgreSQL policy DDL via `rls.rs`; real PostgreSQL 18-alpine verification requires: 19 policies created successfully, all 19 owner-scoped tables having both `relrowsecurity` and `relforcerowsecurity` enabled.
+Build owner predicates and nested `EXISTS` expressions with SeaQuery; `rls.rs` owns the PostgreSQL policy DDL. On real PostgreSQL, verify that **each owner-scoped table** has its policy and both `relrowsecurity` and `relforcerowsecurity` enabled. New tables must meet that condition; a policy count alone is insufficient.
 
 ---
 
@@ -369,7 +341,7 @@ Constraint recommendations:
 
 - unique `(library_id, logical_clock)`
 
-### 5.3 Current Implementation Status (Iter6)
+### 5.3 Persistence contract
 
 `packages/amagi-db/src/entities/` has currently completed SeaORM entity / ActiveModel for content and revision tables:
 
@@ -434,7 +406,6 @@ Notes:
 
 ### 5.5 `sync_previews`
 
-Currently persisted as part of the Iter7 backend baseline.
 
 Fields:
 
@@ -746,15 +717,6 @@ The following should be directly constrained by the database:
 - Non-null primary fields
 - Cursor primary key uniqueness
 - Mapping uniqueness
-
----
-
-## 12. Relationship to Other Documents
-
-- Domain meaning: `002-DOMAIN-MODEL.md`
-- API request/response: `004-API.md`
-- Sync read/write flow: `005-SYNC.md`
-- Vault/step-up security constraints: `008-SECURITY.md`
 
 ---
 

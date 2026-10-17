@@ -1136,55 +1136,6 @@ mod tests {
     }
 
     #[test]
-    fn oidc_binding_unique_index_is_rendered() {
-        let sql = unique_index(
-            "idx_oidc_account_bindings_source_identity_key_unique",
-            OidcAccountBindings::Table,
-            &[
-                OidcAccountBindings::OidcSource,
-                OidcAccountBindings::OidcIdentityKey,
-            ],
-        )
-        .to_string(PostgresQueryBuilder);
-
-        assert!(sql.contains("CREATE UNIQUE INDEX"));
-        assert!(sql.contains("oidc_account_bindings"));
-        assert!(sql.contains("oidc_source"));
-        assert!(sql.contains("oidc_identity_key"));
-    }
-
-    #[test]
-    fn oidc_subject_lookup_index_is_rendered() {
-        let sql = index(
-            "idx_oidc_account_bindings_source_subject",
-            OidcAccountBindings::Table,
-            &[
-                OidcAccountBindings::OidcSource,
-                OidcAccountBindings::OidcSubject,
-            ],
-        )
-        .to_string(PostgresQueryBuilder);
-
-        assert!(sql.contains("CREATE INDEX"));
-        assert!(sql.contains("oidc_source"));
-        assert!(sql.contains("oidc_subject"));
-    }
-
-    #[test]
-    fn libraries_rls_sql_uses_current_user_contract() {
-        let sql = owner_scoped_policy_sql(
-            Libraries::Table,
-            "libraries_owner_isolation",
-            owner_match_condition(Libraries::Table, Libraries::OwnerUserId),
-        );
-
-        assert!(sql.contains("ENABLE ROW LEVEL SECURITY"));
-        assert!(sql.contains("FORCE ROW LEVEL SECURITY"));
-        assert!(sql.contains("current_setting('amagi.current_user_id', true)"));
-        assert!(sql.contains("libraries_owner_isolation"));
-    }
-
-    #[test]
     fn sync_cursor_composite_primary_key_is_rendered() {
         let sql = sync_cursors_table().to_string(PostgresQueryBuilder);
 

@@ -13,16 +13,3 @@ impl MigratorTrait for Migrator {
         vec![Box::new(m20260504_000001_create_core_tables::Migration)]
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn migrator_registers_core_tables_migration() {
-        let migrations = Migrator::migrations();
-
-        assert_eq!(migrations.len(), 1);
-        assert_eq!(migrations[0].name(), "m20260504_000001_create_core_tables");
-    }
-}

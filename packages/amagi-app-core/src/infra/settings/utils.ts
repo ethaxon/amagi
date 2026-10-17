@@ -2,6 +2,7 @@ import {
 	ClientLogLevel,
 	type ClientSettingsV1,
 	defaultClientSettings,
+	normalizeSettingsApiBaseUrl,
 } from "./core";
 
 const allowedLogLevels = new Set<string>(Object.values(ClientLogLevel));
@@ -24,7 +25,7 @@ export function normalizeAppCoreClientSettings(
 		return enabledAuthSources[0] ?? null;
 	})();
 	return {
-		apiBaseUrl: settings.apiBaseUrl.trim(),
+		apiBaseUrl: normalizeSettingsApiBaseUrl(settings.apiBaseUrl),
 		enabledAuthSources,
 		selectedAuthSource,
 		logLevel: allowedLogLevels.has(settings.logLevel)

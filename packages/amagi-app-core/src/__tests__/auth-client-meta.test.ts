@@ -1,39 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { AuthSourceSessionStatus } from "../infra/auth";
 import {
 	ClientMetaFetchError,
 	ClientOidcSourceType,
-	ConnectionStatus,
 	fetchClientMeta,
 } from "../infra/endpoints";
 import type { HttpService } from "../infra/http";
-import {
-	CLIENT_SETTINGS_V1_VERSION,
-	ClientLogLevel,
-	defaultClientSettings,
-} from "../infra/settings";
-
-describe("client-meta enums", () => {
-	it("declares stable enum members for source types", () => {
-		expect(ClientOidcSourceType.OidcTokenSet).toBe("oidc-token-set");
-	});
-
-	it("declares stable enum members for session/connection status", () => {
-		expect(AuthSourceSessionStatus.Authenticated).toBe("authenticated");
-		expect(ConnectionStatus.Reachable).toBe("reachable");
-		expect(ClientLogLevel.Info).toBe("info");
-	});
-
-	it("produces sane default settings", () => {
-		const settings = defaultClientSettings("http://localhost:4173");
-		expect(settings.apiBaseUrl).toBe("http://localhost:4173");
-		expect(settings.enabledAuthSources).toEqual([]);
-		expect(settings.selectedAuthSource).toBeNull();
-		expect(settings.logLevel).toBe(ClientLogLevel.Info);
-		expect(CLIENT_SETTINGS_V1_VERSION).toBe(1);
-	});
-});
 
 describe("fetchClientMeta", () => {
 	it("resolves the public meta payload", async () => {

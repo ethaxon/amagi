@@ -1,43 +1,39 @@
 import {
-	type FactoryProvider,
-	InjectionToken,
-	Injector,
-	inject,
-	type Provider,
-	runInInjectionContext,
-} from "injection-js";
-import { atomWithObservable } from "jotai/utils";
-import { createStore } from "jotai/vanilla";
+	createFoundationEnvironment,
+	ResourceStatus,
+} from "@securitydept/client";
+import { TokenSetClientRegistry } from "@securitydept/token-set-context-client/registry";
+import { isEqual } from "es-toolkit";
 import {
 	combineLatest,
 	concatMap,
 	distinctUntilChanged,
 	filter,
 	firstValueFrom,
+	from,
 	map,
 	type Observable,
 	of,
 	Subject,
 	share,
+	shareReplay,
 	switchMap,
+	take,
 	takeUntil,
 	throwIfEmpty,
 } from "rxjs";
-import { APP_CORE_DESTROY_REF } from "../app/destroy-ref";
-import { provideAppInitializer } from "../app/initializer";
-import { ConnectionStatus } from "../endpoints/core";
+import { type AppCoreDestroyRef, ScopedService } from "../app/destroy-ref";
 import {
-	APP_CORE_ENDPOINTS_SERVICE,
-	type EndpointsService,
+	ConnectionStatus,
 	type EndpointsSnapshot,
-} from "../endpoints/service";
+	isReachableEndpointsSnapshot,
+} from "../endpoints/core";
+import type { EndpointsService } from "../endpoints/service";
 import type { ClientSettingsV1 } from "../settings/core";
-import {
-	APP_CORE_SETTINGS_SERVICE,
-	type SettingsService,
-} from "../settings/service";
+import { normalizeSettingsApiBaseUrl } from "../settings/core";
+import type { SettingsService } from "../settings/service";
 import { isAppCoreClientSettingsConfigured } from "../settings/utils";
-import { makeSubjectAutoDisposable, PeekableReplaySubject } from "../utils/rx";
+import { makeSubjectAutoDisposable } from "../utils/rx";
 import {
 	concatCommand,
 	dispatchLocalCommand$,
@@ -45,32 +41,16 @@ import {
 	isCommandTerminalResponse,
 	unwrapCommandTerminalResponse,
 } from "../utils/rx/command";
-import type { AmagiAuthClient } from "./client";
-import { AuthSourceSessionStatus, type AuthSourceSessionView } from "./session";
-import {
-	AuthSourceRuntimePhase,
-	type AuthSourceRuntimeState,
-} from "./utils";
-import { isEqual } from "es-toolkit";
+import type { AmagiAuthClient, AmagiAuthClientEntry } from "./client";
 
-export interface CreateAppCoreAuthClientOptions {
+export interface CreateAppCoreAuthEntryOptions {
 	source: string;
 	settings: ClientSettingsV1;
-	endpointSnapshot$: Observable<EndpointsSnapshot | null>;
 }
 
-export interface AppCoreAuthClientFactory {
-	createClient(options: CreateAppCoreAuthClientOptions): AmagiAuthClient;
+export interface AppCoreAuthEntryFactory {
+	createEntry(options: CreateAppCoreAuthEntryOptions): AmagiAuthClientEntry;
 }
-
-export const APP_CORE_AUTH_CLIENT_FACTORY =
-	new InjectionToken<AppCoreAuthClientFactory>("APP_CORE_AUTH_CLIENT_FACTORY");
-
-export const APP_CORE_AUTH_SERVICE = new InjectionToken<AuthService>(
-	"APP_CORE_AUTH_SERVICE",
-);
-
-export type ProvideAuthOptions = Record<string, never>;
 
 interface AuthSettingsSelectors {
 	settings: ClientSettingsV1;
@@ -85,14 +65,10 @@ interface HandleRegistryInputs {
 	enabledAuthSources: string[];
 }
 
-interface SelectedAuthSessionProjection {
-	settingsConfigured: boolean;
-	enabledAuthSources: readonly string[];
-	selectedAuthSource: string | null;
-	endpointSettled: boolean;
-	selectedSourceAdvertisedByEndpoint: boolean;
-	selectedHandleAvailable: boolean;
-	session: AuthSourceSessionView | null;
+interface HandleSynchronizationSignals {
+	syncSettled: boolean;
+	syncInFlight: boolean;
+	lastSyncError: string | null;
 }
 
 type SynchronizeScope = "enabled" | "selected";
@@ -120,7 +96,7 @@ function resolveHandleRegistryInputs(options: {
 	if (
 		endpointSnapshot === null ||
 		endpointSnapshot.apiBaseUrl !== selectors.apiBaseUrl ||
-		endpointSnapshot.meta === null
+		!isReachableEndpointsSnapshot(endpointSnapshot)
 	) {
 		return {
 			settings: selectors.settings,
@@ -142,22 +118,10 @@ function resolveHandleRegistryInputs(options: {
 	};
 }
 
-function areHandleRegistriesEqual(
-	left: Record<string, AmagiAuthClient>,
-	right: Record<string, AmagiAuthClient>,
-): boolean {
-	const leftSources = Object.keys(left);
-	const rightSources = Object.keys(right);
-	if (leftSources.length !== rightSources.length) {
-		return false;
-	}
-	return leftSources.every((source) => right[source] === left[source]);
-}
-
 function selectAuthSettings(settings: ClientSettingsV1): AuthSettingsSelectors {
 	return {
 		settings,
-		apiBaseUrl: settings.apiBaseUrl.trim(),
+		apiBaseUrl: normalizeSettingsApiBaseUrl(settings.apiBaseUrl),
 		enabledAuthSources: [...settings.enabledAuthSources],
 		selectedAuthSource: settings.selectedAuthSource,
 	};
@@ -174,46 +138,22 @@ function orderHandlesBySources(
 	) as Record<string, AmagiAuthClient>;
 }
 
-function isSelectedAuthSessionInitialized(
-	projection: SelectedAuthSessionProjection,
-): boolean {
-	if (!projection.settingsConfigured) {
-		return true;
-	}
-
-	if (!projection.selectedAuthSource) {
-		return true;
-	}
-
-	if (!projection.enabledAuthSources.includes(projection.selectedAuthSource)) {
-		return true;
-	}
-
-	if (!projection.endpointSettled) {
-		return false;
-	}
-
-	if (
-		projection.selectedSourceAdvertisedByEndpoint &&
-		!projection.selectedHandleAvailable
-	) {
-		return false;
-	}
-
-	if (!projection.selectedHandleAvailable) {
-		return true;
-	}
-
-	if (!projection.session) {
-		return false;
-	}
-
-	return projection.session.status !== AuthSourceSessionStatus.Unknown;
+function isEndpointSnapshotSettled(options: {
+	selectors: AuthSettingsSelectors;
+	endpointSnapshot: EndpointsSnapshot | null;
+}): boolean {
+	const { endpointSnapshot, selectors } = options;
+	return (
+		endpointSnapshot !== null &&
+		endpointSnapshot.apiBaseUrl === selectors.apiBaseUrl &&
+		endpointSnapshot.connectionStatus !== ConnectionStatus.Unknown &&
+		endpointSnapshot.connectionStatus !== ConnectionStatus.Checking
+	);
 }
 
-function observeHandleRegistryState(
+function observeHandleSynchronizationSignals(
 	handles: Record<string, AmagiAuthClient>,
-): Observable<Record<string, AuthSourceRuntimeState>> {
+): Observable<Record<string, HandleSynchronizationSignals>> {
 	const entries = Object.entries(handles);
 	if (entries.length === 0) {
 		return of({});
@@ -221,38 +161,36 @@ function observeHandleRegistryState(
 
 	return combineLatest(
 		entries.map(([source, client]) =>
-			client.runtimeState$.pipe(map((runtimeState) => [source, runtimeState])),
+			combineLatest([
+				client.syncSettled$,
+				client.syncInFlight$,
+				client.lastSyncError$,
+			]).pipe(
+				map(([syncSettled, syncInFlight, lastSyncError]) => [
+					source,
+					{ syncSettled, syncInFlight, lastSyncError },
+				]),
+			),
 		),
 	).pipe(
 		map(
-			(states) =>
-				Object.fromEntries(states) as Record<string, AuthSourceRuntimeState>,
+			(signals) =>
+				Object.fromEntries(signals) as Record<
+					string,
+					HandleSynchronizationSignals
+				>,
 		),
 	);
 }
 
-function observeClientSessions(
-	handles: Record<string, AmagiAuthClient>,
-): Observable<Record<string, AuthSourceSessionView>> {
-	const entries = Object.entries(handles);
-	if (entries.length === 0) {
-		return of({});
-	}
-
-	return combineLatest(
-		entries.map(([source, client]) =>
-			client.session$.pipe(map((session) => [source, session])),
-		),
-	).pipe(
-		map(
-			(sessions) =>
-				Object.fromEntries(sessions) as Record<string, AuthSourceSessionView>,
-		),
-	);
+interface AuthDependencies {
+	destroyRef: AppCoreDestroyRef;
+	settingsService: SettingsService;
+	endpointsService: EndpointsService;
+	entryFactory: AppCoreAuthEntryFactory;
 }
 
-export class AuthService {
-	private readonly destroyRef = inject(APP_CORE_DESTROY_REF);
+export class AuthService extends ScopedService<AuthDependencies> {
 	private readonly destroy$ = this.destroyRef.destroyed$;
 	// Keep the init input for lifecycle symmetry with destroyRef/destroy$ so
 	// future domain services can copy the same init/dispose shape even when
@@ -261,29 +199,12 @@ export class AuthService {
 		new Subject<void>(),
 		this.destroyRef,
 	);
-	private readonly clientFactory = inject(APP_CORE_AUTH_CLIENT_FACTORY);
-	private readonly endpointsService = inject<EndpointsService>(
-		APP_CORE_ENDPOINTS_SERVICE,
-	);
-	private readonly settingsService = inject<SettingsService>(
-		APP_CORE_SETTINGS_SERVICE,
-	);
-	private readonly selectorsSubject = makeSubjectAutoDisposable(
-		new PeekableReplaySubject<AuthSettingsSelectors>(1),
-		this.destroyRef,
-	);
-	private readonly handlesSubject = makeSubjectAutoDisposable(
-		new PeekableReplaySubject<Record<string, AmagiAuthClient>>(1),
-		this.destroyRef,
-	);
-	private readonly sourceStatesSubject = makeSubjectAutoDisposable(
-		new PeekableReplaySubject<Record<string, AuthSourceRuntimeState>>(1),
-		this.destroyRef,
-	);
-	private readonly sessionsSubject = makeSubjectAutoDisposable(
-		new PeekableReplaySubject<Record<string, AuthSourceSessionView>>(1),
-		this.destroyRef,
-	);
+
+	private readonly registry =
+		TokenSetClientRegistry.fromEnvironmentConfig<AmagiAuthClient>({
+			environment: createFoundationEnvironment({}),
+		});
+
 	private readonly synchronizeRequestsSubject = makeSubjectAutoDisposable(
 		new Subject<SynchronizeCommand>(),
 		this.destroyRef,
@@ -305,112 +226,102 @@ export class AuthService {
 			takeUntil(this.destroy$),
 			share(),
 		);
-	readonly store = createStore();
-	private readonly selectors$ = this.selectorsSubject.asObservable();
-	private readonly handles$ = this.handlesSubject.asObservable();
-	private readonly sourceStates$ = this.sourceStatesSubject
-		.asObservable()
-		.pipe(distinctUntilChanged((left, right) => isEqual(left, right)));
+	private readonly selectors$ = this.deps.settingsService.settings$.pipe(
+		map(selectAuthSettings),
+		shareReplay({ bufferSize: 1, refCount: true }),
+	);
+	private readonly selectedSource$ = this.selectors$.pipe(
+		map((selectors) =>
+			isAppCoreClientSettingsConfigured(selectors.settings)
+				? selectors.selectedAuthSource
+				: null,
+		),
+		distinctUntilChanged(),
+		shareReplay({ bufferSize: 1, refCount: true }),
+	);
+	private readonly readyClients$ = from(this.registry.entries).pipe(
+		map(() => this.readReadyRegistryClients()),
+		distinctUntilChanged((left, right) => isEqual(left, right)),
+		shareReplay({ bufferSize: 1, refCount: true }),
+	);
 	private readonly endpointSnapshot$ =
-		this.endpointsService.lastAvailableSnapshot$;
-	readonly sessions$ = this.sessionsSubject
-		.asObservable()
-		.pipe(distinctUntilChanged((left, right) => isEqual(left, right)));
-	readonly synchronizingSources$ = this.sourceStates$.pipe(
+		this.deps.endpointsService.lastAvailableSnapshot$;
+	private readonly sourceSynchronizationSignals$ = this.readyClients$.pipe(
+		switchMap((handles) => observeHandleSynchronizationSignals(handles)),
+		distinctUntilChanged((left, right) => isEqual(left, right)),
+		shareReplay({ bufferSize: 1, refCount: true }),
+	);
+	readonly enabledClients$ = combineLatest([
+		this.selectors$,
+		this.endpointSnapshot$,
+		this.readyClients$,
+	]).pipe(
+		filter(([selectors, endpointSnapshot, handles]) => {
+			if (!isAppCoreClientSettingsConfigured(selectors.settings)) {
+				return true;
+			}
+
+			if (!isEndpointSnapshotSettled({ selectors, endpointSnapshot }))
+				return false;
+			const expectedSources = resolveHandleRegistryInputs({
+				selectors,
+				endpointSnapshot,
+			}).enabledAuthSources;
+			return expectedSources.every(
+				(source) => handles[source]?.baseUrl === selectors.apiBaseUrl,
+			);
+		}),
+		map(([selectors, endpointSnapshot, handles]) => {
+			if (!isAppCoreClientSettingsConfigured(selectors.settings)) {
+				return {};
+			}
+
+			const enabledAuthSources = resolveHandleRegistryInputs({
+				selectors,
+				endpointSnapshot,
+			}).enabledAuthSources;
+			return orderHandlesBySources(enabledAuthSources, handles);
+		}),
+		distinctUntilChanged((left, right) => isEqual(left, right)),
+		shareReplay({ bufferSize: 1, refCount: true }),
+	);
+	readonly selectedClient$ = this.selectedSource$.pipe(
+		switchMap((selectedSource) => {
+			if (!selectedSource) {
+				return of(null);
+			}
+
+			return this.enabledClients$.pipe(
+				map((enabledClients) => enabledClients[selectedSource] ?? null),
+				distinctUntilChanged(),
+			);
+		}),
+		distinctUntilChanged(),
+		shareReplay({ bufferSize: 1, refCount: true }),
+	);
+	readonly synchronizingSources$ = this.sourceSynchronizationSignals$.pipe(
 		map(
-			(states: Record<string, AuthSourceRuntimeState>) =>
+			(signals: Record<string, HandleSynchronizationSignals>) =>
 				Object.fromEntries(
-					Object.entries(states)
-						.filter(
-							([, state]) =>
-								state.phase === AuthSourceRuntimePhase.Synchronizing,
-						)
+					Object.entries(signals)
+						.filter(([, state]) => state.syncInFlight)
 						.map(([source]) => [source, true]),
 				) as Record<string, true>,
 		),
 		distinctUntilChanged((left, right) => isEqual(left, right)),
 	);
-	private readonly selectedSessionProjection$ = combineLatest([
-		this.sessions$,
-		this.selectors$,
-		this.handles$,
-		this.endpointSnapshot$,
-	]).pipe(
-		map(
-			([
-				sessions,
-				selectors,
-				handles,
-				endpointSnapshot,
-			]): SelectedAuthSessionProjection => ({
-				settingsConfigured: isAppCoreClientSettingsConfigured(
-					selectors.settings,
-				),
-				enabledAuthSources: selectors.enabledAuthSources,
-				selectedAuthSource: selectors.selectedAuthSource,
-				endpointSettled:
-					endpointSnapshot !== null &&
-					endpointSnapshot.apiBaseUrl === selectors.apiBaseUrl &&
-					endpointSnapshot.connectionStatus !== ConnectionStatus.Unknown &&
-					endpointSnapshot.connectionStatus !== ConnectionStatus.Checking,
-				selectedSourceAdvertisedByEndpoint:
-					selectors.selectedAuthSource !== null &&
-					endpointSnapshot?.apiBaseUrl === selectors.apiBaseUrl &&
-					endpointSnapshot.meta?.oidcSources.some(
-						(entry: { source: string }) =>
-							entry.source === selectors.selectedAuthSource,
-					) === true,
-				selectedHandleAvailable: selectors.selectedAuthSource
-					? handles[selectors.selectedAuthSource] !== undefined
-					: false,
-				session: selectors.selectedAuthSource
-					? (sessions[selectors.selectedAuthSource] ?? null)
-					: null,
-			}),
-		),
-	);
-	readonly selectedSession$ = this.selectedSessionProjection$.pipe(
-		filter(isSelectedAuthSessionInitialized),
-		map((projection) => projection.session),
-		distinctUntilChanged((left, right) => isEqual(left, right)),
-	);
-	readonly selectedSessionReady$ = this.selectedSessionProjection$.pipe(
-		map(isSelectedAuthSessionInitialized),
+	readonly usableAuthorizationHeader$ = this.selectedClient$.pipe(
+		switchMap((client) => (client ? client.authorizationHeader$ : of(null))),
 		distinctUntilChanged(),
 	);
-	readonly usableAuthorizationHeader$ = this.selectedSession$.pipe(
-		map((session) => session?.authorizationHeader ?? null),
+	readonly isAuthenticated$ = this.selectedClient$.pipe(
+		switchMap((client) => (client ? client.isAuthenticated$ : of(false))),
 		distinctUntilChanged(),
-	);
-	readonly isAuthenticated$ = this.selectedSession$.pipe(
-		map((session) => session?.status === AuthSourceSessionStatus.Authenticated),
-		distinctUntilChanged(),
-	);
-	readonly sessionsAtom = atomWithObservable(() => this.sessions$);
-	readonly synchronizingSourcesAtom = atomWithObservable(
-		() => this.synchronizingSources$,
-	);
-	readonly selectedSessionAtom = atomWithObservable(
-		() => this.selectedSession$,
-	);
-	readonly selectedSessionReadyAtom = atomWithObservable(
-		() => this.selectedSessionReady$,
-	);
-	readonly usableAuthorizationHeaderAtom = atomWithObservable(
-		() => this.usableAuthorizationHeader$,
-	);
-	readonly isAuthenticatedAtom = atomWithObservable(
-		() => this.isAuthenticated$,
 	);
 	private disposed = false;
 
-	constructor() {
-		this.settingsService.settings$
-			.pipe(map(selectAuthSettings), takeUntil(this.destroy$))
-			.subscribe((selectors) => {
-				this.selectorsSubject.next(selectors);
-			});
-
+	constructor(deps: AuthDependencies) {
+		super(deps);
 		combineLatest([this.selectors$, this.endpointSnapshot$])
 			.pipe(
 				map(([selectors, endpointSnapshot]) =>
@@ -420,39 +331,23 @@ export class AuthService {
 					}),
 				),
 				distinctUntilChanged(areHandleRegistryInputsEqual),
-				concatMap((selectors) => this.reconcileHandleRegistry(selectors)),
+				concatMap((selectors) => this.reconcileRegistryEntries(selectors)),
 				takeUntil(this.destroy$),
 			)
 			.subscribe();
 
-		this.handles$
-			.pipe(
-				switchMap((handles) => observeHandleRegistryState(handles)),
-				distinctUntilChanged((left, right) => isEqual(left, right)),
-				takeUntil(this.destroy$),
-			)
-			.subscribe((sourceStates) => {
-				this.sourceStatesSubject.next(sourceStates);
-			});
-
-		combineLatest([this.selectors$, this.handles$, this.sourceStates$])
+		combineLatest([
+			this.selectors$,
+			this.readyClients$,
+			this.sourceSynchronizationSignals$,
+		])
 			.pipe(takeUntil(this.destroy$))
-			.subscribe(([selectors, handles, sourceStates]) => {
+			.subscribe(([selectors, handles, sourceSynchronizationSignals]) => {
 				void this.autoSynchronizeSelectedSource(
 					selectors,
 					handles,
-					sourceStates,
+					sourceSynchronizationSignals,
 				).catch(() => undefined);
-			});
-
-		this.handles$
-			.pipe(
-				switchMap((handles) => observeClientSessions(handles)),
-				distinctUntilChanged((left, right) => isEqual(left, right)),
-				takeUntil(this.destroy$),
-			)
-			.subscribe((sessions) => {
-				this.sessionsSubject.next(sessions);
 			});
 
 		this.destroyRef.onDestroy(() => {
@@ -465,6 +360,12 @@ export class AuthService {
 			throw new Error("AuthService has been disposed");
 		}
 
+		await firstValueFrom(
+			this.selectedClient$.pipe(
+				takeUntil(this.destroy$),
+				throwIfEmpty(() => new Error("AuthService has been disposed")),
+			),
+		);
 		await this.dispatchSynchronizeCommand("enabled");
 	}
 
@@ -500,22 +401,22 @@ export class AuthService {
 		await this.dispatchSessionCommand("logout", source);
 	}
 
-	async whenSelectedSessionReady(): Promise<AuthSourceSessionView | null> {
-		return firstValueFrom(
-			this.selectedSession$.pipe(
-				takeUntil(this.destroy$),
-				throwIfEmpty(() => new Error("AuthService has been disposed")),
-			),
+	async whenUsableAuthorizationHeaderReady(options: {
+		apiBaseUrl: string;
+	}): Promise<string | null> {
+		const selected = await firstValueFrom(
+			this.selectedClient$.pipe(takeUntil(this.destroy$)),
 		);
-	}
-
-	async whenUsableAuthorizationHeaderReady(): Promise<string | null> {
-		return firstValueFrom(
-			this.usableAuthorizationHeader$.pipe(
-				takeUntil(this.destroy$),
-				throwIfEmpty(() => new Error("AuthService has been disposed")),
-			),
+		if (
+			!selected ||
+			selected.baseUrl !== normalizeSettingsApiBaseUrl(options.apiBaseUrl)
+		)
+			return null;
+		const header = await selected.ensureBoundAuthorizationHeader();
+		const current = await firstValueFrom(
+			this.selectedClient$.pipe(takeUntil(this.destroy$)),
 		);
+		return selected === current ? header : null;
 	}
 
 	async whenAuthenticatedReady(): Promise<boolean> {
@@ -574,15 +475,7 @@ export class AuthService {
 	}
 
 	private _getHandles(): Record<string, AmagiAuthClient> {
-		return this.handlesSubject._internal.peekState().hasValue
-			? this.handlesSubject._internal.peek()
-			: {};
-	}
-
-	private _getSourceStates(): Record<string, AuthSourceRuntimeState> {
-		return this.sourceStatesSubject._internal.peekState().hasValue
-			? this.sourceStatesSubject._internal.peek()
-			: {};
+		return this.readReadyRegistryClients();
 	}
 
 	private async runSynchronizeCommand(scope: SynchronizeScope): Promise<void> {
@@ -600,11 +493,12 @@ export class AuthService {
 				return;
 			}
 
-			const selectedRuntimeState = this._getSourceStates()[selectedAuthSource];
-			if (
-				selectedRuntimeState?.phase === AuthSourceRuntimePhase.Ready ||
-				selectedRuntimeState?.phase === AuthSourceRuntimePhase.Error
-			) {
+			const selectedClient = this._getHandles()[selectedAuthSource];
+			if (!selectedClient) {
+				return;
+			}
+
+			if (await firstValueFrom(selectedClient.syncSettled$.pipe(take(1)))) {
 				return;
 			}
 
@@ -622,7 +516,7 @@ export class AuthService {
 	private async autoSynchronizeSelectedSource(
 		selectors: AuthSettingsSelectors,
 		handles: Record<string, AmagiAuthClient>,
-		sourceStates: Record<string, AuthSourceRuntimeState>,
+		sourceSynchronizationSignals: Record<string, HandleSynchronizationSignals>,
 	): Promise<void> {
 		if (!isAppCoreClientSettingsConfigured(selectors.settings)) {
 			return;
@@ -641,12 +535,16 @@ export class AuthService {
 			return;
 		}
 
-		const selectedRuntimeState = sourceStates[selectedAuthSource];
-		if (!selectedRuntimeState) {
+		const selectedSynchronizationSignals =
+			sourceSynchronizationSignals[selectedAuthSource];
+		if (!selectedSynchronizationSignals) {
 			return;
 		}
 
-		if (selectedRuntimeState.phase !== AuthSourceRuntimePhase.Idle) {
+		if (
+			selectedSynchronizationSignals.syncSettled ||
+			selectedSynchronizationSignals.syncInFlight
+		) {
 			return;
 		}
 
@@ -705,7 +603,9 @@ export class AuthService {
 		if (!client) {
 			return;
 		}
-		client.login();
+		if (selectors.selectedAuthSource !== source)
+			await this.deps.settingsService.selectAuthSource(source);
+		await client.login();
 	}
 
 	private async logoutNow(source: string): Promise<void> {
@@ -727,19 +627,37 @@ export class AuthService {
 		}
 	}
 
-	private async reconcileHandleRegistry(
+	private readReadyRegistryClients(): Record<string, AmagiAuthClient> {
+		return Object.fromEntries(
+			this.registry.entries
+				.get()
+				.flatMap((record) =>
+					record.status === ResourceStatus.Resolved
+						? [[record.meta.clientKey, record.client] as const]
+						: [],
+				),
+		);
+	}
+
+	private async registerEntry(
+		options: CreateAppCoreAuthEntryOptions,
+	): Promise<void> {
+		const entry = this.deps.entryFactory.createEntry(options);
+		this.registry.register(entry);
+		try {
+			await this.registry.clientResourceFor(options.source).whenValue();
+		} catch (error) {
+			this.registry.unregister(options.source);
+			throw error;
+		}
+	}
+
+	private async reconcileRegistryEntries(
 		selectors: HandleRegistryInputs,
 	): Promise<void> {
-		const currentHandlesState = this.handlesSubject._internal.peekState();
-		const currentHandles = currentHandlesState.hasValue
-			? currentHandlesState.value
-			: {};
+		const currentHandles = this.readReadyRegistryClients();
 
 		if (!isAppCoreClientSettingsConfigured(selectors.settings)) {
-			if (!currentHandlesState.hasValue) {
-				this.handlesSubject.next({});
-			}
-
 			if (Object.keys(currentHandles).length === 0) {
 				return;
 			}
@@ -747,8 +665,6 @@ export class AuthService {
 			await Promise.allSettled(
 				Object.values(currentHandles).map((handle) => this.clearHandle(handle)),
 			);
-			this.handlesSubject.next({});
-			this.sourceStatesSubject.next({});
 			return;
 		}
 
@@ -783,36 +699,27 @@ export class AuthService {
 			}
 		}
 
-		for (const source of selectors.enabledAuthSources) {
-			if (nextHandles[source]) {
-				continue;
-			}
-
-			nextHandles[source] = this.clientFactory.createClient({
-				source,
-				settings: selectors.settings,
-				endpointSnapshot$: this.endpointSnapshot$,
-			});
-		}
-
-		const orderedHandles = orderHandlesBySources(
-			selectors.enabledAuthSources,
-			nextHandles,
+		await Promise.all(
+			selectors.enabledAuthSources
+				.filter((source) => !nextHandles[source])
+				.map((source) =>
+					this.registerEntry({
+						source,
+						settings: selectors.settings,
+					}),
+				),
 		);
-
-		if (
-			!currentHandlesState.hasValue ||
-			!areHandleRegistriesEqual(currentHandles, orderedHandles)
-		) {
-			this.handlesSubject.next(orderedHandles);
-		}
 	}
 
 	private async clearHandle(handle: AmagiAuthClient): Promise<void> {
 		try {
 			await handle.logout();
 		} finally {
-			handle.dispose?.();
+			if (this.readReadyRegistryClients()[handle.source] === handle) {
+				this.registry.unregister(handle.source);
+			} else {
+				handle.dispose();
+			}
 		}
 	}
 
@@ -822,27 +729,6 @@ export class AuthService {
 		}
 
 		this.disposed = true;
-		for (const handle of Object.values(this._getHandles())) {
-			handle.dispose?.();
-		}
+		this.registry.dispose();
 	}
-}
-
-export function provideAuthService(): FactoryProvider {
-	return {
-		provide: APP_CORE_AUTH_SERVICE,
-		useFactory: (injector: Injector) =>
-			runInInjectionContext(injector, () => new AuthService()),
-		deps: [Injector],
-	};
-}
-
-export function provideAuth(_options: ProvideAuthOptions = {}): Provider[] {
-	return [
-		provideAuthService(),
-		provideAppInitializer(() => {
-			const authService = inject<AuthService>(APP_CORE_AUTH_SERVICE);
-			authService.init$.next();
-		}),
-	];
 }
