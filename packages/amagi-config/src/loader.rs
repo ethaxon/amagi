@@ -13,8 +13,8 @@ use serde::de::DeserializeOwned;
 use crate::{
     error::{ConfigError, ConfigResult},
     model::{
-        ApiServerConfig, DatabaseConfig, OidcSourceConfig, ServerConfig, TokenSetConfig,
-        default_external_base_url,
+        ApiServerConfig, CorsConfig, DatabaseConfig, OidcSourceConfig, ResourceGrantsConfig,
+        ServerConfig, TokenSetConfig, VaultConfig, default_external_base_url,
     },
 };
 
@@ -52,7 +52,7 @@ impl ApiServerConfig {
         let server = extract_or_default::<ServerConfig>(&figment, "server")?;
         let external_base_url = extract_optional::<String>(&figment, "external_base_url")?
             .unwrap_or_else(|| default_external_base_url(&server));
-        let config = Self {
+        let mut config = Self {
             server,
             external_base_url,
             default_oidc_source: extract_optional::<String>(&figment, "default_oidc_source")?,
@@ -62,6 +62,13 @@ impl ApiServerConfig {
             )?,
             token_set: extract_or_default::<TokenSetConfig>(&figment, "token_set")?,
             database: extract_or_default::<DatabaseConfig>(&figment, "database")?,
+            clients: extract_or_default(&figment, "clients")?,
+            cors: extract_or_default::<CorsConfig>(&figment, "cors")?,
+            vault: extract_or_default::<VaultConfig>(&figment, "vault")?,
+            resource_grants: extract_or_default::<ResourceGrantsConfig>(
+                &figment,
+                "resource_grants",
+            )?,
         };
 
         config.validate()?;

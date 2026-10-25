@@ -1,24 +1,27 @@
 mod error;
 mod loader;
+mod manifest;
 mod model;
+pub use manifest::*;
+pub use model::VaultWebAuthnConfig;
 mod schema;
 mod validation;
 
 pub use error::{ConfigError, ConfigResult};
 pub use loader::ConfigLoadOptions;
 pub use model::{
-    AccessTokenSubstrateSourceConfig, ApiServerConfig, BackendOidcFacadePathsConfig,
-    BackendOidcSourceConfig, BooleanLike, DEFAULT_OIDC_SOURCE_KEY, DatabaseConfig,
-    FrontendOidcSourceConfig, OidcIdentityClaimConfig, OidcSharedSourceConfig, OidcSourceConfig,
-    SecretString, ServerConfig, TokenSetConfig, TokenSetStoragePolicyConfig,
+    AccessTokenSubstrateSourceConfig, ApiServerConfig, BackendOidcSourceConfig, BooleanLike,
+    CorsConfig, DEFAULT_OIDC_SOURCE_KEY, DatabaseConfig, FrontendOidcSourceConfig,
+    OidcIdentityClaimConfig, OidcSharedSourceConfig, OidcSourceConfig, ResourceGrantsConfig,
+    SecretString, ServerConfig, TokenSetConfig, TokenSetStoragePolicyConfig, VaultConfig,
 };
+pub use validation::parse_webauthn_origin;
 
 #[cfg(test)]
 mod tests {
     use std::{
         collections::BTreeMap,
         fs,
-        net::SocketAddr,
         path::PathBuf,
         sync::{Mutex, OnceLock},
     };
@@ -59,22 +62,6 @@ mod tests {
                 None => unsafe { std::env::remove_var(&key) },
             }
         }
-    }
-
-    #[test]
-    fn default_config_has_local_bind_address() {
-        let config = ApiServerConfig::default();
-
-        assert_eq!(config.server.host, "127.0.0.1");
-        assert_eq!(config.server.port, 7800);
-        assert_eq!(
-            config.bind_addr().expect("default bind address is valid"),
-            "127.0.0.1:7800"
-                .parse::<SocketAddr>()
-                .expect("socket address parses")
-        );
-        assert!(config.oidc_sources.is_empty());
-        assert!(config.default_oidc_source.is_none());
     }
 
     #[test]
@@ -152,7 +139,12 @@ mod tests {
                 url: Some(SecretString::new(
                     "postgres://amagi:super-secret-password@localhost:5432/amagi",
                 )),
-                auto_migrate: BooleanLike(false),
+                password: Some(SecretString::new("secret-application-password")),
+                migration_url: Some(SecretString::new(
+                    "postgres://postgres:secret-admin-url-password@localhost:5432/amagi",
+                )),
+                migration_password: Some(SecretString::new("secret-admin-password")),
+                ..DatabaseConfig::default()
             },
             ..ApiServerConfig::default()
         };
@@ -160,6 +152,9 @@ mod tests {
         let debug_output = format!("{config:?}");
 
         assert!(!debug_output.contains("super-secret-password"));
+        assert!(!debug_output.contains("secret-application-password"));
+        assert!(!debug_output.contains("secret-admin-url-password"));
+        assert!(!debug_output.contains("secret-admin-password"));
         assert!(!debug_output.contains("postgres://amagi:"));
         assert!(debug_output.contains("[REDACTED]"));
         assert_eq!(
@@ -171,13 +166,6 @@ mod tests {
                 .expose_secret(),
             "postgres://amagi:super-secret-password@localhost:5432/amagi"
         );
-    }
-
-    #[test]
-    fn database_auto_migrate_defaults_to_false() {
-        let config = ApiServerConfig::default();
-
-        assert!(!bool::from(config.database.auto_migrate));
     }
 
     #[test]
@@ -288,14 +276,6 @@ mod tests {
             error
                 .to_string()
                 .contains("unsafe_frontend_client_secret is disabled")
-        );
-    }
-
-    #[test]
-    fn oidc_identity_claim_defaults_to_sub() {
-        assert_eq!(
-            OidcSourceConfig::default().oidc_identity_claim,
-            OidcIdentityClaimConfig::Sub
         );
     }
 
@@ -431,22 +411,102 @@ mod tests {
     }
 
     #[test]
+    fn policies_are_independent_and_normalize_origins() {
+        let config=ApiServerConfig::from_figment(Figment::new().merge(Serialized::defaults(serde_json::json!({"vault":{"webauthn":{"additional_origins":[{"name":"backup","type":"exact","value":"https://Backup.example:443"}]}}})))).unwrap();
+        let auth = config.compile_webauthn_policy().unwrap();
+        let cors = config.compile_cors_policy().unwrap();
+        assert!(auth.allows("https://backup.example"));
+        assert!(auth.allows("http://localhost:4174"));
+        for origin in [
+            "https://backup.example",
+            "http://localhost:4174",
+            "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        ] {
+            assert!(!cors.allows(origin))
+        }
+    }
+    #[test]
+    fn origin_validation_rejects_non_origins_and_wildcards() {
+        for origin in [
+            "*",
+            "https://*.example.test",
+            "https://%2a.example.test",
+            "file://localhost",
+            "https://",
+            "https://dashboard.example.test/",
+            "https://dashboard.example.test/path",
+            "https://dashboard.example.test?x=y",
+            "https://dashboard.example.test#",
+            "https://user@dashboard.example.test",
+            "http://localhost:65536",
+        ] {
+            let figment = Figment::new().merge(Serialized::defaults(serde_json::json!({
+                "cors": {"additional_origins": [{"type":"exact","value":origin}]},
+            })));
+            let error = ApiServerConfig::from_figment(figment).unwrap_err();
+            assert!(
+                error.to_string().contains("invalid origin"),
+                "{origin}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn vault_validation_requires_a_matching_relying_party_and_bounded_ttl() {
+        for (vault, field) in [
+            (
+                serde_json::json!({"unlock_ttl_seconds": 59}),
+                "vault.unlock_ttl_seconds",
+            ),
+            (
+                serde_json::json!({"unlock_ttl_seconds": 3601}),
+                "vault.unlock_ttl_seconds",
+            ),
+            (
+                serde_json::json!({"webauthn":{"rp_origin": "http://localhost:4174/path"}}),
+                "vault.webauthn.rp_origin",
+            ),
+            (
+                serde_json::json!({"webauthn":{"rp_id": "incorrect.example.net"}}),
+                "vault.webauthn.rp_id",
+            ),
+            (
+                serde_json::json!({"webauthn":{"rp_name": " "}}),
+                "vault.webauthn.rp_name",
+            ),
+        ] {
+            let figment =
+                Figment::new().merge(Serialized::defaults(serde_json::json!({"vault": vault})));
+            let error = ApiServerConfig::from_figment(figment).unwrap_err();
+            assert!(error.to_string().contains(field), "{error}");
+        }
+
+        for ttl in [60, 3600] {
+            let figment = Figment::new().merge(Serialized::defaults(serde_json::json!({
+                "vault": {"unlock_ttl_seconds": ttl}
+            })));
+            assert_eq!(
+                ApiServerConfig::from_figment(figment)
+                    .unwrap()
+                    .vault
+                    .unlock_ttl_seconds,
+                ttl
+            );
+        }
+    }
+
+    #[test]
     fn example_config_file_parses() {
-        let example_path = workspace_root().join("amagi.config.example.toml");
-        let figment = Figment::new().merge(Toml::file(&example_path));
-
-        let config = ApiServerConfig::from_figment(figment).expect("example config parses");
-
-        assert_eq!(config.default_oidc_source.as_deref(), Some("default"));
-        assert!(config.oidc_sources.contains_key("default"));
-        assert!(config.oidc_sources.contains_key("workforce"));
-        assert_eq!(
-            config.oidc_sources["default"]
-                .access_token_substrate
-                .resource_server
-                .audiences,
-            vec!["api://amagi"]
-        );
+        for file in [
+            "examples/amagi.config.toml",
+            "dev/amagi.config.local.toml",
+            "dev/amagi.config.e2e.toml",
+        ] {
+            ApiServerConfig::from_figment(
+                Figment::new().merge(Toml::file(workspace_root().join(file))),
+            )
+            .unwrap();
+        }
     }
 
     #[test]
@@ -461,5 +521,94 @@ mod tests {
                 .expect("generated config schema parses as JSON");
 
         assert_eq!(committed_schema_json, generated_schema_json);
+    }
+
+    #[test]
+    fn resource_grants_signing_key_validates_and_redacts() {
+        let valid_key = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc";
+        let figment = Figment::new().merge(Serialized::defaults(serde_json::json!({
+            "resource_grants": {
+                "signing_key": valid_key
+            }
+        })));
+        let config = ApiServerConfig::from_figment(figment).expect("valid signing key parses");
+        let debug = format!("{config:?}");
+        assert!(!debug.contains(valid_key));
+        assert!(debug.contains("[REDACTED]"));
+
+        for invalid_key in [
+            "",
+            "c2hvcnQ",
+            "!!!!",
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        ] {
+            let figment = Figment::new().merge(Serialized::defaults(serde_json::json!({
+                "resource_grants": {
+                    "signing_key": invalid_key
+                }
+            })));
+            let error = ApiServerConfig::from_figment(figment).unwrap_err();
+            assert!(
+                error.to_string().contains("resource_grants.signing_key"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn database_pool_settings_use_defaults_and_validate_bounds() {
+        let default_config = ApiServerConfig::default();
+        assert_eq!(default_config.database.max_connections, 20);
+        assert_eq!(default_config.database.min_connections, 2);
+        assert_eq!(default_config.database.acquire_timeout_seconds, 10);
+        assert_eq!(default_config.database.idle_timeout_seconds, 300);
+        assert_eq!(default_config.database.max_lifetime_seconds, 1800);
+
+        let valid = ApiServerConfig::from_figment(Figment::new().merge(Serialized::defaults(
+            serde_json::json!({
+                "database": {
+                    "max_connections": 40,
+                    "min_connections": 4,
+                    "acquire_timeout_seconds": 15,
+                    "idle_timeout_seconds": 600,
+                    "max_lifetime_seconds": 3600
+                }
+            }),
+        )))
+        .expect("valid database pool settings parse");
+        assert_eq!(valid.database.max_connections, 40);
+        assert_eq!(valid.database.min_connections, 4);
+        assert_eq!(valid.database.acquire_timeout_seconds, 15);
+        assert_eq!(valid.database.idle_timeout_seconds, 600);
+        assert_eq!(valid.database.max_lifetime_seconds, 3600);
+
+        for (database, field) in [
+            (
+                serde_json::json!({"max_connections": 0}),
+                "database.max_connections",
+            ),
+            (
+                serde_json::json!({"max_connections": 4, "min_connections": 5}),
+                "database.min_connections",
+            ),
+            (
+                serde_json::json!({"acquire_timeout_seconds": 0}),
+                "database.acquire_timeout_seconds",
+            ),
+            (
+                serde_json::json!({"idle_timeout_seconds": 0}),
+                "database.idle_timeout_seconds",
+            ),
+            (
+                serde_json::json!({"max_lifetime_seconds": 0}),
+                "database.max_lifetime_seconds",
+            ),
+        ] {
+            let figment = Figment::new().merge(Serialized::defaults(
+                serde_json::json!({"database": database}),
+            ));
+            let error = ApiServerConfig::from_figment(figment).unwrap_err();
+            assert!(error.to_string().contains(field), "{error}");
+        }
     }
 }

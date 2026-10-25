@@ -4,7 +4,7 @@
 
 本文档定义 amagi 的核心领域模型，包括：
 
-- 用户、设备、浏览器客户端
+- 用户、接入端、同步对端
 - library、node、metadata
 - policy 与 sync profile
 - revision、cursor、conflict
@@ -47,7 +47,7 @@ amagi 领域可以分为六个子域：
 职责：
 
 - 拥有 library
-- 拥有设备
+- 拥有接入端
 - 拥有 sync profile
 - 发起 vault 解锁
 - 对自己的数据做 CRUD 与同步
@@ -88,42 +88,18 @@ amagi 领域可以分为六个子域：
 
 应用认证主体 `AmagiPrincipal` 由 `ExternalOidcIdentity` + `AuthUser` + `User` 解析得到。它表示 amagi 应用层的已绑定 principal，而不是 SecurityDept 的基础 authenticated principal 别名；vault access 仍需独立 unlock / authorization 决策。
 
-### 3.4 Device
+### 3.4 接入端 Spoke
 
-表示一个物理或逻辑终端。
+一个 Dashboard 站点配置或一次扩展安装对应一个接入端。服务端以用户、应用标识和本地持久化的安装 UUID 识别接入端，并分配独立的 Spoke UUID。平台和浏览器家族用于展示与规则匹配。Dashboard 登录即可登记，无需创建本地书签树。
 
-关键属性：
+### 3.5 同步对端 SyncPeer 与一次性传输
 
-- `device_id`
-- `user_id`
-- `device_name`
-- `device_type`
-- `platform`
-- `trust_level`
-- `last_seen_at`
+对端模板提供可编辑的默认值。从 Safari 模板创建两次会得到两个对端 UUID。本机引用按所有者、接入端和本地存储键解析到一个对端，也可关联已有未绑定对端。文件传输可选择同一个对端，操作文件的应用单独登记。显示名、声明的浏览器、Profile 标签、设备标签和备注由用户维护，最近一次登记观察到的环境另行保存。
 
-说明：
 
-- 一个设备下可有多个浏览器客户端
-- 设备本身是 policy 匹配维度之一
+同步对端是长期参与同步的来源或目标。接入端和本地存储键用于选定对端。复制、恢复或导入书签都可能更换或复用原生 ID。浏览器与 Profile 信息描述最近一次观察；库游标只跟踪已确认的云端进度。只有属于同一绑定、且本次观察仍能对应的已确认节点配对，才为逐字段合并提供历史依据。
 
-### 3.5 BrowserClient
-
-表示一个具体浏览器实例或扩展实例。
-
-关键属性：
-
-- `browser_client_id`
-- `device_id`
-- `browser_family`
-- `browser_profile_name`
-- `extension_instance_id`
-- `capabilities`
-
-说明：
-
-- 同步 target 以 BrowserClient 为主要粒度
-- Device 与 BrowserClient 都可参与规则匹配
+对端名称依次取独立昵称、所绑定接入端的展示名、解绑时冻结的名称。重新绑定保留对端 UUID 和云端进度。预览和审计保存事件发生时的名称快照。一次性传输记录操作接入端、来源和目标；文件、原生书签与库内目录各自描述数据位置。
 
 ---
 
@@ -181,7 +157,7 @@ amagi 领域可以分为六个子域：
 
 ### 4.3 BookmarkMeta
 
-表示附着于 bookmark 的富元数据。
+表示附着于书签或文件夹的富元数据。
 
 可包含：
 
@@ -199,15 +175,19 @@ amagi 领域可以分为六个子域：
 - 元数据不应与核心节点表过度耦合
 - 首阶段不要求完整爬取与归档
 
+书签节点视图的 `meta` 始终包含 `description`、`tags`、`starred` 和 `readingState`。缺少元数据行时，备注和阅读状态默认为 null，标签为空列表，星标默认为 false。用户可以修改普通库中未删除的书签和非根文件夹。标签去除首尾空白并转为小写，再按首次出现顺序去重。阅读状态可为 `unread`、`reading`、`archived` 或 null。
+
+更新元数据会推进库的 revision clock。同步 profile 根据当前元数据评估 `tag` 规则。元数据本身不会生成原生浏览器书签操作。
+
 ### 4.4 持久化契约
 
-当前 bookmark 领域实现位于 `packages/amagi-bookmarks`。本阶段已落地 normal library / node / revision 的第一条后端纵切片：
+bookmark 领域实现位于 `packages/amagi-bookmarks`，遵循以下契约：
 
-- 只允许创建 `kind=normal` library；`kind=vault` 返回 `vault_not_supported_in_iter6`，不会降级创建普通 library。
+- 普通库（`kind=normal`）通过 `POST /api/v1/libraries` 创建（传入 `kind=vault` 会返回 `vault_not_supported`）；私密库（`kind=vault`）通过 `POST /api/v1/vault/libraries` 创建。库支持重命名与删除，并保证每位用户至少保留一个普通库（`409 last_normal_library`）。
 - 创建 library 时会创建 root folder node，`parent_id=null`、`node_type=folder`、`sort_key=root`，并写入初始 revision。
-- Dashboard tree response 使用 flat adjacency list；UI / sync adapter 后续自行组树。
-- `bookmark` 必须提供非空 URL；`folder` 和 `separator` 不接受 URL。当前 URL normalize baseline 仅保证 trim 和空值拒绝，scheme/host 小写化留到后续 normalize 专项。
-- delete 是 logical delete，只设置 `is_deleted=true`；restore 只恢复目标 node 自身，不递归恢复子树。
+- 库树响应 使用 flat adjacency list；UI / sync adapter 后续自行组树。
+- `bookmark` 必须提供非空 URL，文件夹和分隔符没有 URL。服务端将去除首尾空白后的输入存入 `url`，将匹配键存入 `url_normalized`。匹配键将 scheme 和 host 转为小写，去掉 HTTP 的 80 端口或 HTTPS 的 443 端口，保留非默认端口、路径大小写、查询串和片段。对不透明或无法解析的地址，保留去除首尾空白后的值，并将合法的 scheme 前缀转为小写。HTML 导入与重复书签治理均使用同一匹配键。
+- delete 是 logical delete，设置 `is_deleted=true`；restore 默认仅恢复目标 node 自身（`recursive=false`），传入 `recursive=true` 时会在单事务内自顶向下递归恢复其所有已删除后代节点。
 - root node 不允许通过业务 API 更新、移动或删除。
 - 普通 create node 必须指定同 library 内未删除的 folder parent；移动时禁止移动到自身或 descendant 下。
 
@@ -222,8 +202,7 @@ amagi 领域可以分为六个子域：
 
 ### 5.2 稳定排序
 
-同级节点顺序以 `sort_key` 表达，而不是依赖插入时间。
-这样更适合同步与重排。
+同级节点按 `sort_key` 字典序排列。同步使用分数索引（Fractional Indexing），以可变长度的 Base-62 键在相邻节点之间分配新位置，通常可保留未移动节点的排序键。旧排序键无法容纳目标顺序时，可为该组同级节点重新分配键。浏览器以从零开始的同级索引表达相同顺序。
 
 ### 5.3 逻辑删除
 
@@ -271,10 +250,10 @@ folder path 只是一种显示/匹配语义，不应作为实体主标识。
 可按以下维度匹配：
 
 - platform
-- device_type
-- device_id
+- spoke_type
+- spoke_id
 - browser_family
-- browser_client_id
+- peer_id
 
 ### 6.3 SyncRule
 
@@ -346,14 +325,13 @@ folder path 只是一种显示/匹配语义，不应作为实体主标识。
 
 ### 7.3 SyncCursor
 
-表示某 BrowserClient 对某 Library 已同步到的位置。
+表示某 SyncPeer 对某 Library 已同步到的位置。
 
 关键属性：
 
-- `browser_client_id`
+- `peer_id`
 - `library_id`
 - `last_applied_clock`
-- `last_ack_rev_id`
 - `last_sync_at`
 
 ### 7.4 Client Mapping
@@ -362,7 +340,7 @@ folder path 只是一种显示/匹配语义，不应作为实体主标识。
 
 关键属性：
 
-- `browser_client_id`
+- `peer_id`
 - `server_node_id`
 - `client_external_id`
 - `last_seen_hash`
@@ -374,17 +352,19 @@ folder path 只是一种显示/匹配语义，不应作为实体主标识。
 
 ### 7.5 Conflict
 
-表示 push / merge / apply 中出现的不一致。
+两侧发生分歧时，合并计划项展示相关值、冲突类型和可用裁决。未解决的硬冲突阻止应用。按 owner 隔离的同步冲突记录有自己的解决状态，可记录已执行的动作。见[冲突处理](005-SYNC.md#10-冲突处理)。
 
-冲突类型示例：
+### 7.6 SyncPeerBinding
 
-- concurrent update
-- move to deleted parent
-- delete vs update
-- duplicate normalized URL candidate
-- local apply blocked
+绑定归属当前用户，连接一个同步对端的原生文件夹或根节点与普通库内的一个文件夹子树。绑定保存本地锚点类型与标题、云端根、可选 profile、同步方向及启用状态。同一同步对端的同一本地锚点最多对应一条绑定。两端根节点为其后代提供结构上下文。重新绑定可将本地锚点移到现有的内层目录，并保留云端节点身份。
 
-Conflict 不是异常日志，而是显式领域对象，必须可展示、可处理。
+### 7.7 SyncBindingObservation
+
+每条绑定最多有一份已确认的基线快照。基线时钟和配对节点记录描述最近一次成功 ack 时的两端状态。记录连接云端 UUID 与原生 ID，并保存两端各自的内容、父节点和顺序，以及云端指纹。单向绑定因此可在同一时钟保留本地和云端的不同版本。已确认的基线也可以为空。
+
+### 7.8 SyncMergePlan
+
+持久化的计划记录单条绑定的输入快照、投影、基线与云端时钟、对齐证据、合并结果与操作，以及用户裁决。计划项优先以云端身份标识，纯本地节点使用原生身份。草稿含未解决的硬冲突，待应用计划可由用户确认，已应用或已确认计划保留结果供重试。未应用的计划可以过期。首次成功应用时记录提交时间。见[子树对齐与应用](005-SYNC.md#9-子树对齐与应用)。
 
 ---
 
@@ -442,7 +422,9 @@ Conflict 不是异常日志，而是显式领域对象，必须可展示、可�
 - conflict resolution
 
 审计与工程日志分开。
-审计应能按 user / device / browser client / library 检索。
+审计应能按 user / spoke / sync peer / library 检索。
+
+审计活动流按 owner 隔离，包含元数据更新、HTML 导入应用、同步计划应用和确认、冲突处理及映射重建。审计与对应操作一起提交。重复的 apply 或 ack 返回原结果，每项操作只写入一条审计事件。
 
 ---
 
@@ -486,12 +468,11 @@ Conflict 不是异常日志，而是显式领域对象，必须可展示、可�
 
 ### 11.2 同步操作
 
-- register target
-- scan local changes
-- preview sync
-- apply sync
-- ack cursor
-- rebuild mapping
+- 选择或注册同步对端
+- 读取对端子树并预览合并
+- 解决冲突并确认计划
+- 写回并提交计划回执
+- 重建映射
 
 ### 11.3 策略操作
 

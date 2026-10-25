@@ -1,23 +1,19 @@
-import { createForm } from "@ethaxon/amagi-app-core/infra/form";
-import { RotateCcw, Save, Trash2, TriangleAlert } from "@lucide/solid";
 import { firstValueFrom, take } from "rxjs";
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
-import {
-	ConnectionStatus,
-	useAppCoreEndpointSnapshot,
-} from "../../infra/endpoints";
-import {
-	type ClientSettingsV1,
-	useAppCoreSettings,
-	useAppCoreSettingsService,
-} from "../../infra/settings";
+import { useAppServices } from "../../app";
+import { Notice, NoticeTone } from "../../components/ui/notice";
+import { SettingRow } from "../../components/ui/setting-row";
+import { createForm } from "../../form";
+import { useI18n } from "../../i18n";
+import { ConnectionStatus } from "../../server-connection";
+import type { ClientSettings } from "../../settings";
 
 type AuthSourcesFormValues = {
 	enabledAuthSources: string[];
 };
 
 function valuesFromAuthSourcesSettings(
-	settings: ClientSettingsV1,
+	settings: ClientSettings,
 ): AuthSourcesFormValues {
 	return {
 		enabledAuthSources: [...settings.enabledAuthSources],
@@ -28,22 +24,25 @@ export function AuthSourceManagementSection(props: {
 	onClearSettingsPersistenceError: () => void;
 	settingsPersistenceError: string | null;
 }) {
-	const endpointSnapshot = useAppCoreEndpointSnapshot();
-	const settings = useAppCoreSettings();
-	const settingsService = useAppCoreSettingsService();
+	const { t } = useI18n();
+	const {
+		connectionSnapshot,
+		currentSettings: settings,
+		settings: settingsService,
+	} = useAppServices();
 	const [saveError, setSaveError] = createSignal<string | null>(null);
 
 	const metaReachable = createMemo(
-		() => endpointSnapshot().connectionStatus === ConnectionStatus.Reachable,
+		() => connectionSnapshot().connectionStatus === ConnectionStatus.Reachable,
 	);
 	const sources = createMemo(() =>
-		(endpointSnapshot().meta?.oidcSources ?? []).map((entry) => ({
+		(connectionSnapshot().meta?.oidcSources ?? []).map((entry) => ({
 			displayName: entry.displayName,
 			source: entry.source,
 		})),
 	);
 	const staleSources = createMemo(() => {
-		const snapshot = endpointSnapshot();
+		const snapshot = connectionSnapshot();
 		if (!metaReachable() || snapshot.meta === null) {
 			return [];
 		}
@@ -100,55 +99,39 @@ export function AuthSourceManagementSection(props: {
 
 	return (
 		<form
-			class="space-y-3"
 			onSubmit={(event) => {
 				event.preventDefault();
 				event.stopPropagation();
 				void form.handleSubmit();
 			}}
 		>
-			<section class="space-y-3" data-section="auth-source-management">
-				<div class="space-y-1">
-					<h3 class="font-semibold text-base-content text-sm">
-						Auth source management
-					</h3>
-					<p class="text-base-content/70 text-xs">
-						{metaReachable()
-							? "Enable the sources returned by the server. At least one must remain enabled. Disabling a source clears its local token-set state on the next auth-source save."
-							: "Check the server connection to manage auth sources."}
-					</p>
-				</div>
+			<SettingRow
+				description={
+					metaReachable()
+						? t("settings.keepAtLeastOneEnabled")
+						: t("settings.checkServerConnectionManageAuth")
+				}
+				section="auth-source-management"
+				title={t("settings.authSourceManagement")}
+			>
 				<Show when={staleSources().length > 0}>
 					<form.Field name="enabledAuthSources">
 						{(field) => (
-							<div
-								class="space-y-2 rounded-box border border-warning/40 bg-warning/10 px-4 py-3 text-xs"
-								data-section="stale-auth-sources"
+							<Notice
+								section="stale-auth-sources"
+								title={t("settings.noLongerOfferedServer")}
+								tone={NoticeTone.Warning}
 							>
-								<div class="flex items-start gap-2">
-									<TriangleAlert
-										aria-hidden="true"
-										class="mt-0.5 size-4 shrink-0 text-warning"
-									/>
-									<div class="space-y-1">
-										<p class="font-medium text-base-content">
-											Stale enabled sources
-										</p>
-										<p class="text-base-content/70">
-											These sources are still enabled locally but were removed
-											from the server. Save auth sources after cleanup.
-										</p>
-									</div>
-								</div>
-								<ul class="space-y-1">
+								<p>{t("settings.removeTheseThenSaveAuth")}</p>
+								<ul class="mt-2">
 									<For each={staleSources()}>
 										{(source) => (
-											<li class="flex items-center justify-between gap-2 rounded-box border border-warning/30 bg-base-100/80 px-3 py-1.5">
-												<span class="truncate font-mono text-base-content">
+											<li class="flex items-center justify-between gap-2">
+												<span class="min-w-0 truncate font-mono text-[0.8125rem]">
 													{source}
 												</span>
 												<button
-													class="btn btn-ghost btn-xs"
+													class="btn btn-ghost btn-sm"
 													onClick={() => {
 														field().handleChange(
 															field().state.value.filter(
@@ -158,14 +141,13 @@ export function AuthSourceManagementSection(props: {
 													}}
 													type="button"
 												>
-													<Trash2 class="size-4" />
-													Remove
+													{t("common.remove")}
 												</button>
 											</li>
 										)}
 									</For>
 								</ul>
-							</div>
+							</Notice>
 						)}
 					</form.Field>
 				</Show>
@@ -174,23 +156,19 @@ export function AuthSourceManagementSection(props: {
 					validators={{
 						onChange: ({ value }) =>
 							value.length === 0
-								? "At least one auth source must be enabled"
+								? t("settings.atLeastOneAuthSource")
 								: undefined,
 					}}
 				>
 					{(field) => (
 						<fieldset
-							aria-label="Enabled auth sources"
-							class="space-y-2"
+							aria-label={t("settings.enabledAuthSources")}
+							class="min-w-0"
 							disabled={!metaReachable()}
 						>
 							<Show
 								fallback={
-									<p class="rounded-box border border-dashed border-base-300 px-4 py-3 text-base-content/70 text-sm">
-										No auth source has been returned by the server yet. Save
-										auth sources after checking the connection to load source
-										metadata.
-									</p>
+									<p class="muted">{t("settings.serverNotListedAnySources")}</p>
 								}
 								when={sources().length > 0}
 							>
@@ -200,9 +178,11 @@ export function AuthSourceManagementSection(props: {
 											field().state.value.includes(source.source),
 										);
 										return (
-											<div class="flex items-start gap-3 rounded-box border border-base-300 px-3 py-2">
+											<div class="flex items-start gap-3 py-2">
 												<input
-													aria-label={`Enable ${source.displayName}`}
+													aria-label={t("settings.enableSource", {
+														source: source.displayName,
+													})}
 													checked={enabled()}
 													class="checkbox checkbox-sm mt-0.5"
 													disabled={!metaReachable()}
@@ -226,15 +206,15 @@ export function AuthSourceManagementSection(props: {
 													}}
 													type="checkbox"
 												/>
-												<div class="space-y-0.5">
+												<div class="min-w-0">
 													<label
-														class="block cursor-pointer font-medium text-sm"
+														class="block cursor-pointer"
 														for={`auth-source-enabled-${source.source}`}
 													>
 														{source.displayName}
 													</label>
-													<p class="text-base-content/60 text-xs">
-														Source key: {source.source}
+													<p class="muted truncate font-mono text-xs">
+														{source.source}
 													</p>
 												</div>
 											</div>
@@ -243,7 +223,7 @@ export function AuthSourceManagementSection(props: {
 								</For>
 							</Show>
 							<Show when={field().state.meta.errors.length > 0}>
-								<p class="text-error text-xs">
+								<p class="text-error text-[0.8125rem]" role="alert">
 									{field().state.meta.errors.join(", ")}
 								</p>
 							</Show>
@@ -252,9 +232,7 @@ export function AuthSourceManagementSection(props: {
 				</form.Field>
 				<Show when={displayedSaveError()}>
 					{(errorMessage) => (
-						<p class="alert alert-error alert-soft py-2 text-xs">
-							{errorMessage()}
-						</p>
+						<Notice tone={NoticeTone.Error}>{errorMessage()}</Notice>
 					)}
 				</Show>
 				<form.Subscribe
@@ -265,7 +243,7 @@ export function AuthSourceManagementSection(props: {
 					})}
 				>
 					{(state) => (
-						<div class="flex flex-wrap gap-3">
+						<div class="flex flex-wrap gap-2">
 							<button
 								class="btn btn-primary btn-sm"
 								disabled={
@@ -276,11 +254,12 @@ export function AuthSourceManagementSection(props: {
 								}
 								type="submit"
 							>
-								<Save class="size-4" />
-								{state().isSubmitting ? "Saving..." : "Save auth sources"}
+								{state().isSubmitting
+									? t("common.saving")
+									: t("settings.saveAuthSources")}
 							</button>
 							<button
-								class="btn btn-outline btn-sm"
+								class="btn btn-ghost btn-sm"
 								disabled={!state().isDirty || state().isSubmitting}
 								onClick={() => {
 									setSaveError(null);
@@ -289,13 +268,12 @@ export function AuthSourceManagementSection(props: {
 								}}
 								type="button"
 							>
-								<RotateCcw class="size-4" />
-								Reset auth sources
+								{t("settings.resetAuthSources")}
 							</button>
 						</div>
 					)}
 				</form.Subscribe>
-			</section>
+			</SettingRow>
 		</form>
 	);
 }

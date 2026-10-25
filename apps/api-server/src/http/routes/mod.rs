@@ -1,20 +1,25 @@
+mod paths;
+mod spoke_environment;
 use axum::Router;
 
 use crate::app::AppState;
 
 pub mod auth;
 pub mod client;
-pub mod dashboard;
 pub mod health;
 pub mod openapi;
+pub mod resources;
 pub mod sync;
+mod vault;
 
 pub fn router() -> Router<AppState> {
-    Router::new()
+    let v1 = Router::new()
         .merge(auth::router())
         .merge(client::router())
-        .merge(dashboard::router())
-        .merge(openapi::router())
+        .merge(resources::router())
         .merge(sync::router())
-        .merge(health::router())
+        .merge(vault::router());
+    Router::new()
+        .nest(paths::V1, v1)
+        .nest("/api", openapi::router().merge(health::router()))
 }

@@ -26,20 +26,6 @@ pub fn router() -> Router<AppState> {
 
 async fn healthz(State(state): State<AppState>) -> Json<HealthResponse> {
     let database = state.database.health_report();
-    let _external_base_url = state.config.external_base_url.as_str();
-    let _auth_start_path = state
-        .auth
-        .securitydept
-        .token_set
-        .facade_paths
-        .start
-        .as_str();
-    let _securitydept_surface = state
-        .auth
-        .securitydept
-        .token_set
-        .securitydept_backend_oidc_surface;
-
     Json(HealthResponse {
         status: "ok",
         service: "amagi-api-server",

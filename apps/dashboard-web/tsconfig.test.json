@@ -6,9 +6,13 @@
 		"types": ["node"]
 	},
 	"include": ["src/__tests__", "__tests__", "e2e"],
+	"exclude": ["e2e/support"],
 	"references": [
 		{
 			"path": "./tsconfig.app.json"
+		},
+		{
+			"path": "./tsconfig.scripts.json"
 		}
 	]
 }

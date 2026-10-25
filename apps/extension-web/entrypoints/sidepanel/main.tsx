@@ -1,10 +1,11 @@
-import "@ethaxon/amagi-app-core/globals.css";
+import "../../src/styles.css";
 
-import { mountExtension } from "../../src/app/mount";
+import { ensurePolyfills } from "@ethaxon/amagi-app-core/polyfills";
 
+await ensurePolyfills();
 const rootNode = document.getElementById("root");
-
 if (rootNode) {
-	const dispose = mountExtension(rootNode, "sidepanel");
-	import.meta.hot?.dispose(dispose);
+	const { mountExtension } = await import("../../src/pages/mount");
+	const mounted = mountExtension(rootNode, "sidepanel");
+	import.meta.hot?.dispose(() => mounted[Symbol.dispose]());
 }

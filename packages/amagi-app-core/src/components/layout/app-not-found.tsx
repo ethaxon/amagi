@@ -5,6 +5,9 @@ import {
 	type ParsedLocation,
 	redirect,
 } from "@tanstack/solid-router";
+import { useI18n } from "../../i18n";
+import { EmptyState } from "../ui/empty-state";
+import { Page } from "../ui/page";
 
 export function guardRouteIndexAsNotFound(
 	this: AnyRoute,
@@ -20,23 +23,19 @@ export function guardRouteIndexAsNotFound(
 }
 
 export function AppNotFoundComponent() {
+	const { t } = useI18n();
 	return (
-		<div class="hero min-h-[60dvh] px-4 py-12">
-			<div class="hero-content text-center">
-				<div class="max-w-md space-y-6">
-					<div class="space-y-3">
-						<h1 class="font-bold text-4xl tracking-tighter sm:text-5xl">
-							404 Page Not Found
-						</h1>
-						<p class="text-base-content/70">
-							Sorry, we couldn&#x27;t find the page you&#x27;re looking for.
-						</p>
-					</div>
-					<Link class="btn btn-outline" to="/">
-						Return to website
+		<Page title={t("shell.pageNotFound")}>
+			<EmptyState
+				actions={
+					<Link class="btn btn-sm" to="/">
+						{t("shell.goToTheStartPage")}
 					</Link>
-				</div>
-			</div>
-		</div>
+				}
+				title={t("shell.thereNothingAtAddress")}
+			>
+				{t("shell.linkMayOutDateOr")}
+			</EmptyState>
+		</Page>
 	);
 }

@@ -3,7 +3,6 @@
 		"customConditions": ["monorepo-tsc"],
 		"emitDeclarationOnly": true,
 		"composite": true,
-		"importHelpers": true,
 		"esModuleInterop": true,
 		"forceConsistentCasingInFileNames": true,
 		"strict": true,

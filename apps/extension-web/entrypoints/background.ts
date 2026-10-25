@@ -1,23 +1,12 @@
 import { browser } from "wxt/browser";
+import { defineBackground } from "wxt/utils/define-background";
+import { registerBackgroundListeners } from "../src/background/register-listeners";
 
-import { createBackgroundController } from "../src/extension/background";
-
-export default defineBackground(() => {
-	const controller = createBackgroundController({ browser });
-	browser.runtime.onMessage.addListener(
-		(message: unknown, _sender, sendResponse: (response: unknown) => void) => {
-			void controller
-				.handleMessage(message)
-				.then((response) => sendResponse(response))
-				.catch((error: unknown) => {
-					sendResponse({
-						status: "error",
-						message: error instanceof Error ? error.message : String(error),
-						previewSummary: null,
-					});
-				});
-
-			return true;
-		},
-	);
+export default defineBackground({
+	// Build the worker separately so lazy service imports never use the page preload helper.
+	main() {
+		// Registers every MV3 wakeup listener synchronously in turn 1, then awaits
+		// ensurePolyfills() before loading and constructing background services.
+		registerBackgroundListeners({ browser });
+	},
 });

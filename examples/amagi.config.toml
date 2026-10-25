@@ -1,0 +1,120 @@
+#:schema ../amagi.config.schema.json
+
+default_oidc_source = "default"
+external_base_url = "https://amagi.example.com"
+
+[server]
+host = "0.0.0.0"
+port = 8080
+
+[clients.dashboard]
+type = "web_app"
+origins = [{ type = "exact", value = "https://amagi.example.com" }]
+
+[clients.prod_chrome_extension]
+type = "chrome_extension"
+id = { type = "exact", value = "abcdefghijklmnopabcdefghijklmnop" }
+
+[clients.prod_firefox_extension]
+type = "moz_extension"
+extension_id = { type = "exact", value = "amagi@example.com" }
+# Firefox 150+ WebAuthn clientDataJSON.origin: moz-extension://<64-char a-p SHA-256 of extension_id>
+webauthn_origin_hash = { type = "exact", value = "abcdefghijklmnopabcdefghijklmnopabcdefghijklmnopabcdefghijklmnop" }
+# Per-profile runtime UUID sent in HTTP Origin headers; use { type = "any" } for multi-profile installs
+# or pin { type = "exact", value = "..." } for a single fixed Firefox profile.
+internal_uuid = { type = "any" }
+
+# Replace these example identifiers and signing certificate hash with release values.
+[clients.android]
+type = "android_app"
+package_name = { type = "exact", value = "com.example.amagi" }
+apk_key_hash = { type = "exact", value = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }
+webview.origins = [{ type = "exact", value = "https://localhost" }]
+webcredentials.origins = [{ type = "exact", value = "https://amagi.example.com" }]
+
+[clients.ios]
+type = "ios_app"
+bundle_id = { type = "exact", value = "com.example.amagi" }
+team_id = "ABCD123456"
+webview.origins = [{ type = "exact", value = "capacitor://localhost" }]
+webcredentials.origins = [{ type = "exact", value = "https://amagi.example.com" }]
+
+[cors]
+allow_clients = ["dashboard", "prod_chrome_extension", "prod_firefox_extension", "android", "ios"]
+additional_origins = []
+
+[vault]
+unlock_ttl_seconds = 900
+
+[vault.webauthn]
+rp_id = "amagi.example.com"
+rp_origin = "https://amagi.example.com"
+rp_name = "Amagi"
+allow_clients = ["dashboard", "prod_chrome_extension", "prod_firefox_extension", "android", "ios"]
+additional_origins = []
+
+[resource_grants]
+# Optional 32-byte base64url (no padding) HMAC signing key for native resource grants.
+# Omit for an ephemeral per-process key; set explicitly for restart/multi-replica continuity.
+# signing_key = "..."
+
+[database]
+# Use migration_url for a separate administrator connection during API startup.
+# When it is omitted, migrations use the configured database URL.
+auto_migrate = true
+# max_connections = 20
+# min_connections = 2
+# acquire_timeout_seconds = 10
+# idle_timeout_seconds = 300
+# max_lifetime_seconds = 1800
+
+[token_set]
+browser_client_binding_required = true
+cookie_session_dashboard_only = true
+
+[token_set.storage_policy]
+pending_state_store = "server-moka"
+refresh_token_material = "sealed"
+
+# oidc_identity_claim defaults to { type = "sub" }
+# Example non-default binding claim:
+# [oidc_sources.default.oidc_identity_claim]
+# type = "custom_claim"
+# claim_name = "employee_id"
+
+[oidc_sources.default.oidc]
+issuer_url = "https://id.example.com"
+well_known_url = "https://id.example.com/.well-known/openid-configuration"
+client_id = "amagi-dashboard"
+scopes = ["openid", "profile", "email", "offline_access"]
+pkce_enabled = true
+
+[oidc_sources.default.backend_oidc.metadata_delivery]
+kind = "redemption"
+
+[oidc_sources.default.backend_oidc.post_auth_redirect]
+kind = "resolved"
+
+[oidc_sources.default.access_token_substrate]
+audiences = ["api://amagi"]
+required_scopes = ["amagi.sync"]
+
+# Example alternate binding claim:
+# [oidc_sources.workforce.oidc_identity_claim]
+# type = "email"
+
+[oidc_sources.workforce.oidc]
+issuer_url = "https://workforce.example.com"
+well_known_url = "https://workforce.example.com/.well-known/openid-configuration"
+client_id = "amagi-extension"
+pkce_enabled = true
+
+[oidc_sources.workforce.backend_oidc.metadata_delivery]
+kind = "redemption"
+
+[oidc_sources.workforce.backend_oidc.post_auth_redirect]
+kind = "resolved"
+
+[oidc_sources.workforce.access_token_substrate]
+audiences = ["api://amagi-workforce"]
+required_scopes = ["amagi.sync"]

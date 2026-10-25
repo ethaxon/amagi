@@ -1,15 +1,14 @@
 {
 	"extends": "../../tsconfig.scripts.json",
 	"compilerOptions": {
-		"outDir": "./dist-tsc/scripts"
+		"outDir": "./dist-tsc/scripts",
+		"lib": ["ESNext", "DOM"]
 	},
-	"include": ["playwright.config.ts", "vite.config.ts"],
+	"include": ["playwright.config.ts", "vite.config.ts", "e2e/support/*.ts"],
+	"exclude": ["dist-tsc", "node_modules"],
 	"references": [
 		{
 			"path": "./tsconfig.app.json"
-		},
-		{
-			"path": "./tsconfig.test.json"
 		}
 	]
 }

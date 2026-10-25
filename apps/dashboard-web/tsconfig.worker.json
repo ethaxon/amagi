@@ -1,0 +1,13 @@
+{
+	"extends": "../../tsconfig.base.json",
+	"compilerOptions": {
+		"target": "ES2022",
+		"lib": ["ESNext", "WebWorker"],
+		"types": [],
+		"allowJs": true,
+		"checkJs": true,
+		"rootDir": "./public",
+		"outDir": "./dist-tsc/worker"
+	},
+	"files": ["public/sw.js"]
+}

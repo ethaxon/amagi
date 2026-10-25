@@ -1,3 +1,4 @@
+use amagi_db_migration::{Migrator, sea_orm::Database};
 use testcontainers::{ContainerAsync, ImageExt, runners::AsyncRunner};
 use testcontainers_modules::postgres;
 
@@ -17,7 +18,7 @@ pub async fn start_postgres(db_name: &str, user: &str, password: &str) -> Starte
         .with_db_name(db_name)
         .with_user(user)
         .with_password(password)
-        .with_tag("18-alpine")
+        .with_tag("19-alpine")
         .start()
         .await
         .expect("postgres testcontainer starts");
@@ -38,4 +39,20 @@ pub async fn start_postgres(db_name: &str, user: &str, password: &str) -> Starte
 
 pub async fn start_amagi_postgres() -> StartedPostgres {
     start_postgres("amagi", "amagi", "amagi").await
+}
+
+pub async fn start_amagi_rls_postgres() -> (StartedPostgres, String) {
+    let postgres = start_postgres("amagi", "postgres", "postgres").await;
+    let admin = Database::connect(postgres.database_url())
+        .await
+        .expect("connect to test PostgreSQL");
+    Migrator::with_application_password("amagi")
+        .expect("configure test application password")
+        .apply_pending(&admin, None)
+        .await
+        .expect("migrate test PostgreSQL");
+    let application_url = postgres
+        .database_url()
+        .replacen("postgres:postgres@", "amagi:amagi@", 1);
+    (postgres, application_url)
 }

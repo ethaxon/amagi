@@ -18,26 +18,26 @@ dev-extension-safari:
     pnpm dev:safari
 
 dev-deps:
-    docker compose -f devdeps.compose.yaml up
+    docker compose --project-directory . -f dev/deps.compose.yaml up
 
 dev-deps-start:
-    docker compose -f devdeps.compose.yaml up -d
+    docker compose --project-directory . -f dev/deps.compose.yaml up -d
 
 dev-deps-stop:
-    docker compose -f devdeps.compose.yaml stop
+    docker compose --project-directory . -f dev/deps.compose.yaml stop
 
 dev-deps-status:
-    docker compose -f devdeps.compose.yaml ps -a
+    docker compose --project-directory . -f dev/deps.compose.yaml ps -a
 
 dev-deps-logs:
-    docker compose -f devdeps.compose.yaml logs --tail 100
+    docker compose --project-directory . -f dev/deps.compose.yaml logs --tail 100
 
 # Remove the local Compose containers and volumes.
 dev-deps-clean:
-    docker compose -f devdeps.compose.yaml down -v
+    docker compose --project-directory . -f dev/deps.compose.yaml down -v
 
 dev:
-    zellij --layout zellij-dev.kdl
+    zellij --layout dev/zellij-dev.kdl
 
 setup-playwright:
     node scripts/dev-cli.ts setup playwright

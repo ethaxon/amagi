@@ -6,8 +6,10 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
     pub user_id: Option<Uuid>,
-    pub device_id: Option<Uuid>,
-    pub browser_client_id: Option<Uuid>,
+    pub spoke_id: Option<Uuid>,
+    pub browser_family_snapshot: Option<String>,
+    pub resolved_name_snapshot: Option<String>,
+    pub peer_id: Option<Uuid>,
     pub library_id: Option<Uuid>,
     pub event_type: String,
     pub payload_json: Json,

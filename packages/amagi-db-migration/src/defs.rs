@@ -37,12 +37,16 @@ pub enum OidcAccountBindings {
 }
 
 #[derive(DeriveIden, Clone, Copy)]
-pub enum Devices {
+pub enum Spokes {
     Table,
     Id,
     UserId,
-    DeviceName,
-    DeviceType,
+    ClientApp,
+    InstallationId,
+    DisplayAlias,
+    BrowserFamily,
+    SpokeName,
+    SpokeType,
     Platform,
     TrustLevel,
     LastSeenAt,
@@ -51,14 +55,23 @@ pub enum Devices {
 }
 
 #[derive(DeriveIden, Clone, Copy)]
-pub enum BrowserClients {
+pub enum SyncPeers {
+    Transient,
+    BindingGeneration,
+    OwnerUserId,
+    CustomName,
+    LastKnownName,
     Table,
     Id,
-    DeviceId,
-    BrowserFamily,
-    BrowserProfileName,
-    ExtensionInstanceId,
-    CapabilitiesJson,
+    SpokeId,
+    LastObservedBrowserFamily,
+    LastObservedHostProfileName,
+    LocalStoreKey,
+    DeclaredBrowser,
+    ProfileLabel,
+    DeviceLabel,
+    Notes,
+    LastObservedCapabilitiesJson,
     LastSeenAt,
     CreatedAt,
     UpdatedAt,
@@ -133,18 +146,17 @@ pub enum NodeRevisions {
 #[derive(DeriveIden, Clone, Copy)]
 pub enum SyncCursors {
     Table,
-    BrowserClientId,
+    PeerId,
     LibraryId,
     LastAppliedClock,
-    LastAckRevId,
     LastSyncAt,
     UpdatedAt,
 }
 
 #[derive(DeriveIden, Clone, Copy)]
-pub enum NodeClientMappings {
+pub enum PeerNodeMappings {
     Table,
-    BrowserClientId,
+    PeerId,
     ServerNodeId,
     ClientExternalId,
     LastSeenHash,
@@ -155,7 +167,7 @@ pub enum NodeClientMappings {
 pub enum SyncConflicts {
     Table,
     Id,
-    BrowserClientId,
+    PeerId,
     LibraryId,
     ConflictType,
     State,
@@ -173,6 +185,7 @@ pub enum SyncProfiles {
     UserId,
     Name,
     Mode,
+    ScheduleIntervalMinutes,
     DefaultDirection,
     ConflictPolicy,
     Enabled,
@@ -186,10 +199,10 @@ pub enum SyncProfileTargets {
     Id,
     ProfileId,
     Platform,
-    DeviceType,
-    DeviceId,
+    SpokeType,
+    SpokeId,
     BrowserFamily,
-    BrowserClientId,
+    PeerId,
     CreatedAt,
 }
 
@@ -208,45 +221,6 @@ pub enum SyncProfileRules {
 }
 
 #[derive(DeriveIden, Clone, Copy)]
-pub enum SyncPreviews {
-    Table,
-    Id,
-    UserId,
-    BrowserClientId,
-    LibraryId,
-    BaseClock,
-    ToClock,
-    Status,
-    RequestHash,
-    SummaryJson,
-    ServerOpsJson,
-    AcceptedLocalMutationsJson,
-    ConflictsJson,
-    ExpiresAt,
-    CreatedAt,
-    UpdatedAt,
-    AppliedAt,
-}
-
-#[derive(DeriveIden, Clone, Copy)]
-pub enum HtmlImportPreviews {
-    Table,
-    Id,
-    OwnerUserId,
-    LibraryId,
-    TargetParentId,
-    Mode,
-    Status,
-    BaseHeadClock,
-    SummaryJson,
-    PayloadJson,
-    ExpiresAt,
-    CreatedAt,
-    UpdatedAt,
-    AppliedAt,
-}
-
-#[derive(DeriveIden, Clone, Copy)]
 pub enum VaultUnlockSessions {
     Table,
     Id,
@@ -262,13 +236,128 @@ pub enum VaultUnlockSessions {
 
 #[derive(DeriveIden, Clone, Copy)]
 pub enum AuditEvents {
+    BrowserFamilySnapshot,
+    ResolvedNameSnapshot,
     Table,
     Id,
     UserId,
-    DeviceId,
-    BrowserClientId,
+    SpokeId,
+    PeerId,
     LibraryId,
     EventType,
     PayloadJson,
     CreatedAt,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
+pub enum FaviconAssets {
+    Table,
+    Id,
+    OwnerUserId,
+    Sha256,
+    ContentType,
+    ByteSize,
+    Bytes,
+    CreatedAt,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
+pub enum WebauthnCredentials {
+    Table,
+    Id,
+    UserId,
+    CredentialId,
+    PublicKey,
+    PasskeyJson,
+    SignCount,
+    Transports,
+    Aaguid,
+    Nickname,
+    CreatedAt,
+    UpdatedAt,
+    RpId,
+    Origin,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
+pub enum VaultTotpCredentials {
+    Table,
+    Id,
+    UserId,
+    SecretBytes,
+    Digits,
+    PeriodSeconds,
+    Algorithm,
+    LastUsedStep,
+    LastUsedAt,
+    FailedAttempts,
+    LockedUntil,
+    CreatedAt,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
+pub enum VaultRecoveryCodes {
+    Table,
+    Id,
+    UserId,
+    CodeSalt,
+    CodeHash,
+    UsedAt,
+    CreatedAt,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
+pub enum SyncPeerBindings {
+    Table,
+    Id,
+    OwnerUserId,
+    PeerId,
+    LibraryId,
+    ProfileId,
+    RemoteSubtreeRootId,
+    LocalAnchorExternalId,
+    LocalAnchorKind,
+    LocalAnchorTitle,
+    Direction,
+    Enabled,
+    CreatedAt,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
+pub enum SyncBindingObservations {
+    Table,
+    BindingId,
+    OwnerUserId,
+    BaseClock,
+    NodesJson,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
+pub enum SyncMergePlans {
+    BindingGeneration,
+    BrowserFamilySnapshot,
+    ResolvedNameSnapshot,
+    Table,
+    Id,
+    OwnerUserId,
+    BindingId,
+    PeerId,
+    LibraryId,
+    ProfileId,
+    Direction,
+    BaseClock,
+    RemoteClock,
+    Status,
+    InputsJson,
+    ResolutionsJson,
+    PlanJson,
+    ApplyResultJson,
+    AppliedAt,
+    ExpiresAt,
+    CreatedAt,
+    UpdatedAt,
 }

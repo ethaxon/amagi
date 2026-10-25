@@ -2,6 +2,8 @@
 
 ## 1. Document Purpose
 
+A peer identifies a sync participant. Each preview reads the complete local subtree and current cloud projection. Changing the bound spoke invalidates outstanding plans, native ID mappings and active acknowledged pairs in the same transaction. The peer ID, cloud progress cursors and historical plans survive. The next preview matches the two current trees from scratch.
+
 This document defines amagi's sync model, sync protocol, conflict handling, projection rules, and implementation suggestions.
 This is one of the most critical documents in the entire system.
 
@@ -14,6 +16,10 @@ Related documents:
 
 ---
 
+### Planning from a peer tree
+
+Select or create a peer, decode its current input into a tree and select a direction and subtree. The sync planner compares the peer tree with current cloud facts, presents the preview and records conflict decisions. Confirmation applies the cloud changes. Adapters consume the resulting local operations or serialize the peer tree. A download records no observation of the destination. A fresh read of the ordered tree can confirm the result.
+
 ## 2. Sync Design Principles
 
 ### 2.1 Cloud as Source of Truth
@@ -23,7 +29,7 @@ The goal of sync is to gradually align the local state with what the target shou
 
 ### 2.2 Sync is Projection, Not Mirroring
 
-Different devices / browsers can see different content.
+Different spokes / browsers can see different content.
 Therefore:
 
 - A missing local folder does not necessarily mean it was deleted in the cloud
@@ -31,19 +37,11 @@ Therefore:
 
 ### 2.3 Manual Sync First
 
-The default workflow is:
+The default workflow snapshots a bound browser subtree, previews the merge, resolves hard conflicts, confirms apply, and acknowledges successful browser operations.
 
-1. scan local state
-2. generate mutations
-3. preview
-4. user confirm
-5. apply
-6. ack
+### 2.4 Revisions, cursors, and merge bases
 
-### 2.4 revision + cursor Driven
-
-The server delivers deltas to the target via revision feed.
-The target indicates the applied position via cursor.
+The revision feed exposes cloud changes. The cursor records the client's acknowledged library clock. Each binding stores its own acknowledged base for three-way merge.
 
 ### 2.5 Conflict is an Explicit Object
 
@@ -59,10 +57,10 @@ Cloud library + revisions.
 
 ### 3.2 Target
 
-A specific BrowserClient.
+A specific SyncPeer.
 It is described by:
 
-- device
+- spoke
 - platform
 - browser family
 - capabilities
@@ -80,8 +78,8 @@ Defines how the target should sync:
 
 Profile constraints:
 
-- The Dashboard management API guarantees each user has at least one enabled manual profile
-- `selectedProfile` / `availableProfiles` returned by sync session still come from cloud-side profile configuration, not browser-local state
+- The sync profile API guarantees each user has at least one enabled manual profile
+- The session selects `selectedProfile` from cloud configuration. Saving a preset captures the actual profile used by the plan.
 
 ---
 
@@ -94,8 +92,7 @@ Only executes preview/apply when the user explicitly acts.
 
 ### 4.2 Scheduled
 
-Executes scan and sync at fixed intervals.
-Suitable for desktop, but currently remains only a domain placeholder; the UI/API does not allow creating this mode.
+Scheduled tasks run every 5–1440 minutes, defaulting to 30. A manual run lets the user adjust the scope and confirm the preview. Saving its binding, profile, direction and exclusions as a preset lets the background compare the current subtrees using the same rules. With automatic application enabled, the alarm may commit a ready plan with no outstanding decisions and acknowledge the result through the same writeback path.
 
 ### 4.3 Auto
 
@@ -130,17 +127,17 @@ Rule matching dimensions include:
 
 - target attributes
   - platform
-  - device_type
-  - device_id
+  - spoke_type
+  - spoke_id
   - browser_family
-  - browser_client_id
+  - peer_id
 - content attributes
   - library kind
   - folder id
   - folder path
   - tag
 
-In the current dashboard management API, JSON field names use camelCase such as `matcherType` / `matcherValue`, but matcher canonical values still use:
+In the sync profile API, JSON field names use camelCase such as `matcherType` / `matcherValue`, but matcher canonical values still use:
 
 - `library_kind`
 - `folder_id`
@@ -153,255 +150,119 @@ In the current dashboard management API, JSON field names use camelCase such as 
 - `exclude`
 - `readonly`
 
-### 6.3 Recommended Evaluation Process
+### 6.3 Evaluation
 
-1. Select the active profile
-2. Evaluate whether the target matches the profile
-3. Evaluate rules top-down on the library tree
-4. Generate the visible projection for the current target
-5. Compute delta / merge / apply on this projection
+When no profile is specified, the server matches enabled manual and scheduled profiles. Every populated field on a target must match. UUIDs compare exactly. Text comparisons trim whitespace and fold ASCII case. The weights are 100 for `peer_id`, 40 for `spoke_id`, 20 for `browser_family`, 10 for `platform`, and 5 for `spoke_type`. Each target's weights are added together. Each profile gets its highest matching score. Profiles without targets match at zero. Higher scores win, with ties broken by `created_at ASC, id ASC`. If no profile matches, the server uses the default manual profile.
 
-### 6.4 Default Behavior Recommendations
+Normal libraries default to `include`. Library-level projection applies only `library_kind` rules. Node projection walks the tree from the root and includes tombstones so it can evaluate delete and restore revisions. Rules run in `rule_order ASC, created_at ASC, id ASC` order, with the last matching rule determining the action.
 
-If a profile matches but no more granular rules apply:
+- `library_kind` matches the library kind.
+- `folder_id` matches the node's own UUID or an ancestor's UUID.
+- `folder_path` matches the node's or an ancestor's full folder path or slash-delimited prefix. The root's path is empty. Folder titles are trimmed, folded to ASCII lowercase, and joined by `/`. Bookmarks and separators inherit the containing folder's path. The rule value uses the same normalization and strips leading and trailing slashes.
+- `tag` matches an entry in the current node's `bookmark_meta.tags`. Both values are trimmed and compared using ASCII case folding.
 
-- Normal library defaults to include
-- Vault library defaults to exclude
+Vault libraries are always excluded. Rule overrides cannot include them. A newly created default profile has `include library_kind:normal` and `exclude library_kind:vault`.
 
-The current `ensure_default_profile()` also guarantees the default profile has at least these two rules:
+The sync profile simulator uses the same ordered projection rules and tags to explain each live node, including the winning rule and matcher. It can report the selected profile for an owned client and returns no Vault nodes, tags, or counts.
 
-- include `library_kind:normal`
-- exclude `library_kind:vault`
+### 6.4 Preview projection
+
+Manual sync, scans and automatic sync share preview computation. Browser and file inputs pin the expected peer and cloud root to guard against a changed binding.
+
+Preview reconciles the browser snapshot with the projected cloud subtree. Direction and rule actions gate the resulting operations, including writes to nodes and their target parents. The plan exposes projection violations as merge conflicts.
 
 ---
 
 ## 7. Sync Data Model
 
-### 7.1 Server-Side Revision Event
+### 7.1 Cloud revisions and cursor
 
-Each event should at minimum contain:
+`node_revisions` records ordered library changes. `sync_cursors` records the acknowledged clock for each peer and library. It reports progress and cannot establish that a peer still contains a previous snapshot.
 
-- rev id
-- clock
-- op
-- node id
-- relevant payload
+### 7.2 Bindings and plans
 
-`op` may include:
+`sync_peer_bindings` pairs a native browser anchor with a folder in a normal library. `sync_binding_observations` stores each binding's last acknowledged pairs. `sync_merge_plans` stores the two snapshots, acknowledged base, decisions, computed operations, and apply and ack results. See the [database schema](003-DATABASE.md#59-sync_merge_plans).
 
-- create
-- update
-- move
-- delete
-- restore
+### 7.3 Node identity and mappings
 
-The server owns the following sync records:
-
-- `POST /api/v1/sync/clients/register`
-- `POST /api/v1/sync/session/start`
-- `GET /api/v1/sync/feed`
-- `POST /api/v1/sync/preview`
-- `POST /api/v1/sync/apply`
-- `POST /api/v1/sync/cursors/ack`
-
-This baseline is still the minimum viable version:
-
-- Bearer principal remains the only business API authentication baseline
-- Feed reads directly from `node_revisions`
-- Preview/apply persists two-phase states via `sync_previews`
-- Apply reuses `packages/amagi-bookmarks`'s transaction-scoped mutation boundary within a single transaction
-- Vault library is excluded by default and does not enter normal sync feed
-- This round does not implement full rule engine, automatic background sync, complex three-way merge, or mapping rebuild API
-
-### 7.2 Client Mutation
-
-Local changes reported by the client to the server should include:
-
-- client_mutation_id
-- base_clock
-- op
-- local node reference
-- node payload
-
-### 7.3 Mapping
-
-The client must maintain:
-
-- server node id <-> client external id
-
-For server-delivered create/restore operations, the local apply create op must also carry `serverNodeId`. After the adapter creates the real browser node, it must return the new `clientExternalId` so the orchestrator can merge that mapping before acking the cursor.
-
-Otherwise, move/update/delete cannot be performed safely.
+`peer_node_mappings` links cloud UUIDs to native IDs per sync peer. Apply returns known mappings and mappings for cloud creates. The adapter reports native IDs allocated by browser creates, and acknowledgement reconciles mappings against the final snapshot.
 
 ---
 
 ## 8. Standard Sync Flow
 
-### 8.1 Registration Phase
+### 8.1 Registration and session
 
-1. Extension registers BrowserClient after installation
-2. Server returns client identity
-3. Matches available sync profiles
+Register the sync peer and start a session to discover the selected profile and available normal libraries. Select an existing binding or pair a browser anchor with a cloud folder.
 
-### 8.2 Regular Sync Phase
+### 8.2 Reconcile and apply
 
-1. Client reads local tree
-2. Calls feed with local cursor's `lastAppliedClock` as `fromClock` to get server-side delta after that clock
-3. Generates local change summary and local mutations
-4. Calls preview with the same locally applied clock as `baseClock`; must not directly use `feed.currentClock` as the preview baseline
-4. Server:
-  - Validates browser client / owner / profile / library
-  - Pulls server-side delta
-  - Evaluates base projection
-  - Accepts or rejects local mutations
-  - Generates conflicts
-5. User views preview
-6. User confirms apply
-7. Server writes bookmark mutation, revision, and mapping in a single transaction
-8. Returns final local apply ops and new clock
-9. Client applies local operations in stages per apply plan, merging both server apply `createdMappings` and local apply create `createdMappings`
-10. Client reloads the tree, saves merged mappings, then acks cursor
+1. Snapshot the descendants of the bound browser anchor and submit them to `POST /api/v1/sync/preview`.
+2. Review the persisted plan. Submit item, wrapper, or bulk decisions to `POST /api/v1/sync/plans/{planId}/resolve` as needed.
+3. Confirm a ready plan at `POST /api/v1/sync/plans/{planId}/apply`. The server commits cloud changes through the bookmark transaction boundary.
+4. Apply the returned operations to the browser and snapshot the final subtree.
+5. Submit the final snapshot, mappings from browser creates, and the returned clock to `POST /api/v1/sync/plans/{planId}/ack`.
+
+Independent edits can converge and restored bookmarks can acquire new native IDs. Both cases may require new acknowledged pairs with zero bookmark operations. Read-only scans store no plan. Automatic sync saves and executes the same comparison only when no decisions remain and operations or new acknowledged pairs are needed. Only acknowledgement updates the confirmed pairs. See the [Sync API](004-API.md#54-subtree-reconciliation).
 
 ---
 
-## 9. Preview / Apply Model
+## 9. Subtree Reconciliation and Apply
 
-### 9.1 Why Preview is Needed
+A binding selects a browser anchor and a cloud folder. Each preview compares the local subtree and current projected cloud subtree. After the first successful ack with paired nodes, their acknowledged local and cloud states form the base for incremental comparisons. Bindings on different clients keep independent bases, even when they share a cloud subtree.
 
-Reasons:
+### 9.1 Four matching passes
 
-- Users prefer not to auto-sync by default
-- Need to let users see the impact before overwriting
-- Need to prevent blind writes on conflict
+1. Anchor by established browser mappings and acknowledged pairs. A node type mismatch or strong evidence that a native ID was recycled sets the pair aside.
+2. Match exact Merkle fingerprints of content and child subtrees. A content-identical subtree can also match when its folder title changes.
+3. Match unique normalized URLs, disambiguate duplicate URLs with title and folder paths, and let aligned descendant bookmarks vote for moved or renamed directories. Detect an unmatched outer folder or inner root that covers at least 80% of the cloud subtree and direct roots, with at least two covered nodes.
+4. Score remaining candidates using URL structure, title, mapped parents, and shared descendants. Solve one-to-one assignments with maximum-weight matching over connected candidate sets. Fuzzy matches score at least 0.65 and appear as suggestions below 0.90 unless stronger conflict or wrapper handling applies.
 
-### 9.2 Preview Output
+Wrapper detection produces one top-level suggestion and folds aligned descendants into the automatic tier where appropriate. Leaving it pending uses the inner folder for the merge while preserving the physical wrapper. `reanchor_to_inner_root` saves the inner folder as the binding anchor. `sync_wrapper_to_cloud` creates the browser-side wrapper structure in the cloud and `flatten_wrapper_locally` removes the local wrapper after relocating its contents. The latter two require write access in the respective sync direction.
 
-Preview should at minimum return:
+### 9.2 Three-way merge and preview
 
-- Server -> local ops count
-- Local -> server accepted count
-- Conflict count
-- Readable summary
-- Clear conflict detail
-- Persisted preview id and expiration time
+The adapter marks the local read complete only after reading the entire anchor and supplies its current separator creation capability. An incomplete read is rejected before planning. After an acknowledged pair loses one side, a deletion that would propagate requires a decision. A restored backup and an intentional deletion can produce the same observed difference. Pairs with replaced native IDs are matched by current content; their old field values do not establish ancestry.
 
-### 9.3 Apply Semantics
 
-Apply should be based on the preview result; the client should not silently alter behavior by recalculating on its own.
-If the preview has expired, a new preview should be requested.
-An already `applied` preview must be idempotently replayable and must not create duplicate nodes, revisions, or mappings.
+The server merges title, URL and parent against both sides of the acknowledged base. A change on one side can propagate while independent changes converge. Concurrent differences, delete versus update or move, and children added beneath a deleted parent are explicit conflicts. Both output trees undergo orphan and cycle checks. Direction and profile rules gate writes, and sibling order becomes Base-62 fractional keys on the server and indices in the browser.
 
-Client obligations:
+- **Automatic (`auto_resolved`)** covers straightforward changes and strong matches.
+- **Suggested (`suggested`)** offers lower-confidence matches with evidence. These can be accepted or split into independent items. A folder split also rechecks its descendants. Suggestions and a pending wrapper allow apply.
+- **Hard conflict (`hard_conflict`)** blocks apply until resolved. The preview exposes base, local and cloud values. Each item lists its available choices, including custom edits where the projection permits them.
 
-- `packages/amagi-app-core/src/infra/manual-sync` provides `runManualSync()`, with a fixed sequence of register -> session -> feed -> preview -> confirm -> apply -> local apply -> ack.
-- If preview has conflicts, saves the pending preview and returns `needs-user-resolution`; does not apply, does not ack.
-- If the user has not confirmed apply, saves the pending preview and returns `awaiting-confirmation`.
-- If server-side apply succeeds but local adapter apply fails, saves pending recovery state, does not ack cursor.
-- If the local cursor is behind and there are no local mutations this round, still converts server ops from preview/apply into a local apply plan; the adapter must successfully apply before acking cursor.
-- If the local cursor is behind and there are local mutations this round, the server can return `stale_base_clock` conflict; the client should save the pending preview, not apply, not ack, wait to pull/apply new server ops first, then retry preview.
-- For server-created local nodes, local apply create must return `createdMappings`, and `runManualSync()` merges them before reloading the tree and acking the cursor.
-- The local apply plan currently executes in four phases: create -> update -> move -> delete.
-- The local apply plan only handles `node.*` revisions; non-local-tree operations such as `library.create` are used for cursor/audit semantics but do not generate browser bookmarks apply ops.
-- When the client parses revision payload, field sources prioritize `payload.node.*`: `payload.node.nodeType`, `payload.node.parentId`, `payload.node.title`, `payload.node.url`, `payload.node.sortKey`; for `node.move`, the target parent first takes the top-level `payload.parentId`, then falls back to `payload.node.parentId`.
-- If start session returns no `projection=include` normal library, the manual sync client must return the stable domain error `manual_sync_no_included_library`, and the extension renders a CTA to create a normal/demo library in Dashboard; `start_session`, preview, and background sync must not silently create user content resources.
+The Magic Wand accepts eligible suggestions or applies keep-local, keep-remote or keep-both to unresolved hard conflicts. Title-only commands target concurrent title differences without a competing URL or parent change. An optional conflict-kind filter narrows a bulk action. Reset the entire decision set or individual items to reconsider the plan. Explicit item decisions override bulk choices in the same request. The server recomputes the preview and reports `ready` when all hard conflicts are resolved.
 
-### 9.4 Targeted Subtree Manual Sync Modes
+### 9.3 Apply and acknowledgement
 
-Subtree transfer applies to normal bookmarks, not encrypted vault content.
+A preview records the ID and acknowledgement status of the last plan applied to its binding. The server checks both when saving the preview and before its first apply. Applying or acknowledging another plan invalidates the preview even if the library clock is unchanged. A fresh preview can recover an unacknowledged apply.
 
-Sources and targets must be selected explicitly; implicit whole-tree sync is not allowed:
+Apply checks confirmation, expiry, binding, policy and clocks before atomically committing cloud operations. It returns phased browser operations and mapping data. The browser applies creates parent-first, then updates and moves, and deletes children before parents. Only after successful browser application does ack replace the base, reconcile mappings and advance the cursor in one transaction. Unsupported separator creates may be skipped and omitted from ack. If local apply fails, resume from the cached apply result or regenerate a preview with a fresh browser snapshot. See the [Sync API](004-API.md#54-subtree-reconciliation).
 
-- browser source: a Firefox / Chrome native bookmark root, bookmarks toolbar, mobile bookmarks folder, or any folder subtree
-- amagi source: any folder subtree under a normal library
-- HTML source: the root or any imported subtree from a Netscape bookmark HTML file
-- browser target: a specific parent folder in a Firefox / Chrome native bookmark tree
-- amagi target: a specific parent folder under a normal library
-- HTML target: export as a Netscape bookmark HTML file
+Ack compares HTTP(S) URLs in their browser-serialized form, including the slash a browser adds to a bare host. An acknowledgement failure leaves completed browser writes in place. Retrying the same plan reuses its recorded native IDs.
 
-Manual operation modes:
+### 9.4 Direction, scope and write policy
 
-- `overwrite_import`: a browser / HTML subtree overwrites an amagi target. The previous target subtree is deleted through tombstone / revision semantics, then the source snapshot is written.
-- `merge_import`: a browser / HTML subtree merges into an amagi target. Non-conflicting target content is retained, and same-level duplicate bookmarks are deduplicated.
-- `overwrite_export`: an amagi subtree overwrites a browser / HTML target. For browser targets, the extension adapter deletes or replaces the previous target subtree.
-- `merge_export`: an amagi subtree merges into a browser / HTML target. Non-conflicting target content is retained, and same-level duplicate bookmarks are deduplicated.
+A binding selects the peer anchor and a normal library subtree. The planner reads both ordered trees. Push, pull and bidirectional runs share the same preview, decisions and confirmation. A one-way run can preserve unmatched destination entries or explicitly replace the selected destination. Exclusions by title or relative path protect the matched subtrees and their necessary ancestors. The preview includes proposed removals. A policy or projection conflict can require a decision before apply.
 
-Unified selector / exclusion fields:
-
-- amagi / HTML flows use `libraryId`, `rootNodeId`, and `targetParentId`.
-- Exclusions use `excludeNodeIds`, `excludePaths`, and `excludeTitles`; paths/titles are trimmed and lowercased before comparison.
-- Native browser tree fields are reserved as `browserRootKind`, `browserFolderId`, and `browserFolderPath`; adapters map platform-local roots/folders into stable selectors.
-- The current HTML import path has a two-phase `preview -> apply` implementation: preview only parses and persists the plan, while apply must consume the preview id and verify owner/library/head clock/expiry/confirm before writing bookmark mutations.
-- The Extension native browser-tree MVP reuses Netscape HTML as the transfer serialization between browser and backend: Browser -> amagi reads the selected subtree through `packages/amagi-app-core/src/infra/webext`, serializes it in `packages/amagi-app-core/src/infra/manual-sync`, and calls the Dashboard HTML import preview/apply endpoints; Amagi -> browser calls the Dashboard HTML export endpoint, then the extension parses the HTML locally and runs browser-side preview/apply.
-
-Same-level deduplication is only promised for extension native-tree sync:
-
-- bookmarks use normalized URL as the primary key; duplicate URLs under the same parent keep the earlier/existing node by default, and title/meta merging must be explainable.
-- folders use normalized title under the same parent as a candidate key; when multiple existing same-title folders exist under one parent, the current extension MVP does not automatically delete or merge that subtree and instead records a warning / skipped count in preview summary.
-- `overwrite_export` deletes browser target children that are not kept; folder/subtree deletion must prefer `browser.bookmarks.removeTree`, while bookmark deletion may use `remove`.
-- Dashboard Web must not fake browser native tree capabilities; Dashboard only handles amagi trees and HTML import/export.
-
-Required use cases:
-
-- Firefox "Bookmarks Toolbar" -> a specific amagi location -> Chrome "Bookmarks Toolbar"
-- Firefox "Bookmarks Toolbar" -> a specific amagi location -> Firefox "Mobile Bookmarks"
-- Chrome "Bookmarks Toolbar" -> a specific amagi location, excluding the `work` folder and its subtree
-- Manual HTML import/export to a specific amagi location with excluded subtrees for external backup/restore and degraded Safari bidirectional sync
-
-All modes must produce a preview first and apply only after user confirmation; silent background overwrite is not allowed by default.
-
----
+The native adapter reads and writes browser bookmark IDs. A document decoder assigns observation-local IDs. HTML and ordered bookmark tree JSON can each be read or written. The input and output formats are selected independently. An observation-scoped ID cannot anchor a future tree or identify a missing node. Neither the document format nor the peer template determines the direction. Applying an agreed plan commits the cloud facts and makes its peer operations and ordered output available. A file download can be repeated from the same applied plan. A subsequent observation of the target can confirm the result.
 
 ## 10. Conflict Handling
 
-### 10.1 Recommended Conflict Types
+### 10.1 Merge conflicts
 
-#### mapping_missing
+The plan records concurrent updates, conflicting moves, deletion versus update or move, children added under a deleted parent, move cycles, and projection violations. Each item shows its base, browser, and cloud values and lists valid decisions. Resolve hard conflicts on the plan before confirming apply.
 
-The client has lost the mapping between local id and server id.
+### 10.2 Sync conflict records
 
-#### stale_base_clock
+The API lists conflict records for the current owner’s normal libraries and supports executable resolutions on those records. See [Conflict API](004-API.md#48-conflicts).
 
-Local mutations are based on an outdated clock; this round requires pulling/applying server ops first, then re-previewing.
+### 10.3 Executable Resolutions
 
-#### invalid_parent
+With explicit execution, `keep_server` resets the affected client and library cursor to clock 0. `duplicate_both` reuses or creates the active `Amagi Conflicts` root child and copies a referenced live bookmark into it with a ` (Conflict copy)` suffix. Each new node advances the head clock and appends a create revision. `skip_or_exclude` reuses or appends an `exclude` rule for the referenced live folder on the explicit or matching profile. `keep_local` removes the affected client's mapping to the referenced server node.
 
-The parent node resolved by create/move is not a live folder within the current library.
+The transaction stores the action result and writes the `sync.conflict.resolved` event. The audit payload contains the resolution and action kind, and omits bookmark content. A subsequent sync starts a fresh session and preview as needed.
 
-#### unsupported_vault_sync
-
-Vault library does not participate in normal sync feed / preview / apply.
-
-#### projection_violation
-
-The client attempts to push a node that the current profile does not allow exposing.
-
-### 10.2 Default Conflict Strategy Recommendations
-
-#### title/url/meta updates
-
-Last-writer-wins, auditable.
-
-#### move
-
-If the target parent is invalid, place in a conflict holding folder or mark as unresolved.
-
-#### delete vs update
-
-Delete wins by default, but restore entry is retained.
-
-#### duplicate normalized URL
-
-Do not auto-dedupe by default, only provide suggestions.
-
-### 10.3 Conflict Display
-
-Both Dashboard and extension side should at least display:
-
-- Conflict type
-- Affected nodes
-- Server state summary
-- Local state summary
-- Recommended resolution
 
 ---
 
@@ -419,7 +280,7 @@ Without a tombstone, the client struggles to determine:
 Recommend retaining long enough to span:
 
 - Multiple manual sync cycles
-- Offline device reconnection cycles
+- Offline spoke reconnection cycles
 
 ### 11.3 Restore
 
@@ -463,15 +324,18 @@ If apply is interrupted:
 - Mapping table is corrupted
 - Cross-browser migration
 
-### 13.2 Rebuild Goals
+### 13.2 Matching
 
-- Re-establish server node id to client external id mapping
-- Identify obviously matching nodes
-- Generate minimal diff repair
+Rebuild considers live, non-root nodes in the requested normal library whose selected profile projects them as `include` or `readonly`. Profile selection uses the requested enabled profile or the target match order in §6.3.
 
-### 13.3 Rebuild is Not Blind Full Overwrite
+1. Preserve existing visible mappings if the snapshot still has the same external ID and node type. Bookmarks must also agree on the title or normalized URL.
+2. Match remaining folders by their normalized paths. Use a supplied `folderPath` or derive the path from the parent chain and folder title. Paths omit the server root title, strip outer slashes, and trim and lowercase each segment. A bookmark's path is its containing folder.
+3. Match remaining bookmarks by normalized URL and folder path, then by normalized URL alone among the remaining candidates. Each pass requires one candidate per side for a key.
+4. Pass the known pairs and remaining trees through the subtree matching algorithm. This recovers renamed and wrapped subtrees and accepts new pairs with confidence of at least 0.85. Ambiguous candidates and unpaired separators remain unmatched.
 
-Unless the user explicitly chooses to reset the local tree, prefer matching and repairing first.
+### 13.3 Persistence
+
+A dry run returns candidate mappings and counts without changing mappings or recording an audit event. A rebuild with `dryRun=false` prunes stale mappings and saves the new pairs for the requested peer and library in the same owner-scoped transaction as the `sync.mapping.rebuild` audit event. External IDs already mapped to another library for the peer remain reserved there. The rebuild only changes mappings. Bookmarks and cursors are advanced through the normal synchronization flow.
 
 ---
 
@@ -479,7 +343,7 @@ Unless the user explicitly chooses to reset the local tree, prefer matching and 
 
 ### 14.1 Default Rule
 
-Vault does not participate in normal sync feed by default.
+Vault libraries are always excluded from the normal sync previews.
 
 ### 14.2 Special Cases
 
@@ -503,13 +367,9 @@ Vault is only accessed in Web UI / controlled app shell.
 
 Prioritize correctness over complex real-time performance.
 
-### 15.2 Scan Strategy
+### 15.2 Scans
 
-Start with:
-
-- Manually triggered scan
-- Periodic lightweight scan
-- Change detection based on root hash or subtree hash
+Manual and scheduled scans compare both current subtrees. A digest only detects local changes between preview and commit. It cannot replace comparison.
 
 ### 15.3 Incrementalization
 
@@ -527,32 +387,8 @@ At minimum cover:
 - delete vs update
 - missing mapping rebuild
 - preview expiry apply failure
-- cursor idempotent ack
-- vault content not entering normal feed
-
----
-
-## 17. Implementation Priority Recommendations
-
-### First Priority
-
-- Revision model
-- Cursor model
-- Preview/apply
-- Mapping table
-- Basic conflict types
-
-### Second Priority
-
-- Rule engine
-- Readonly projection
-- Rebuild mapping
-
-### Third Priority
-
-- Scheduled sync
-- Event listeners
-- Richer diff UI
+- idempotent plan acknowledgement and monotonic library progress
+- vault content not entering normal sync previews
 
 ---
 

@@ -4,7 +4,7 @@
 
 This document defines amagi's core domain model, including:
 
-- Users, devices, browser clients
+- Users, spokes, sync peers
 - Library, node, metadata
 - Policy and sync profile
 - Revision, cursor, conflict
@@ -34,7 +34,7 @@ amagi's domain can be divided into six subdomains:
 
 Represents an owner within the amagi bookmark management domain.
 
-`User` is the owning entity for bookmarks, devices, sync profiles, vault unlocks, and other domain objects. It is not equivalent to an OIDC provider account, and does not directly store OIDC claim keys.
+`User` is the owning entity for bookmarks, spokes, sync profiles, vault unlocks, and other domain objects. It is not equivalent to an OIDC provider account, and does not directly store OIDC claim keys.
 
 Key attributes:
 
@@ -47,7 +47,7 @@ Key attributes:
 Responsibilities:
 
 - Owns libraries
-- Owns devices
+- Owns spokes
 - Owns sync profiles
 - Initiates vault unlock
 - CRUD and sync on own data
@@ -88,42 +88,18 @@ Constraints:
 
 The application auth principal `AmagiPrincipal` is resolved from `ExternalOidcIdentity` + `AuthUser` + `User`. It represents the amagi application-layer bound principal, not an alias for the SecurityDept base authenticated principal; vault access still requires independent unlock / authorization decisions.
 
-### 3.4 Device
+### 3.4 Spoke
 
-Represents a physical or logical terminal.
+A Dashboard site profile or extension installation registers a spoke. The server identifies it by owner, application and persistent installation UUID, and assigns its own spoke UUID. Platform and browser family describe the environment for presentation and rule matching. Dashboard sign-in registers a spoke with zero peers.
 
-Key attributes:
+### 3.5 SyncPeer and one-time transfers
 
-- `device_id`
-- `user_id`
-- `device_name`
-- `device_type`
-- `platform`
-- `trust_level`
-- `last_seen_at`
+A peer template supplies editable defaults. Creating two peers from the Safari template produces two UUIDs. A local store reference (owner, spoke, local store key) resolves one peer and can attach an existing unbound peer. A transfer from a file can select that same peer independently of the application reading the file. The display name, declared browser, profile label, device label and notes belong to the peer. Registration updates its observed environment separately.
 
-Notes:
 
-- A device can have multiple browser clients
-- The device itself is one of the policy matching dimensions
+A sync peer identifies a persistent source or destination. A spoke and local store key select a peer. Copying, restoring or importing a bookmark tree can change every native ID or reuse the old ones. Browser and profile metadata describe the last observation. The cursor tracks acknowledged cloud progress. Only a pair acknowledged for this binding and still matched in the current observation provides field-level merge evidence.
 
-### 3.5 BrowserClient
-
-Represents a specific browser instance or extension instance.
-
-Key attributes:
-
-- `browser_client_id`
-- `device_id`
-- `browser_family`
-- `browser_profile_name`
-- `extension_instance_id`
-- `capabilities`
-
-Notes:
-
-- Sync target is primarily granular at the BrowserClient level
-- Both Device and BrowserClient can participate in rule matching
+The peer resolves its name from its custom name, its bound spoke’s display name, then the name frozen at detachment. Rebinding preserves the peer UUID and cloud progress cursor. Previews and audit records snapshot the resolved name. One-time transfers record the acting spoke and the source and target locations, including files, native bookmarks and library folders.
 
 ---
 
@@ -181,7 +157,7 @@ Additional notes:
 
 ### 4.3 BookmarkMeta
 
-Represents rich metadata attached to a bookmark.
+Represents rich metadata attached to a bookmark or folder.
 
 Can include:
 
@@ -199,15 +175,19 @@ Notes:
 - Metadata should not be overly coupled with the core node table
 - The first stage does not require full crawling and archiving
 
+Bookmark node views always include `description`, `tags`, `starred`, and `readingState` under `meta`. A missing metadata row defaults to null description and reading state, an empty tag list, and an unset star. Owners can patch metadata on live bookmarks and non-root folders in normal libraries. Tags are trimmed, lowercased, and deduplicated in input order. Reading state is `unread`, `reading`, `archived`, or null.
+
+Metadata patches advance the library clock. Sync profiles evaluate `tag` rules against current metadata. Metadata itself produces no native bookmark operations.
+
 ### 4.4 Persistence contract
 
-The current bookmark domain implementation is located in `packages/amagi-bookmarks`. This phase has landed the first backend vertical slice for normal library / node / revision:
+The bookmark domain implementation lives in `packages/amagi-bookmarks` and enforces the following contract:
 
-- Only `kind=normal` libraries can be created; `kind=vault` returns `vault_not_supported_in_iter6` and will not degrade to creating a normal library.
+- Normal libraries (`kind=normal`) are created via `POST /api/v1/libraries` (which rejects `kind=vault` with `vault_not_supported`); Vault libraries (`kind=vault`) are created via `POST /api/v1/vault/libraries`. Libraries can be renamed and deleted, while keeping at least one `normal` library per user (`409 last_normal_library`).
 - Creating a library creates a root folder node with `parent_id=null`, `node_type=folder`, `sort_key=root`, and writes the initial revision.
-- Dashboard tree response uses a flat adjacency list; UI / sync adapter builds the tree later.
-- `bookmark` must provide a non-empty URL; `folder` and `separator` do not accept URLs. Current URL normalize baseline only guarantees trimming and empty-value rejection; scheme/host lowercasing is left for a future normalize pass.
-- Delete is logical delete, setting only `is_deleted=true`; restore only restores the target node itself, not the subtree recursively.
+- Library tree response uses a flat adjacency list; UI / sync adapter builds the tree later.
+- A `bookmark` requires a non-empty URL. Folders and separators have no URL. The server stores the trimmed input in `url` and a matching key in `url_normalized`. The key lowercases the scheme and host and removes HTTP port 80 or HTTPS port 443. It preserves non-default ports, path case, query, and fragment. For opaque or unparseable addresses it preserves the trimmed value and lowercases any valid scheme prefix. HTML import and duplicate bookmark hygiene use the same key.
+- Delete is logical delete, setting `is_deleted=true`; restore restores only the target node by default (`recursive=false`), or recursively restores all deleted descendants in top-down order when `recursive=true`.
 - Root node is not allowed to be updated, moved, or deleted via business API.
 - Normal create node must specify an undeleted folder parent within the same library; moving prohibits moving to self or descendant.
 
@@ -222,8 +202,7 @@ Multi-parent references are not supported.
 
 ### 5.2 Stable Ordering
 
-Sibling node order is expressed by `sort_key`, not insertion time.
-This is more suitable for sync and reordering.
+Sibling order uses the lexicographic `sort_key`. Sync uses fractional indexing with variable-length Base-62 keys so an insertion or move can usually allocate a key between its neighbors and retain stable siblings' keys. A sibling group can receive fresh keys when legacy keys leave no space for the requested ordering. Browsers express the same order with zero-based sibling indices.
 
 ### 5.3 Logical Deletion
 
@@ -271,10 +250,10 @@ Defines which targets a profile applies to.
 Matching can be done by:
 
 - platform
-- device_type
-- device_id
+- spoke_type
+- spoke_id
 - browser_family
-- browser_client_id
+- peer_id
 
 ### 6.3 SyncRule
 
@@ -346,14 +325,13 @@ The current implementation advances the clock via `library_heads.current_revisio
 
 ### 7.3 SyncCursor
 
-Represents the position up to which a BrowserClient has synced for a Library.
+Represents the position up to which a SyncPeer has synced for a Library.
 
 Key attributes:
 
-- `browser_client_id`
+- `peer_id`
 - `library_id`
 - `last_applied_clock`
-- `last_ack_rev_id`
 - `last_sync_at`
 
 ### 7.4 Client Mapping
@@ -362,7 +340,7 @@ Represents the mapping between server-side nodes and client-side local nodes.
 
 Key attributes:
 
-- `browser_client_id`
+- `peer_id`
 - `server_node_id`
 - `client_external_id`
 - `last_seen_hash`
@@ -374,17 +352,19 @@ Notes:
 
 ### 7.5 Conflict
 
-Represents an inconsistency that arises during push / merge / apply.
+Divergent peer changes appear as merge plan items with the relevant values, conflict kind, and allowed decisions. Unresolved hard conflicts block apply. Owner-scoped sync conflict records have their own resolution state and can record an executed action. See [conflict handling](005-SYNC.md#10-conflict-handling).
 
-Example conflict types:
+### 7.6 SyncPeerBinding
 
-- concurrent update
-- move to deleted parent
-- delete vs update
-- duplicate normalized URL candidate
-- local apply blocked
+An owner-scoped binding pairs a sync peer's native folder or root ID with a folder subtree in a normal library. It stores the local anchor kind and title, remote root, optional profile, direction, and enabled state. A sync peer and local anchor identify at most one binding. The roots provide structural context for their descendants. Reanchoring can move the local anchor to an existing inner folder without changing cloud node identities.
 
-A Conflict is not an exception log, but an explicit domain object that must be displayable and actionable.
+### 7.7 SyncBindingObservation
+
+Each binding has at most one acknowledged base snapshot. Its clock and paired node records describe both peers at the last successful ack. A record links the server UUID and native ID and preserves each side's content, parent and order, plus cloud fingerprints. This lets one-way bindings keep different local and cloud versions at the same clock. A binding can also have an acknowledged empty snapshot.
+
+### 7.8 SyncMergePlan
+
+A persisted plan captures one binding's input snapshot, projection, base and remote clocks, reconciliation evidence, merged items and operations, and user decisions. Items use server identity where available and native identity for local-only nodes. Draft plans have unresolved hard conflicts, ready plans can be confirmed, and applied and acked plans keep their results for retry. Unapplied plans can expire. Apply records its first successful commit time. See [Subtree reconciliation](005-SYNC.md#9-subtree-reconciliation-and-apply).
 
 ---
 
@@ -425,7 +405,7 @@ Can include:
 - Allowed `amr`
 - Unlock TTL
 - Whether WebAuthn assertion is required
-- Whether to remember the device for a period
+- Whether to remember the spoke for a period
 
 ---
 
@@ -442,7 +422,9 @@ At minimum, record the following actions:
 - Conflict resolution
 
 Audit and engineering logs are separate.
-Audit should be searchable by user / device / browser client / library.
+Audit should be searchable by user / spoke / sync peer / library.
+
+The owner-scoped audit feed includes metadata updates, applied HTML imports, successful sync applies and acknowledgements, conflict resolutions, and mapping rebuilds. These writes commit with their corresponding operations. Repeated apply and ack requests return their recorded results and each operation retains one audit event.
 
 ---
 
@@ -486,12 +468,11 @@ If a rebuild is needed, a reindex/resync flow should be explicitly triggered.
 
 ### 11.2 Sync Operations
 
-- register target
-- scan local changes
-- preview sync
-- apply sync
-- ack cursor
-- rebuild mapping
+- select or register a peer
+- observe the peer subtree and preview the merge
+- resolve conflicts and confirm the plan
+- apply and acknowledge the plan
+- rebuild mappings
 
 ### 11.3 Policy Operations
 

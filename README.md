@@ -7,95 +7,64 @@
 > — **𝓣𝓱𝓮 𝓔𝔁𝓬𝓮𝓹𝓽𝓲𝓸𝓷𝓪𝓵 𝓑𝓸𝓸𝓴𝓶𝓪𝓻𝓴-𝓜𝓪𝓷𝓪𝓰𝓲𝓷𝓰 𝓜𝓪𝓲𝓭 𝓐𝓷𝓭𝓻𝓸𝓲𝓭-**
 >
 
-<!-- placeholder for badgets -->
+<!-- placeholder for badges -->
 
 </div>
 
-## 📖 Introduction
+## Introduction
 
 Amagi is a self-hosted bookmark control plane.
 
-It is not just a bookmark syncer. The project is designed around cloud-owned bookmark state, rule-driven projection, manual preview/apply sync, browser-specific capabilities, and private vault libraries that do not leak into ordinary browser bookmark trees by default.
+Instead of treating browser bookmark trees as the source of truth, Amagi stores your libraries in the cloud and projects selected subtrees into each browser according to explicit sync profiles and rules.
 
 > **Status: early prototype**
 >
-> amagi is not production-ready. The architecture, APIs, database schema, configuration surface, browser extension packaging, and sync protocol are still allowed to change. Do not treat the current code or docs as a stable release contract.
+> Amagi is under active development and is not production-ready. APIs, database schema, configuration, browser extension packaging, and sync protocols may change without notice.
 
 ---
 
 [English](README.md) | [中文](docs/zh/README.md)
 
-## ✨ About amagi
+## Key Capabilities
 
-There is no stable packaged release yet. Use this repository as a development workspace and architecture prototype.
+- **Cloud-owned bookmark libraries**: Organize bookmarks, folders, separators, tags, notes, starred items, and reading states in a unified cloud hierarchy across devices.
+- **Rule-driven projection**: Sync different subsets of your library to different browsers or devices with target matching and ordered `include` / `exclude` / `readonly` rules instead of mirroring one flat tree everywhere.
+- **Explicit preview-and-apply sync**: Review planned additions, updates, deletions, and conflicts before applying changes to your browser, with mapping rebuilds, preview history, and conflict resolution.
+- **HTML & subtree transfers**: Import and export Netscape bookmark HTML with subtree selection and exclusions, plus native browser subtree transfers in the desktop extension. Import Raindrop, Pinboard, and Pocket exports with a preview.
+- **Server-side search & audit trail**: Search across normal libraries (and explicitly unlocked vaults) by text, tags, and starred state, backed by PostgreSQL FTS and an owner-scoped audit activity feed.
+- **Vault isolation with WebAuthn step-up**: Keep private Vault libraries isolated from ordinary trees, default search, HTML transfers, and sync streams, unlocked only through time-limited WebAuthn passkey sessions.
+- **Self-hosted & OIDC-based authentication**: Run your own API server with configurable CORS and connect with one or more OIDC identity providers.
 
-The intended product shape is:
+## Platform Support
 
-- Rust + Axum API server backed by PostgreSQL
-- SeaORM / SeaQuery schema and repository boundary
-- SecurityDept token-set OIDC integration for browser and dashboard authentication
-- Dashboard Web UI for library, sync, vault, and conflict management
-- WXT-based browser extension shell with a shared WebExtension adapter
-- Shared TypeScript sync client for manual preview/apply orchestration
+- **Dashboard Web UI**: Manage libraries, sync profiles, rules, and HTML imports/exports in any modern browser.
+- **Browser Extension**: Desktop Chromium (Chrome / Edge) and Firefox via WebExtension.
+- **Safari & Mobile**: Treated as degraded-capability targets (HTML exchange and web access) rather than full native bookmark tree sync.
 
-The current implementation is a staged baseline, not a finished product. Some surfaces exist only as skeletons or thin vertical slices while the core model is still being validated.
+## Self-hosting
 
-Start with:
+Run the API, Dashboard, and PostgreSQL 19 with Docker Compose. Follow the [self-hosted deployment guide](docs/en/010-DEPLOYMENT.md) to configure HTTPS, OIDC, and backups.
 
-- [Product and architecture](docs/en/000-OVERVIEW.md)
-- [Sync](docs/en/005-SYNC.md)
-- [Browser Adapters](docs/en/006-BROWSER-ADAPTERS.md)
-- [Security](docs/en/008-SECURITY.md)
-- [Repository and Delivery](docs/en/009-REPOSITORY-AND-DELIVERY.md)
+## Documentation
 
-## Develop This Repository
+Full architecture, domain, API, sync, UI, and security documentation lives in `docs/en/` and `docs/zh/`.
 
-See [Contributing](CONTRIBUTING.md) for local setup, development commands and documentation checkout requirements, and the [changelog](CHANGELOG.md) for project history.
+Start with [Product & Architecture Overview](docs/en/000-OVERVIEW.md), which links to all topic guides.
 
-## Current Architecture Boundaries
+## Contributing & Changelog
 
-- The cloud database is the source of truth. A browser's native bookmark tree is only a projection.
-- Sync is rule-driven and explicit. The default workflow is scan, preview, user confirmation, apply, then ack.
-- Normal libraries and vault libraries are separate security and sync concepts. Vault content must not be sent through ordinary browser sync streams by default.
-- Protocol-bound auth endpoints use the stable `/api/auth/...` facade shape; business resources use versioned `/api/v1/...` APIs.
-- Browser extension work should converge on WXT plus a shared WebExtension adapter, not long-lived per-browser adapter packages.
-- Safari and mobile browsers are degraded-capability targets until their native bookmark control constraints are explicitly solved.
-
-## Documentation Map
-
-Source documentation lives in `docs/en` and `docs/zh`.
-
-For implementers:
-
-- [Domain Model](docs/en/002-DOMAIN-MODEL.md)
-- [Database](docs/en/003-DATABASE.md)
-- [API](docs/en/004-API.md)
-- [Sync](docs/en/005-SYNC.md)
-- [Web UI](docs/en/007-WEB-UI.md)
-- [Repository and Delivery](docs/en/009-REPOSITORY-AND-DELIVERY.md)
-
-Documentation should describe current behavior or explicit future plans. Historical implementation notes belong in `CHANGELOG.md` or `temp/IMPL_*` iteration files.
-
-## Non-Goals For The First Stage
-
-- Full bidirectional sync with Safari's native bookmark tree
-- Native mobile bookmark tree control
-- End-to-end encrypted search
-- Real-time CRDT collaboration
-- Complex multi-tenant team sharing
-- Stable public package or Docker release contract
-
-These may be added later, but they should evolve from the documented source-of-truth, projection, sync, and vault model instead of reversing those foundations.
+- Local setup, development commands, and documentation conventions: [Contributing](CONTRIBUTING.md)
+- Release and change history: [Changelog](CHANGELOG.md)
 
 ## License
 
-[MPL-2.0](LICENSE.md)
+Licensed under [MPL-2.0](LICENSE.md).
 
 ## Naming
 
-The project name `amagi` comes from "Amagi", a state-management maid robot from the light novel series "I'm the Villainous Lord of the Interstellar Nation!".
+The project name `amagi` comes from "Amagi", a state-management maid robot from the light novel series *I'm the Villainous Lord of the Interstellar Nation!*.
 
-In this project, amagi's role is the control plane for bookmark state, sync projection, device coordination, authorization, unlock, and audit.
+In this project, Amagi serves as the control plane for bookmark state, sync projection, device coordination, authorization, and audit.
 
 ---
 

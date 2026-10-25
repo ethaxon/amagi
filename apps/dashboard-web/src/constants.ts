@@ -1,11 +1,15 @@
 export const SyncProfileMode = {
 	Manual: "manual",
+	Scheduled: "scheduled",
 } as const;
 
 export type SyncProfileMode =
 	(typeof SyncProfileMode)[keyof typeof SyncProfileMode];
 
-export const SYNC_PROFILE_MODES = [SyncProfileMode.Manual] as const;
+export const SYNC_PROFILE_MODES = [
+	SyncProfileMode.Manual,
+	SyncProfileMode.Scheduled,
+] as const;
 
 export const DefaultDirection = {
 	Pull: "pull",

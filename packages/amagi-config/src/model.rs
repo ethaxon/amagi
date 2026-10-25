@@ -35,6 +35,10 @@ pub struct ApiServerConfig {
     pub oidc_sources: BTreeMap<String, OidcSourceConfig>,
     pub token_set: TokenSetConfig,
     pub database: DatabaseConfig,
+    pub clients: BTreeMap<String, crate::ClientManifestConfig>,
+    pub cors: CorsConfig,
+    pub vault: VaultConfig,
+    pub resource_grants: ResourceGrantsConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -44,27 +48,49 @@ pub struct ServerConfig {
     pub port: u16,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct DatabaseConfig {
     pub url: Option<SecretString>,
+    pub password: Option<SecretString>,
     pub auto_migrate: BooleanLike,
+    pub migration_url: Option<SecretString>,
+    pub migration_password: Option<SecretString>,
+    #[schemars(range(min = 1, max = 1000))]
+    pub max_connections: u32,
+    #[schemars(range(min = 0, max = 1000))]
+    pub min_connections: u32,
+    #[schemars(range(min = 1, max = 300))]
+    pub acquire_timeout_seconds: u64,
+    #[schemars(range(min = 1, max = 86400))]
+    pub idle_timeout_seconds: u64,
+    #[schemars(range(min = 1, max = 86400))]
+    pub max_lifetime_seconds: u64,
+}
+
+impl Default for DatabaseConfig {
+    fn default() -> Self {
+        Self {
+            url: None,
+            password: None,
+            auto_migrate: BooleanLike::default(),
+            migration_url: None,
+            migration_password: None,
+            max_connections: 20,
+            min_connections: 2,
+            acquire_timeout_seconds: 10,
+            idle_timeout_seconds: 300,
+            max_lifetime_seconds: 1800,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct TokenSetConfig {
-    pub facade_paths: BackendOidcFacadePathsConfig,
     pub storage_policy: TokenSetStoragePolicyConfig,
     pub browser_client_binding_required: bool,
     pub cookie_session_dashboard_only: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
-#[serde(default, deny_unknown_fields)]
-pub struct BackendOidcFacadePathsConfig {
-    pub start: String,
-    pub callback: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -120,6 +146,12 @@ impl fmt::Debug for BooleanLike {
 impl From<BooleanLike> for bool {
     fn from(value: BooleanLike) -> Self {
         value.0
+    }
+}
+
+impl From<bool> for BooleanLike {
+    fn from(value: bool) -> Self {
+        Self(value)
     }
 }
 
@@ -214,10 +246,62 @@ impl Default for ApiServerConfig {
             oidc_sources: BTreeMap::new(),
             token_set: TokenSetConfig::default(),
             database: DatabaseConfig::default(),
+            clients: BTreeMap::new(),
+            cors: CorsConfig::default(),
+            vault: VaultConfig::default(),
+            resource_grants: ResourceGrantsConfig::default(),
         }
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ResourceGrantsConfig {
+    pub signing_key: Option<SecretString>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct CorsConfig {
+    pub allow_clients: Vec<String>,
+    pub additional_origins: Vec<crate::NamedCorsOriginRule>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct VaultConfig {
+    #[schemars(range(min = 60, max = 3600))]
+    pub unlock_ttl_seconds: u64,
+    pub webauthn: VaultWebAuthnConfig,
+}
+impl Default for VaultConfig {
+    fn default() -> Self {
+        Self {
+            unlock_ttl_seconds: 900,
+            webauthn: Default::default(),
+        }
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct VaultWebAuthnConfig {
+    pub rp_id: String,
+    pub rp_origin: String,
+    pub rp_name: String,
+    pub allow_clients: Vec<String>,
+    pub additional_origins: Vec<crate::NamedWebAuthnOriginRule>,
+}
+impl Default for VaultWebAuthnConfig {
+    fn default() -> Self {
+        Self {
+            rp_id: "localhost".into(),
+            rp_origin: "http://localhost:4174".into(),
+            rp_name: "Amagi".into(),
+            allow_clients: vec![],
+            additional_origins: vec![],
+        }
+    }
+}
 impl Default for ServerConfig {
     fn default() -> Self {
         Self {
@@ -230,19 +314,9 @@ impl Default for ServerConfig {
 impl Default for TokenSetConfig {
     fn default() -> Self {
         Self {
-            facade_paths: BackendOidcFacadePathsConfig::default(),
             storage_policy: TokenSetStoragePolicyConfig::default(),
             browser_client_binding_required: true,
             cookie_session_dashboard_only: true,
-        }
-    }
-}
-
-impl Default for BackendOidcFacadePathsConfig {
-    fn default() -> Self {
-        Self {
-            start: "/api/auth/token-set/oidc/source/{source}/start".to_owned(),
-            callback: "/api/auth/token-set/oidc/source/{source}/callback".to_owned(),
         }
     }
 }

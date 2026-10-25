@@ -379,7 +379,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn auth_audit_event_names_match_iter5_protocol_contract() {
+    fn auth_audit_event_names_match_protocol_contract() {
         let names = [
             AuthAuditEventType::OidcStart,
             AuthAuditEventType::OidcCallbackSucceeded,

@@ -1,0 +1,196 @@
+import type { enVault } from "../en/vault";
+
+export const zhCnVault = {
+	"vault.addedTime": "添加于 {time}",
+	"vault.addingAnotherOrDeletingOne":
+		"添加或删除通行密钥时，会先要求验证其中一个。",
+	"vault.anotherDevice": "其他设备",
+	"vault.backToTheVault": "返回保险库",
+	"vault.unlockHint":
+		"仅登录不足以打开保险库。请用通行密钥确认；它会短暂保持解锁，随后自动锁定。",
+	"vault.bluetoothKey": "蓝牙密钥",
+	"vault.browserAsksConfirmFingerprintFace":
+		"浏览器会要求你用指纹、面容、PIN 或安全密钥确认。Amagi 绝不会看到这些信息。",
+	"vault.browserAsksTwiceFirstPasskey":
+		"浏览器会询问两次：先验证已有的通行密钥，再创建新的。第一步可防止仅持有你会话的人添加自己的通行密钥。",
+	"vault.browserNoPasskeySupportOr":
+		"浏览器不支持通行密钥，或页面未通过 HTTPS 提供。在其他浏览器中解锁的保险库在这里同样已解锁。",
+	"vault.confirmPasskeyAlreadyHaveThen": "请先用已有的通行密钥确认，然后重试。",
+	"vault.confirmPasskeyHave": "请用已有的通行密钥确认…",
+	"vault.continue": "继续",
+	"vault.createVault": "创建保险库",
+	"vault.createdVaultName": "已创建保险库“{name}”。",
+	"vault.deleteItInTheDashboard": "在 Dashboard 中删除",
+	"vault.deletePasskey": "删除通行密钥",
+	"vault.deletePasskeyName": "删除通行密钥“{name}”",
+	"vault.deletingNameTakesCheckOne":
+		"删除“{name}”需要用你的一个通行密钥验证，而服务器只在 Dashboard 中接受验证。请在那里打开保险库进行删除，更改也会显示在这里。",
+	"vault.deviceAlreadyPasskeyAccount": "此设备上已有你账户的通行密钥。",
+	"vault.deviceKeepsOwnCopyUntil":
+		"在你从设备上移除之前，设备仍保留自己的副本。浏览器会先要求你用已有的通行密钥确认，可以就是这一个。",
+	"vault.eachThemUnlocksAnyVaults":
+		"每个通行密钥都能解锁你的任意保险库。请保留多个，以免丢失设备后无法进入。",
+	"vault.existingPasskeyNotConfirmed": "未能确认你已有的通行密钥",
+	"vault.loadingPasskeys": "正在加载通行密钥…",
+	"vault.loadingVaults": "正在加载保险库…",
+	"vault.lockNow": "立即锁定",
+	"vault.lockedRoomLinksKeepYourself": "一间上锁的房间，存放只属于你的链接",
+	"vault.lockedVault": "已锁定的保险库",
+	"vault.locksIn": "距离锁定",
+	"vault.manageInDashboard": "在 Dashboard 中管理",
+	"vault.nameIsLocked": "“{name}”已锁定",
+	"vault.newVault": "新建保险库",
+	"vault.nfcKey": "NFC 密钥",
+	"vault.nickname": "昵称",
+	"vault.noPasskeysRegisteredYet": "还没有注册通行密钥。",
+	"vault.onlyPasskeyNoVaultCan":
+		"这是你唯一的通行密钥。在注册新的通行密钥之前，无法解锁任何保险库。",
+	"vault.openVaultInDashboard": "在 Dashboard 中打开保险库",
+	"vault.optionalHelpsTellPasskeysApart": "选填，便于区分你的通行密钥。",
+	"vault.passkey": "通行密钥",
+	"vault.passkeyDeleted": "已删除通行密钥。",
+	"vault.passkeyRegistered": "已注册通行密钥。",
+	"vault.passkeyRequestCancelledOrTimed": "通行密钥请求已取消或超时。",
+	"vault.passkeys": "通行密钥",
+	"vault.passkeysCouldNotBeLoaded": "无法加载通行密钥",
+	"vault.passkeysDoNotWorkWindow": "此窗口无法使用通行密钥",
+	"vault.passkeysServerDoNotWork":
+		"此服务器的通行密钥在当前地址不可用。在浏览器扩展中请改用 Dashboard：在那里解锁的保险库在这里同样已解锁。",
+	"vault.passkeysWorkInDashboardBody":
+		"通行密钥绑定在 Dashboard 的网页地址上，无法在浏览器扩展窗口内验证。在 Dashboard 中解锁保险库后，扩展内也会同步处于已解锁状态。",
+	"vault.passkeysWorkInDashboardTitle": "请在 Dashboard 中使用通行密钥",
+	"vault.privateLibraryOwnOpensOnly": "一个独立的私密库，只能用通行密钥打开。",
+	"vault.refreshUnlockStatus": "刷新状态",
+	"vault.registerAPasskey": "注册通行密钥",
+	"vault.registerPasskey": "注册通行密钥",
+	"vault.registerPasskeyFirstWhatUnlocks":
+		"请先注册通行密钥，它用于解锁保险库。",
+	"vault.renameOrDeleteThisVault": "重命名或删除此保险库",
+	"vault.renamedTheVaultToName": "保险库已重命名为“{name}”。",
+	"vault.requestTookTooLongExpired": "请求耗时过长，已过期。请重试。",
+	"vault.serverDidNotAcceptPasskey":
+		"服务器未接受此通行密钥。在浏览器扩展中请改用 Dashboard：在那里解锁的保险库在这里同样已解锁。",
+	"vault.smartCard": "智能卡",
+	"vault.thePasskeyWasNotConfirmed": "未能确认通行密钥",
+	"vault.thePasskeyWasNotDeleted": "通行密钥未删除",
+	"vault.thePasskeyWasNotRegistered": "通行密钥未注册",
+	"vault.theVaultWasNotLocked": "保险库未锁定",
+	"vault.theVaultWasNotUnlocked": "保险库未解锁",
+	"vault.thisDevice": "此设备",
+	"vault.unlockWithPasskey": "用通行密钥解锁",
+	"vault.unlocked": "已解锁",
+	"vault.unlockedVault": "已解锁的保险库",
+	"vault.usbKey": "USB 密钥",
+	"vault.vaultDeleted": "保险库已删除。",
+	"vault.vaultLibrary": "保险库",
+	"vault.vaultLibraryOnlyOpensPasskey":
+		"保险库是只能用通行密钥打开的库。它绝不会同步到浏览器、导入或导出，锁定时也不会被搜索。",
+	"vault.vaultsCouldNotBeLoaded": "无法加载保险库",
+	"vault.verifyAndContinue": "验证并继续",
+	"vault.verifyAndDelete": "验证并删除",
+	"vault.waitingForYourNewPasskey": "正在等待新的通行密钥…",
+	"vault.waitingForYourPasskey": "正在等待通行密钥…",
+	"vault.willNoLongerUnlockVaults": "它将不能再解锁你的保险库。",
+	"vault.withAPasskey": "（通行密钥）",
+	"vault.withTotp": "（验证器验证码）",
+	"vault.withRecoveryCode": "（恢复码）",
+	"vault.vaultSecurity": "通行密钥与验证器",
+	"vault.passkeyAvailable": "可用",
+	"vault.passkeyAvailableShared": "可用（与 Dashboard 共享）",
+	"vault.passkeyUnavailable": "不可用",
+	"vault.passkeyUnavailableOriginMismatch": "绑定到 {origin}，与当前地址不匹配",
+	"vault.passkeyUnavailableExtensionMismatch":
+		"绑定到另一个浏览器扩展（{origin}）",
+	"vault.passkeyUnavailableOriginNotAllowed":
+		"当前来源未获服务端 WebAuthn 许可",
+	"vault.passkeyUnavailableUnsupported": "当前窗口不支持 WebAuthn",
+	"vault.passkeyOriginIncompatible":
+		"已注册的通行密钥均不适用于当前地址。请使用验证器（TOTP）解锁、为当前地址注册通行密钥，或在 Dashboard 中打开保险库。",
+	"vault.passkeyOriginNotAllowed":
+		"服务端未允许当前地址使用 WebAuthn 通行密钥。",
+	"vault.passkeysNotAllowedHereTitle": "当前地址不可使用通行密钥",
+	"vault.passkeysNotAllowedHereBody":
+		"服务端未允许当前地址使用 WebAuthn 通行密钥。请使用验证器（TOTP）解锁，或在 Dashboard 中打开保险库。",
+	"vault.passkeyBindingMode": "通行密钥绑定方式",
+	"vault.passkeyBindingOrigin": "仅绑定到此扩展（推荐）",
+	"vault.passkeyBindingShared": "与 Dashboard 共享（{origin}）",
+	"vault.passkeyBindingHint":
+		"仅绑定到此扩展无需 Dashboard 域名权限即可直接使用；与 Dashboard 共享可在授予域名权限时共用同一把通行密钥。",
+	"vault.totpSectionTitle": "验证器应用（TOTP）",
+	"vault.totpSectionSubtitle":
+		"天然跨域名、跨设备可用。强烈建议与通行密钥同时启用，避免未来更换 Dashboard 域名时发生死锁。",
+	"vault.totpEnabled": "已启用",
+	"vault.totpNotEnabled": "未启用",
+	"vault.totpSetUp": "设置验证器（TOTP）",
+	"vault.totpSetupTitle": "设置验证器应用（TOTP）",
+	"vault.totpLoading": "正在加载验证器状态…",
+	"vault.totpCouldNotBeLoaded": "无法加载验证器状态",
+	"vault.totpEnabledSince": "启用于 {time}",
+	"vault.totpLastUsed": "最近使用 {time}",
+	"vault.totpRecoveryRemaining": "剩余 {remaining} / {total} 个恢复码",
+	"vault.totpRecoveryLowWarning":
+		"剩余恢复码较少，建议重新生成一批新的恢复码并妥善保存。",
+	"vault.totpRegenerateRecovery": "重新生成恢复码",
+	"vault.totpDisable": "停用 TOTP",
+	"vault.totpDisableTitle": "确认停用验证器应用？",
+	"vault.totpDisableBody":
+		"停用后将删除 TOTP 密钥并使所有剩余恢复码失效，之后仅能使用当前地址可用的通行密钥解锁保险库。",
+	"vault.totpDisableDeadlockWarning":
+		"注意：仅保留通行密钥在未来更换 Dashboard 域名时存在死锁风险。",
+	"vault.totpDisabled": "已停用验证器应用。",
+	"vault.totpEnabledToast": "已启用验证器应用（TOTP）。",
+	"vault.totpRecoveryRegeneratedToast": "已重新生成恢复码。",
+	"vault.totpScanQrHint":
+		"请使用验证器应用（1Password、Bitwarden、Google Authenticator、Apple 密码等）扫描下方二维码，或手动复制密钥添加。",
+	"vault.totpManualKey": "手动配置密钥",
+	"vault.totpCopyKey": "复制密钥",
+	"vault.totpKeyCopied": "已复制密钥。",
+	"vault.totpCodeLabel": "6 位验证码",
+	"vault.totpCodePlaceholder": "123456",
+	"vault.totpRecoveryCodeLabel": "恢复码",
+	"vault.totpRecoveryCodePlaceholder": "XXXX-XXXX-XXXX",
+	"vault.totpVerifyAndEnable": "验证并启用 TOTP",
+	"vault.totpVerifying": "正在验证…",
+	"vault.totpSetupFailed": "无法完成验证器设置",
+	"vault.totpRecoveryTitle": "请妥善保存恢复码",
+	"vault.totpRecoverySubtitle":
+		"以下一次性恢复码仅显示这一次。请复制或下载到安全位置，以便丢失验证器设备时仍能解锁与管理保险库。",
+	"vault.totpCopyCodes": "复制全部恢复码",
+	"vault.totpDownloadCodes": "下载 .txt",
+	"vault.totpCodesCopied": "已复制全部恢复码。",
+	"vault.totpCodesSavedDone": "我已妥善保存恢复码",
+	"vault.totpCodesSavedContinuePasskey": "我已保存恢复码，继续注册通行密钥",
+	"vault.totpUseRecoveryCode": "改用恢复码",
+	"vault.totpUseCode": "改用 6 位验证码",
+	"vault.unlockWithTotp": "使用验证器解锁",
+	"vault.unlockWithTotpHint":
+		"输入验证器应用的 6 位验证码，或一个一次性恢复码。",
+	"vault.totpVerificationFailed": "验证码或恢复码未被接受，请核对后重试。",
+	"vault.totpRateLimited": "验证失败次数过多，请等待几分钟后再试。",
+	"vault.totpSetupExpired": "验证器设置已过期，请重新开始。",
+	"vault.totpStepUpRequired": "请先使用已有通行密钥或验证器完成二次验证。",
+	"vault.stepUpTitle": "二次身份确认",
+	"vault.stepUpChooseMethod":
+		"继续之前，请使用当前可用的通行密钥或验证器应用确认身份。",
+	"vault.stepUpWithPasskey": "使用通行密钥验证",
+	"vault.stepUpWithTotp": "使用验证器验证",
+	"vault.noUsableFactorToVerify":
+		"当前地址没有可用的通行密钥，且未启用 TOTP。请前往原注册通行密钥的地址操作。",
+	"vault.sidecarTitle": "建议先设置验证器（TOTP）",
+	"vault.sidecarBody":
+		"仅设置通行密钥（Passkey）在未来更换 Dashboard 域名或扩展实例时存在死锁风险。TOTP（含恢复码）天然跨域名，强烈建议先设置 TOTP 再注册通行密钥。",
+	"vault.sidecarSetupTotpFirst": "先设置 TOTP（推荐）",
+	"vault.sidecarSkipToPasskey": "跳过，仅注册通行密钥",
+	"vault.recommendTotpBannerTitle": "强烈建议同时开启通行密钥与 TOTP",
+	"vault.recommendTotpBannerBody":
+		"你已开启通行密钥，但尚未设置验证器（TOTP）。若未来更换 Dashboard 域名或扩展 ID，受域名绑定的通行密钥将全部不可用并导致保险库死锁。建议立即补充 TOTP 与恢复码。",
+	"vault.recommendTotpAction": "立即设置 TOTP",
+	"vault.sessionReminderTitle": "建议立即设置 TOTP 以防域名变更死锁",
+	"vault.sessionReminderBody":
+		"当前账号仅设置了通行密钥（Passkey），尚未设置验证器（TOTP）。通行密钥与具体域名/扩展地址强绑定，未来修改访问地址可能导致无法解锁和管理保险库。强烈建议同时开启通行密钥和带恢复码的 TOTP。",
+	"vault.sessionReminderDismiss": "本次会话关闭提醒",
+	"vault.registerOrTotpFirstHint":
+		"仅登录不足以打开保险库。请先设置验证器（TOTP）或注册通行密钥，强烈建议同时设置两个。",
+	"vault.unlockEitherHint":
+		"仅登录不足以打开保险库。请使用通行密钥或验证器解锁；保险库会在短暂时间后自动重新锁定。",
+} satisfies Record<keyof typeof enVault, string>;

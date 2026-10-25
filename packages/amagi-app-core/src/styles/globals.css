@@ -1,27 +1,13 @@
 @import "tailwindcss";
-@import "@fontsource-variable/inter";
-@import "solid-sonner/styles.css";
+@import "@fontsource-variable/figtree/wght.css";
+@import "@fontsource-variable/jetbrains-mono/wght.css";
+@import "@fontsource-variable/newsreader/opsz.css";
+@import "./theme.css";
+@import "./base.css";
+@import "./shell.css";
+@import "./components.css";
 
-@plugin "daisyui" {
-	themes:
-		light --default,
-		dark --prefersdark;
-}
-
-@source "../../../apps/**/*.{ts,tsx}";
-@source "../**/*.{ts,tsx}";
-
-@theme inline {
-	--font-sans: "Inter Variable", sans-serif;
-	--font-heading: var(--font-sans);
-}
-
-@layer base {
-	body {
-		font-family: var(--font-sans);
-	}
-	button:not(:disabled),
-	[role="button"]:not(:disabled) {
-		cursor: pointer;
-	}
-}
+@source "../components/**/*.{ts,tsx}";
+@source "../routes/**/*.{ts,tsx}";
+@source "../AppCore.tsx";
+@source not "../**/__tests__/**";

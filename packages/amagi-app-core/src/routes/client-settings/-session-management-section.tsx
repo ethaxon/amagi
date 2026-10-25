@@ -1,65 +1,38 @@
-import type { AmagiAuthClient } from "@ethaxon/amagi-app-core/infra/auth";
-import { useObservable } from "@ethaxon/amagi-app-core/infra/utils";
-import { LogIn, LogOut, ShieldCheck } from "@lucide/solid";
-import type { TokenSetAuthSnapshot } from "@securitydept/token-set-context-client/orchestration";
-import { combineLatest, map, of } from "rxjs";
-import { type Accessor, createMemo, For, Show } from "solid-js";
-
-const emptySessionSourceState = {
-	authorizationHeader: null as string | null,
-	lastSyncError: null as string | null,
-	loginInFlight: false,
-	snapshot: null as TokenSetAuthSnapshot | null,
-	subject: null as string | null,
-	syncInFlight: false,
-	syncSettled: false,
-};
-
-function useSessionSourceState(client: Accessor<AmagiAuthClient | null>) {
-	return useObservable(
-		() => {
-			const current = client();
-			if (!current) {
-				return of(emptySessionSourceState);
-			}
-			return combineLatest({
-				authorizationHeader: current.authorizationHeader$,
-				lastSyncError: current.lastSyncError$,
-				loginInFlight: current.loginInFlight$,
-				snapshot: current.snapshot$,
-				subject: current.snapshot$.pipe(
-					map((snapshot) => snapshot?.metadata?.principal?.subject ?? null),
-				),
-				syncInFlight: current.syncInFlight$,
-				syncSettled: current.syncSettled$,
-			});
-		},
-		{ initialValue: emptySessionSourceState },
-	);
-}
-
+import KeyRound from "@lucide/solid/icons/key-round";
+import { createMemo, createSignal, For, Show } from "solid-js";
+import { type AuthSessionState, emptyAuthSession } from "../../auth/session";
+import { ConfirmDialog } from "../../components/ui/dialog";
+import { IconTile, IconTileTone } from "../../components/ui/icon-tile";
+import { SettingRow } from "../../components/ui/setting-row";
+import { useI18n } from "../../i18n";
 export function SessionManagementSection(props: {
-	enabledClients: Record<string, AmagiAuthClient>;
+	sessions: Record<string, AuthSessionState>;
+	clientAppLabel: string;
+	suggestedSpokeName?: string | undefined;
+	spokeAlias?: string | undefined;
 	enabledAuthSources: string[];
 	metaReachable: boolean;
 	oidcSources: Array<{ source: string; displayName: string }>;
 	onLogin: (source: string) => void;
 	onLogout: (source: string) => void;
 	onSelectSource: (source: string) => void;
-	selectedClient: AmagiAuthClient | null;
+
 	selectedSource: string | null;
 }) {
+	const { t } = useI18n();
+	const [loggingOut, setLoggingOut] = createSignal<string | null>(null);
 	const displayNameBySource = createMemo(
 		() =>
 			new Map(
 				props.oidcSources.map((source) => [source.source, source.displayName]),
 			),
 	);
-	const selectedClientState = useSessionSourceState(() => props.selectedClient);
-	const selectedSessionAuthenticated = createMemo(() => {
-		const header = selectedClientState().authorizationHeader;
-		return typeof header === "string" && header.trim().length > 0;
-	});
+	const selectedClientState = createMemo(
+		() =>
+			(props.selectedSource && props.sessions[props.selectedSource]) ||
+			emptyAuthSession,
+	);
+
 	const selectedDisplayName = createMemo(
 		() =>
 			(props.selectedSource
@@ -68,57 +41,59 @@ export function SessionManagementSection(props: {
 	);
 
 	return (
-		<section class="space-y-3" data-section="session-management">
-			<div class="space-y-1">
-				<h3 class="font-semibold text-base-content text-sm">
-					Session management
-				</h3>
-				<p class="text-base-content/70 text-xs">
-					{props.metaReachable
-						? "Switch the active session, sign in, or log out per source."
-						: "Check the server connection to enable session controls."}
-				</p>
-			</div>
-			<div class="rounded-box border border-base-300 bg-base-200/50 px-4 py-3 text-sm">
-				<p class="font-medium">Current session</p>
-				<p class="mt-1 text-base-content/70">
-					{selectedSessionAuthenticated()
-						? `${selectedDisplayName() ?? props.selectedClient?.source ?? "Selected source"} (${props.selectedClient?.source ?? props.selectedSource})${
+		<SettingRow
+			description={
+				props.metaReachable
+					? t("settings.switchActiveSessionSignOr")
+					: t("settings.checkServerConnectionEnableSession")
+			}
+			section="session-management"
+			title={t("settings.sessionManagement")}
+		>
+			<div>
+				<p class="field-label">{t("settings.currentSession")}</p>
+				<p class="break-words">
+					{selectedClientState().isAuthenticated
+						? `${selectedDisplayName() ?? t("settings.selectedSource")} (${props.selectedSource})${
 								selectedClientState().subject
-									? ` - subject ${selectedClientState().subject}`
+									? t("settings.subjectSubject", {
+											subject: selectedClientState().subject ?? "",
+										})
 									: ""
 							}`
-						: "No current selected session."}
+						: t("settings.noCurrentSelectedSession")}
 				</p>
-				<Show when={selectedClientState().lastSyncError}>
-					{(error) => (
-						<p class="mt-1 text-base-content/70 text-xs">{error()}</p>
-					)}
+				<Show when={selectedClientState().isAuthenticated}>
+					<p class="muted">
+						{[props.spokeAlias, props.clientAppLabel, props.suggestedSpokeName]
+							.filter(Boolean)
+							.join(" · ")}
+					</p>
+				</Show>
+				<Show when={selectedClientState().error}>
+					{(error) => <p class="mt-1 text-error">{error()}</p>}
 				</Show>
 			</div>
 			<fieldset
-				aria-label="Session switcher"
-				class="space-y-2"
+				aria-label={t("settings.sessionSwitcher")}
+				class="min-w-0"
 				disabled={!props.metaReachable}
 			>
 				<Show
 					fallback={
-						<p class="rounded-box border border-dashed border-base-300 px-4 py-3 text-base-content/70 text-sm">
-							No source is enabled yet. Open Auth source management below to
-							enable one.
-						</p>
+						<p class="muted">{t("settings.noSourceEnabledYetEnable")}</p>
 					}
 					when={props.enabledAuthSources.length > 0}
 				>
 					<For each={props.enabledAuthSources}>
 						{(source) => (
 							<SessionSourceRow
-								client={props.enabledClients[source] ?? null}
+								session={props.sessions[source] ?? emptyAuthSession}
 								displayName={displayNameBySource().get(source) ?? source}
 								isSelected={source === props.selectedSource}
 								metaReachable={props.metaReachable}
 								onLogin={props.onLogin}
-								onLogout={props.onLogout}
+								onLogout={setLoggingOut}
 								onSelectSource={props.onSelectSource}
 								source={source}
 							/>
@@ -126,12 +101,30 @@ export function SessionManagementSection(props: {
 					</For>
 				</Show>
 			</fieldset>
-		</section>
+			<ConfirmDialog
+				confirmLabel={t("settings.logOut")}
+				onCancel={() => setLoggingOut(null)}
+				onConfirm={() => {
+					const source = loggingOut();
+					setLoggingOut(null);
+					if (source) {
+						props.onLogout(source);
+					}
+				}}
+				open={loggingOut() !== null}
+				title={t("settings.logOutOfThisSource")}
+			>
+				{t("settings.sourceSignedOutOnClient", {
+					source:
+						displayNameBySource().get(loggingOut() ?? "") ?? loggingOut() ?? "",
+				})}
+			</ConfirmDialog>
+		</SettingRow>
 	);
 }
 
 function SessionSourceRow(props: {
-	client: AmagiAuthClient | null;
+	session: AuthSessionState;
 	displayName: string;
 	isSelected: boolean;
 	metaReachable: boolean;
@@ -140,68 +133,74 @@ function SessionSourceRow(props: {
 	onSelectSource: (source: string) => void;
 	source: string;
 }) {
-	const state = useSessionSourceState(() => props.client);
-	const isAuthenticated = createMemo(() => {
-		const header = state().authorizationHeader;
-		return typeof header === "string" && header.trim().length > 0;
-	});
+	const { t } = useI18n();
 
 	return (
-		<div class="flex flex-wrap items-center justify-between gap-2 rounded-box border border-base-300 px-3 py-2 text-sm">
-			<div class="min-w-0">
-				<p class="flex items-center gap-2 truncate font-medium">
-					<span>{props.displayName}</span>
+		<div class="flex flex-wrap items-center justify-between gap-3 py-2">
+			<IconTile
+				tone={
+					props.session.isAuthenticated
+						? IconTileTone.Seafoam
+						: IconTileTone.Neutral
+				}
+			>
+				<KeyRound />
+			</IconTile>
+			<div class="min-w-0 flex-1">
+				<p class="flex items-center gap-2">
+					<span class="truncate font-semibold">{props.displayName}</span>
 					<Show when={props.isSelected}>
-						<span class="badge badge-primary badge-xs">Selected</span>
+						<span class="flex-none text-secondary text-xs">
+							{t("settings.inUse")}
+						</span>
 					</Show>
 				</p>
-				<p class="truncate text-base-content/70 text-xs">
-					{isAuthenticated()
-						? "Signed in"
-						: state().loginInFlight
-							? "Signing in"
-							: state().lastSyncError
-								? "Session error"
-								: state().syncSettled
-									? "Signed out"
-									: state().syncInFlight
-										? "Checking session"
-										: "Session unknown"}
-					{state().lastSyncError ? ` - ${state().lastSyncError}` : ""}
+				<p class="muted break-words text-[0.8125rem]">
+					{props.session.isAuthenticated
+						? t("common.signedIn")
+						: props.session.loginInFlight
+							? t("settings.signingIn")
+							: props.session.error
+								? t("settings.sessionError")
+								: props.session.settled
+									? t("settings.signedOut")
+									: props.session.checking
+										? t("settings.checkingSession")
+										: t("settings.sessionUnknown")}
+					{props.session.error ? ` - ${props.session.error}` : ""}
 				</p>
 			</div>
 			<div class="flex flex-wrap items-center gap-2">
 				<Show
 					fallback={
 						<button
-							class="btn btn-outline btn-sm"
+							class="btn btn-tint btn-sm"
 							disabled={!props.metaReachable}
 							onClick={() => props.onLogin(props.source)}
 							type="button"
 						>
-							<LogIn class="size-4" />
-							Login
+							{t("common.signIn")}
 						</button>
 					}
-					when={isAuthenticated()}
+					when={props.session.isAuthenticated}
 				>
-					<button
-						class="btn btn-secondary btn-sm"
-						disabled={!props.metaReachable || props.isSelected}
-						onClick={() => props.onSelectSource(props.source)}
-						type="button"
-					>
-						<ShieldCheck class="size-4" />
-						Use this session
-					</button>
+					<Show when={!props.isSelected}>
+						<button
+							class="btn btn-sm"
+							disabled={!props.metaReachable}
+							onClick={() => props.onSelectSource(props.source)}
+							type="button"
+						>
+							{t("settings.useThisSession")}
+						</button>
+					</Show>
 					<button
 						class="btn btn-ghost btn-sm"
 						disabled={!props.metaReachable}
 						onClick={() => props.onLogout(props.source)}
 						type="button"
 					>
-						<LogOut class="size-4" />
-						Logout
+						{t("settings.logOut")}
 					</button>
 				</Show>
 			</div>

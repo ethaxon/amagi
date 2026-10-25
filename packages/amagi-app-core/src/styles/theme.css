@@ -1,0 +1,192 @@
+/*
+ * Paper and ink. Warmth comes from the materials; hue is spent on meaning only.
+ *   canvas > surface > surface-raised   page, sheets, overlays
+ *   rail, surface-subtle                navigation; wells, disabled fills
+ *   ink, ink-muted                      soft brown text; there is no black
+ *   primary    sage     the one filled action in a context
+ *   secondary  seafoam  links, selection, healthy state; `ring` is its focus tone
+ *   accent     brass    folders; `folder` is its line-icon tone
+ *   warning    amber    waiting for the user
+ *   error      brick    deletion, conflict, failure
+ * `info` and `success` alias seafoam so DaisyUI classes cannot add a hue.
+ */
+@plugin "daisyui" {
+	themes: false;
+	exclude:
+		alert, aura, avatar, breadcrumbs, calendar, card, carousel, chat, collapse, countdown, diff, divider, dock, drawer, fab, fieldset, fileinput, filter, footer, hero, hover3d, hovergallery, indicator, kbd, label, link, list, loading, mask, megamenu, menu, mockup, navbar, otp, radialprogress, range, rating, skeleton, stack, stat, status, steps, swap, tab, table, textrotate, timeline, toast, tooltip, validator;
+}
+
+@plugin "daisyui/theme" {
+	name: "amagi";
+	default: true;
+	prefersdark: false;
+	color-scheme: light;
+
+	--color-base-100: #fffdf8;
+	--color-base-200: #f3eee4;
+	--color-base-300: #e3dcd0;
+	--color-base-content: #4a3d35;
+	--color-primary: #4e6e6a;
+	--color-primary-content: #faf7f0;
+	--color-secondary: #4e6e6a;
+	--color-secondary-content: #faf7f0;
+	--color-accent: #aa8956;
+	--color-folder: #8d6c3c;
+	--color-accent-content: #4a3d35;
+	--color-neutral: #4a3d35;
+	--color-neutral-content: #fffdf8;
+	--color-info: #4e6e6a;
+	--color-info-content: #faf7f0;
+	--color-success: #4e6e6a;
+	--color-success-content: #faf7f0;
+	--color-warning: #8a5e2f;
+	--color-warning-content: #fffdf8;
+	--color-error: #a14b40;
+	--color-error-content: #fffdf8;
+	--color-canvas: #faf7f0;
+	--color-rail: #f1ece2;
+	--color-surface: #fffdf8;
+	--color-surface-raised: #ffffff;
+	--color-surface-subtle: #f3eee4;
+	--color-ink: #4a3d35;
+	--color-ink-muted: #6f6459;
+	--color-hairline: #e3dcd0;
+	--color-hairline-strong: #cfc5b5;
+	--color-primary-strong: #425f5b;
+	--color-ring: #567773;
+	--color-wash-seafoam: #e6efea;
+	--color-wash-brass: #f5ecdc;
+	--color-wash-brick: #f7e8e5;
+	--color-shade: #4a3d35;
+
+	--radius-selector: 0.3125rem;
+	--radius-field: 0.5rem;
+	--radius-box: 0.75rem;
+	--size-selector: 0.25rem;
+	--size-field: 0.225rem;
+	--border: 1px;
+	--depth: 0;
+	--noise: 0;
+}
+
+@plugin "daisyui/theme" {
+	name: "amagi-dark";
+	default: false;
+	prefersdark: true;
+	color-scheme: dark;
+
+	--color-base-100: #2e302c;
+	--color-base-200: #292b28;
+	--color-base-300: #454b42;
+	--color-base-content: #f4eee2;
+	--color-primary: #4e6e6a;
+	--color-primary-content: #fffdf8;
+	--color-secondary: #9fc0b8;
+	--color-secondary-content: #252724;
+	--color-accent: #caa86f;
+	--color-folder: #d6b983;
+	--color-accent-content: #3d322b;
+	--color-neutral: #f4eee2;
+	--color-neutral-content: #2e302c;
+	--color-info: #9fc0b8;
+	--color-info-content: #252724;
+	--color-success: #9fc0b8;
+	--color-success-content: #252724;
+	--color-warning: #ddb37a;
+	--color-warning-content: #2e302c;
+	--color-error: #df8b7f;
+	--color-error-content: #3a1d18;
+	--color-canvas: #252724;
+	--color-rail: #1e201d;
+	--color-surface: #2e302c;
+	--color-surface-raised: #363934;
+	--color-surface-subtle: #292b28;
+	--color-ink: #f4eee2;
+	--color-ink-muted: #c2bbb0;
+	--color-hairline: #454b42;
+	--color-hairline-strong: #5a6156;
+	--color-primary-strong: #587a75;
+	--color-ring: #9fc0b8;
+	--color-wash-seafoam: #323e39;
+	--color-wash-brass: #423b2c;
+	--color-wash-brick: #48322d;
+	--color-shade: #12130f;
+
+	--radius-selector: 0.3125rem;
+	--radius-field: 0.5rem;
+	--radius-box: 0.75rem;
+	--size-selector: 0.25rem;
+	--size-field: 0.225rem;
+	--border: 1px;
+	--depth: 0;
+	--noise: 0;
+}
+
+/* A data URI cannot read theme tokens; this stroke clears 3:1 on both surfaces. */
+:root {
+	--icon-chevron-down: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%238f8678" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 10 5 5 5-5"/></svg>');
+}
+
+/* The same Han code point can have different regional glyphs. Leave other
+ * languages to the platform instead of preferring one region globally. */
+:root:lang(zh) {
+	--cjk-sans:
+		"PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC",
+		"Source Han Sans SC", system-ui;
+	--cjk-serif: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", SimSun;
+}
+
+:root:is(:lang(zh-Hant), :lang(zh-TW), :lang(zh-HK), :lang(zh-MO)) {
+	--cjk-sans:
+		"PingFang TC", "Microsoft JhengHei UI", "Microsoft JhengHei",
+		"Noto Sans CJK TC", "Source Han Sans TC", system-ui;
+	--cjk-serif:
+		"Songti TC", "Noto Serif CJK TC", "Source Han Serif TC", PMingLiU;
+}
+
+:root:lang(ja) {
+	--cjk-sans:
+		"Hiragino Sans", "Yu Gothic UI", Meiryo, "Noto Sans CJK JP",
+		"Source Han Sans", system-ui;
+	--cjk-serif:
+		"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", "Source Han Serif";
+}
+
+:root:lang(ko) {
+	--cjk-sans:
+		"Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR",
+		"Source Han Sans K", system-ui;
+	--cjk-serif:
+		"AppleMyungjo", Batang, "Noto Serif CJK KR", "Source Han Serif K";
+}
+
+@theme inline {
+	--font-serif:
+		"Newsreader Variable", Georgia, var(--cjk-serif, ui-serif), serif;
+	--font-sans: "Figtree Variable", var(--cjk-sans, system-ui), sans-serif;
+	--font-mono:
+		"JetBrains Mono Variable", ui-monospace, "SFMono-Regular", Menlo, Consolas,
+		var(--cjk-sans, ui-monospace), monospace;
+
+	--color-canvas: var(--color-canvas);
+	--color-surface: var(--color-surface);
+	--color-surface-raised: var(--color-surface-raised);
+	--color-surface-subtle: var(--color-surface-subtle);
+	--color-rail: var(--color-rail);
+	--color-ink: var(--color-ink);
+	--color-ink-muted: var(--color-ink-muted);
+	--color-hairline: var(--color-hairline);
+	--color-hairline-strong: var(--color-hairline-strong);
+	--color-primary-strong: var(--color-primary-strong);
+	--color-ring: var(--color-ring);
+	--color-wash-brass: var(--color-wash-brass);
+	--color-wash-brick: var(--color-wash-brick);
+	--color-wash-seafoam: var(--color-wash-seafoam);
+
+	--shadow-card:
+		0 1px 1px color-mix(in oklab, var(--color-shade) 5%, transparent),
+		0 6px 20px -10px color-mix(in oklab, var(--color-shade) 14%, transparent);
+	--shadow-popover:
+		0 2px 4px color-mix(in oklab, var(--color-shade) 6%, transparent),
+		0 18px 44px -14px color-mix(in oklab, var(--color-shade) 28%, transparent);
+}

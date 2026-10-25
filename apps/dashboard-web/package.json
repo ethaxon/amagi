@@ -1,19 +1,20 @@
 {
 	"name": "@ethaxon/amagi-dashboard-web",
-	"version": "0.0.1",
+	"version": "0.1.0-alpha.1",
 	"type": "module",
 	"dependencies": {
 		"@ethaxon/amagi-app-core": "workspace:*",
 		"@solidjs/web": "^2.0.4",
-		"@tailwindcss/vite": "^4.2.4",
+		"@tailwindcss/vite": "^4.3.5",
 		"@tanstack/form-core": "^1.33.6",
 		"@tanstack/solid-query": "6.0.0-rc.6",
 		"@tanstack/solid-router": "2.0.0-rc.12",
 		"@tanstack/solid-store": "1.0.0-alpha.0",
 		"daisyui": "^5.8.3",
+		"effect": "^4.1.5",
 		"rxjs": "^7.8.2",
 		"solid-js": "^2.0.4",
-		"tailwindcss": "^4.3.0"
+		"tailwindcss": "^4.3.5"
 	},
 	"scripts": {
 		"build": "vite build",

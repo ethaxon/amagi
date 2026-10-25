@@ -14,7 +14,9 @@ just setup
 just dev-deps
 ```
 
-本地 API 默认使用 `dev/amagi.config.local.toml`。使用本地 Dex 演示账号 `amagi/amagi` 登录 Dashboard；首次同步前请先创建普通库。
+本地 API 默认使用 `dev/amagi.config.local.toml`，启动时会对空库应用初始迁移。使用本地 Dex 演示账号 `amagi/amagi` 登录 Dashboard，首次同步前请先创建普通库。
+
+Chrome 扩展开发命令首次运行时会下载 Playwright 管理的 Chrome for Testing，WXT 会将解压扩展加载到独立的持久化开发 profile（`apps/extension-web/.wxt/chrome-for-testing-data`）。
 
 常用循环：
 
@@ -47,6 +49,19 @@ mise exec --command "just lint"
 ```
 
 不要仅因为 agent shell 没加载用户 shell 初始化，就把 `mise exec` 写进项目 recipe。
+
+## 构建部署镜像
+
+GitHub Actions 在原生 Linux amd64 和 arm64 runner 上分别编译 API 和迁移程序，并在一个 runner 上构建两种架构共用的 Dashboard 静态文件。Cargo、pnpm store 和 BuildKit 层使用独立缓存。`docker/runtime.Dockerfile` 将编译产物装入运行时镜像。推送到 main 会构建并填充缓存，推送 `v<版本>` 标签会发布对应版本的两个多架构 GHCR 镜像。
+
+缺少本地工具链或排查容器内编译问题时，使用 `docker/build.Dockerfile`，以仓库根目录作为构建上下文。
+
+```sh
+docker build -f docker/build.Dockerfile --target api-server -t ghcr.io/ethaxon/amagi-api-server:0.1.0 .
+docker build -f docker/build.Dockerfile --target dashboard-web -t ghcr.io/ethaxon/amagi-dashboard-web:0.1.0 .
+```
+
+使用自定义镜像标签时，在部署目录的 `.env` 中设置 `AMAGI_API_IMAGE` 和 `AMAGI_DASHBOARD_IMAGE`。
 
 ## 编辑文档
 

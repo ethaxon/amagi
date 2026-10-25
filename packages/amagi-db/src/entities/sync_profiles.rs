@@ -8,6 +8,7 @@ pub struct Model {
     pub user_id: Uuid,
     pub name: String,
     pub mode: String,
+    pub schedule_interval_minutes: Option<i32>,
     pub default_direction: String,
     pub conflict_policy: String,
     pub enabled: bool,

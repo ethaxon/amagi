@@ -13,12 +13,12 @@ impl StartedDex {
     }
 }
 
-pub fn auth_browser_client() -> reqwest::Client {
+pub fn auth_peer() -> reqwest::Client {
     reqwest::Client::builder()
         .cookie_store(true)
         .redirect(Policy::none())
         .build()
-        .expect("auth browser client builds")
+        .expect("auth sync peer builds")
 }
 
 pub async fn start_dex_with_private_client(

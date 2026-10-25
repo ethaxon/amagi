@@ -1,0 +1,51 @@
+name: amagi-prod
+
+services:
+  postgres:
+    image: postgres:19-alpine
+    environment:
+      POSTGRES_DB: amagi
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the deployment .env}
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    restart: unless-stopped
+
+  api-server:
+    image: ${AMAGI_API_IMAGE:-ghcr.io/ethaxon/amagi-api-server:0.1.0}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: [--config, /etc/amagi/amagi.config.toml]
+    environment:
+      AMAGI_DATABASE__URL: postgres://amagi@postgres:5432/amagi
+      AMAGI_DATABASE__PASSWORD: ${AMAGI_DATABASE_PASSWORD:?Set AMAGI_DATABASE_PASSWORD in the deployment .env}
+      AMAGI_DATABASE__AUTO_MIGRATE: ${AMAGI_DATABASE__AUTO_MIGRATE:-true}
+      AMAGI_DATABASE__MIGRATION_URL: postgres://postgres@postgres:5432/amagi
+      AMAGI_DATABASE__MIGRATION_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the deployment .env}
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, --show-error, http://127.0.0.1:8080/api/readyz]
+    ports:
+      - 127.0.0.1:${AMAGI_API_PORT:-8080}:8080
+    volumes:
+      - type: bind
+        source: ${AMAGI_CONFIG_PATH:-./amagi.config.toml}
+        target: /etc/amagi/amagi.config.toml
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+
+  dashboard-web:
+    image: ${AMAGI_DASHBOARD_IMAGE:-ghcr.io/ethaxon/amagi-dashboard-web:0.1.0}
+    ports:
+      - 127.0.0.1:${AMAGI_DASHBOARD_PORT:-8081}:80
+    restart: unless-stopped
+
+volumes:
+  postgres_data:

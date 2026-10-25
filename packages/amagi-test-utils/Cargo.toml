@@ -1,9 +1,10 @@
 [package]
 name = "amagi-test-utils"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 edition = "2024"
 
 [dependencies]
+amagi-db-migration = { workspace = true }
 reqwest = { workspace = true }
 testcontainers = { workspace = true }
 testcontainers-modules = { workspace = true, features = ["dex", "postgres"] }

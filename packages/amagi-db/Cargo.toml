@@ -1,13 +1,13 @@
 [package]
 name = "amagi-db"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 edition = "2024"
 
 [dependencies]
+chrono = { workspace = true }
 amagi-config = { workspace = true }
 amagi-db-migration = { workspace = true }
 sea-orm = { workspace = true }
-sea-orm-migration = { workspace = true }
 serde = { workspace = true }
 snafu = { workspace = true }
 uuid = { workspace = true }

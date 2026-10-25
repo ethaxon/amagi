@@ -16,7 +16,7 @@ API see `004-API.md`.
 
 All core state resides in PostgreSQL in the first stage:
 
-- Users and devices
+- Users and spokes
 - Libraries and nodes
 - Revisions
 - Policies
@@ -44,51 +44,45 @@ While using `node_revisions` to record event history.
 Sync, search, path matching, and target matching all depend on indexes.
 Do not wait for performance issues before adding an index strategy.
 
-### 2.5 Current Migration Implementation Status
+### 2.5 Migration Implementation Conventions
 
-Migration implementation baseline:
+1. Use SeaORM entities and ActiveModels for ordinary CRUD. Build joins, atomic updates with `RETURNING`, and test fixtures with entity columns or shared `DeriveIden` definitions. Pass runtime values as bind parameters.
+2. Use `SchemaManager` with SeaQuery table, foreign key and index builders for migrations. Express defaults, check constraints, GIN index expressions and RLS predicates with the AST. PostgreSQL functions and operators can be nodes within those expressions.
+3. Reserve `execute_unprepared` for PostgreSQL commands without a practical builder, such as role grants, RLS policy DDL and PL/pgSQL triggers. Render variable identifiers with `PostgresQueryBuilder::prepare_iden` and predicates with `prepare_expr`. If a utility command requires a literal, use the PostgreSQL value renderer. Keep complex recursive queries that require PostgreSQL-specific syntax localized, document the reason, and bind their input values.
 
-- Uses SeaORM / `sea-orm-migration` 2.0.0-rc.x series.
-- Prefer the high-level `sea-orm-migration` migration API.
-- SeaQuery serves as the expression layer and predicate / expression builder under the migration API; do not bypass the migration API to stack raw SeaQuery or raw SQL as the primary implementation.
-- PostgreSQL-specific DDL that cannot be directly expressed via SeaQuery / sea-orm-migration may use raw SQL, but must be converged into small helpers, with identifiers or predicates rendered via `DeriveIden` / SeaQuery as input.
-- Table names, column names, indexes, foreign keys, and tests should reuse shared `#[derive(DeriveIden)]` definitions, e.g., `defs.rs`.
-- UUIDv7 PKs, JSONB defaults, array defaults, index construction, RLS policy generation, and other cross-migration reusable logic should be placed in shared helper modules such as `schema.rs`, `helpers.rs`, `rls.rs`, and should not remain copied in individual migration files.
-- The migration crate should maintain both lib + bin dual purpose: external CLI can execute `up` / `down`, `packages/amagi-db` consumes the `Migrator` through configuration for controlled `auto_migrate`; `apps/api-server` does not directly depend on the migration crate.
+`amagi-db-migration` provides a migration library API and the `up` and `down` commands. The API runs the same migrations at startup in Compose and development. With a password for the managed application login, the initial migration creates and grants the restricted login. RLS integration tests use the same migration.
 
-In the current implementation, `schema.rs` handles UUIDv7 PK, JSONB / array default, and index helpers; `rls.rs` handles SeaQuery builder for owner predicates, predicate rendering, and PostgreSQL RLS DDL shell. The first migration only keeps core table structures and policy combinations, and no longer embeds general-purpose helpers.
+`schema.rs` provides helpers for UUIDv7 primary keys, JSONB and array defaults, and indexes. `rls.rs` builds owner predicates with SeaQuery and renders PostgreSQL RLS policies.
 
-The first migration `m20260504_000001_create_core_tables` targets the core tables in sections 3-8 of this document, including `users`, `auth_users`, `oidc_account_bindings`, `devices`, `browser_clients`, `libraries`, `bookmark_nodes`, `bookmark_meta`, `library_heads`, `node_revisions`, `sync_cursors`, `node_client_mappings`, `sync_previews`, `html_import_previews`, `sync_conflicts`, `sync_profiles`, `sync_profile_targets`, `sync_profile_rules`, `vault_unlock_sessions`, `audit_events`.
+The initial migration `m20261201_000001_initial_schema` creates the schema in sections 3–8, including favicon assets, Passkey credentials, and Vault TOTP and recovery codes.
 
 The following subsequent objects are not established in this round:
 
-- `webauthn_credentials`
 - `vault_keys`
 - closure table / materialized path acceleration structures
 - archive assets / `node_assets`
-- FTS generated columns and FTS GIN index
 - team sharing / ACL tables
 
 Current database lifecycle behavior:
 
 - When the API server starts, it calls `amagi_db::DatabaseService::initialize()` which reads the typed `DatabaseConfig`.
-- When `database.url` is not configured, the service starts in no-db mode; `/healthz` returns `database.state=not_configured`, `/readyz` returns `503`.
-- When `database.url` is configured, a SeaORM `DatabaseConnection` is established at startup.
-- When `database.auto_migrate=true`, `amagi-db` executes `up` through the migration crate library `Migrator`, without shelling out to an external binary.
+- When `database.url` is not configured, the service starts in no-db mode; `/api/healthz` returns `database.state=not_configured`, `/api/readyz` returns `503`.
+- `database.url` specifies the application connection. `database.password` can supply the password separately. Pool parameters are configurable via `database.max_connections` (default `20`), `database.min_connections` (default `2`), `database.acquire_timeout_seconds` (default `10`), `database.idle_timeout_seconds` (default `300`), and `database.max_lifetime_seconds` (default `1800`); application connections disable `sqlx_logging` by default to avoid per-statement SQL logging at `INFO` level.
+- With `database.auto_migrate=true`, `amagi-db` applies pending migrations through `amagi-db-migration`. When `database.migration_url` is set, startup applies migrations with that connection and its optional `database.migration_password` before opening the application connection. In this mode, Compose uses the `amagi` login and passes `database.password` to the initial migration. A development setup with only `database.url` uses that connection to migrate.
 - Auto-migrate or connection failures do not include the database URL in error messages; the API server only exposes sanitized states like `connection_failed`, `migration_failed`.
-- Readiness checks execute a ping and check whether `public.users` exists, to verify that the first core migration has been applied.
+- Readiness checks ping PostgreSQL and verify that `public.users` and `public.webauthn_credentials` exist.
 
 Configuration loading, environment variable mapping, and bool-like parsing rules follow `009-REPOSITORY-AND-DELIVERY.md`. Database URLs and OIDC client secrets are secrets and must not be output in plaintext via `Debug`, diagnostic logs, or error messages.
 
 ### 2.6 ID Generation Strategy
 
-PostgreSQL 18 provides native `uuidv7()`. Server-generated stable entity IDs should use `uuid primary key default uuidv7()` to avoid future large-scale primary key default migrations and improve btree index locality.
+PostgreSQL 19 provides native `uuidv7()`. Server-generated stable entity IDs should use `uuid primary key default uuidv7()` to avoid future large-scale primary key default migrations and improve btree index locality.
 
 The following fields do not generate new IDs and therefore should not have `uuidv7()` defaults:
 
 - Shared primary keys / foreign key mirrors, e.g., `bookmark_meta.node_id`, `library_heads.library_id`
-- Composite primary key members, e.g., `sync_cursors.browser_client_id`, `sync_cursors.library_id`
-- Pure reference fields, e.g., `device_id`, `library_id`, `user_id`
+- Composite primary key members, e.g., `sync_cursors.peer_id`, `sync_cursors.library_id`
+- Pure reference fields, e.g., `spoke_id`, `library_id`, `user_id`
 
 ### 2.7 Row-Level Security Baseline
 
@@ -107,12 +101,10 @@ Current transaction context helpers are located in `packages/amagi-db/src/rls.rs
 - `CurrentUserId` uses typed `Uuid`, does not accept empty strings or non-UUID values.
 - `set_current_user_id()` calls `set_config('amagi.current_user_id', ..., true)` within `DatabaseTransaction`, using transaction-local semantics.
 - `AuthLookupIdentity` / `set_auth_lookup_identity()` sets `amagi.auth_oidc_source`, `amagi.auth_oidc_subject`, and optional `amagi.auth_oidc_identity_key` before principal resolution, for select-only lookup policies on `oidc_account_bindings`.
-- The auth binding repository's normal CRUD executes through SeaORM Entity / ActiveModel; raw SQL is retained only in `set_config/current_setting` helpers, `SELECT 1` ping, `to_regclass(...)` readiness check, and migration / policy DDL boundaries that ORM cannot directly handle.
+- Application queries and migration policies share the setting names and SeaQuery expressions in `amagi-db-migration/src/session.rs`.
 - Helpers are only the database-side isolation contract; repository/query must still explicitly include owner filters.
 
-RLS covers at minimum the owner-scoped core tables: `users`, `auth_users`, `oidc_account_bindings`, `devices`, `browser_clients`, `libraries`, `bookmark_nodes`, `bookmark_meta`, `library_heads`, `node_revisions`, `sync_cursors`, `node_client_mappings`, `sync_previews`, `html_import_previews`, `sync_conflicts`, `sync_profiles`, `sync_profile_targets`, `sync_profile_rules`, `vault_unlock_sessions`, `audit_events`.
-
-RLS policy predicates should ideally be generated using SeaQuery query / expression builders, such as owner column comparison, `EXISTS` subqueries, and join owner derivation. `ALTER TABLE ... ENABLE ROW LEVEL SECURITY`, `FORCE ROW LEVEL SECURITY`, `CREATE POLICY` and similar PostgreSQL policy DDL, if raw SQL is necessary, should keep only the minimal DDL shell and avoid writing predicates as fragile string concatenation.
+RLS covers at minimum the owner-scoped core tables: `users`, `auth_users`, `oidc_account_bindings`, `spokes`, `sync_peers`, `libraries`, `bookmark_nodes`, `bookmark_meta`, `library_heads`, `node_revisions`, `sync_cursors`, `peer_node_mappings`, `sync_peer_bindings`, `sync_binding_observations`, `sync_merge_plans`, `sync_conflicts`, `sync_profiles`, `sync_profile_targets`, `sync_profile_rules`, `vault_unlock_sessions`, `webauthn_credentials`, `vault_totp_credentials`, `vault_recovery_codes`, `audit_events`, `favicon_assets`.
 
 Build owner predicates and nested `EXISTS` expressions with SeaQuery; `rls.rs` owns the PostgreSQL policy DDL. On real PostgreSQL, verify that **each owner-scoped table** has its policy and both `relrowsecurity` and `relforcerowsecurity` enabled. New tables must meet that condition; a policy count alone is insufficient.
 
@@ -192,46 +184,13 @@ Notes:
 - The repository lookup path currently matches a unique binding by `(oidc_source, oidc_identity_key)`; structured lookup capability by `(oidc_source, oidc_subject)` is also retained for subsequent OAuth resource server principal resolution
 - Initial lookup uses an independent auth lookup session contract; after binding is established, restore owner-scoped `amagi.current_user_id`
 
-### 3.4 `devices`
+### 3.4 `spokes`
 
-Recommended fields:
+Each installation is unique by `(user_id, client_app, installation_id)`. The spoke records its environment, display name, optional alias and last activity.
 
-- `id uuid primary key default uuidv7()`
-- `user_id uuid not null references users(id)`
-- `device_name text not null`
-- `device_type text not null`
-- `platform text not null`
-- `trust_level text not null`
-- `last_seen_at timestamptz null`
-- `created_at timestamptz not null`
-- `updated_at timestamptz not null`
+### 3.5 `sync_peers`
 
-Index recommendations:
-
-- index on `(user_id, platform)`
-- index on `(user_id, device_type)`
-
-### 3.5 `browser_clients`
-
-Recommended fields:
-
-- `id uuid primary key default uuidv7()`
-- `device_id uuid not null references devices(id)`
-- `browser_family text not null`
-- `browser_profile_name text null`
-- `extension_instance_id text not null`
-- `capabilities_json jsonb not null default '{}'::jsonb`
-- `last_seen_at timestamptz null`
-- `created_at timestamptz not null`
-- `updated_at timestamptz not null`
-
-Constraint recommendations:
-
-- unique `(device_id, extension_instance_id)`
-
-Index recommendations:
-
-- index on `(device_id, browser_family)`
+Each peer has an independent primary key and `owner_user_id`. The nullable `spoke_id` and `local_store_key` uniquely identify a bound store. Last-observed browser family, host profile and capabilities describe registration-time environment. History and audit records freeze the browser family at write time. File-only peers have null spoke and store key. Declared browser, profile label, device label and notes are independent of registration observations. An optional `custom_name` overrides the derived name. Detachment freezes `last_known_name`. RLS checks the peer owner directly. Preview and audit writes store a `resolved_name_snapshot` in their transaction.
 
 ---
 
@@ -311,6 +270,16 @@ Index recommendations:
 - gin index on `tags`
 - index on `starred`
 
+A metadata patch updates only provided fields and creates the row if it is missing. The same transaction updates the node timestamp, advances the library head, and records the `node.meta.update` revision and `bookmark.meta.update` audit event.
+
+### 4.4 `favicon_assets`
+
+The PostgreSQL cache stores validated raster icons. Its fields are `id uuid primary key default uuidv7()`, `owner_user_id uuid not null references users(id) on delete cascade`, `sha256 text` (64 lowercase hex characters), `content_type text`, `byte_size integer`, `bytes bytea`, and `created_at` / `updated_at` (both `timestamptz`, defaulting to the current time). The byte count must match the payload and fall within 1–262,144. The MIME allowlist is `image/png`, `image/x-icon`, `image/vnd.microsoft.icon`, `image/webp`, `image/gif`, and `image/jpeg`.
+
+`uq_favicon_assets_owner_sha256` deduplicates identical bytes within one owner. `favicon_assets_owner_isolation` uses the transaction owner, with RLS enabled and forced. The nullable `bookmark_meta.favicon_asset_id` is an application-managed reference. Assets can be shared across an owner's libraries and survive a library deletion.
+
+A successful enrichment commits the asset, metadata, `node.meta.update` revision, library head and `bookmark.meta.enriched` audit event together. External requests run before the write transaction, which rechecks the live node and URL before saving.
+
 ---
 
 ## 5. Versioning and Sync
@@ -341,20 +310,6 @@ Constraint recommendations:
 
 - unique `(library_id, logical_clock)`
 
-### 5.3 Persistence contract
-
-`packages/amagi-db/src/entities/` has currently completed SeaORM entity / ActiveModel for content and revision tables:
-
-- `libraries`
-- `bookmark_nodes`
-- `bookmark_meta`
-- `library_heads`
-- `node_revisions`
-
-The normal CRUD in `packages/amagi-bookmarks` uses these Entity / ActiveModel / query builders. The current sole raw SQL boundary in the bookmark domain is `next_library_clock(...)` within the repository, used for atomically executing `UPDATE library_heads ... RETURNING current_revision_clock` in a single transaction; this helper does not spread to service or API route layers.
-
-Each owner-scoped bookmark service method calls `set_current_user_id(...)` within the transaction to set `amagi.current_user_id`. The service layer still explicitly checks visibility by owner / library; PostgreSQL RLS policy serves as the database-level safety net.
-
 Index recommendations:
 
 - index on `(library_id, logical_clock)`
@@ -364,28 +319,31 @@ Index recommendations:
 Notes:
 
 - `payload_json` expresses incremental information such as update/move/delete
-- An outbox table can be introduced later, but the first stage can use `node_revisions` directly as the feed source
+- Library revision queries read `node_revisions` directly. Sync previews consume the current subtrees.
+
+Persistence contract:
+
+`packages/amagi-db/src/entities/` provides SeaORM Entity / ActiveModel definitions for content and revision tables (`libraries`, `bookmark_nodes`, `bookmark_meta`, `favicon_assets`, `library_heads`, `node_revisions`). The bookmark repository advances the revision clock with a single SeaQuery `UPDATE … RETURNING`. Each owner-scoped bookmark service method calls `set_current_user_id(...)` inside the transaction, with PostgreSQL RLS serving as the database-level safety net.
 
 ### 5.3 `sync_cursors`
 
 Recommended fields:
 
-- `browser_client_id uuid not null references browser_clients(id)`
+- `peer_id uuid not null references sync_peers(id)`
 - `library_id uuid not null references libraries(id)`
 - `last_applied_clock bigint not null`
-- `last_ack_rev_id uuid null`
 - `last_sync_at timestamptz null`
 - `updated_at timestamptz not null`
 
 Primary key recommendation:
 
-- primary key `(browser_client_id, library_id)`
+- primary key `(peer_id, library_id)`
 
-### 5.4 `node_client_mappings`
+### 5.4 `peer_node_mappings`
 
 Recommended fields:
 
-- `browser_client_id uuid not null references browser_clients(id)`
+- `peer_id uuid not null references sync_peers(id)`
 - `server_node_id uuid not null references bookmark_nodes(id)`
 - `client_external_id text not null`
 - `last_seen_hash text null`
@@ -393,88 +351,27 @@ Recommended fields:
 
 Primary key recommendation:
 
-- primary key `(browser_client_id, server_node_id)`
+- primary key `(peer_id, server_node_id)`
 
 Additional unique constraint recommendation:
 
-- unique `(browser_client_id, client_external_id)`
+- unique `(peer_id, client_external_id)`
 
 Notes:
 
 - This table is critical
 - Local node ids must not be used as substitutes for server node ids
 
-### 5.5 `sync_previews`
+### 5.5 Peer tree outputs
 
+One-time peers carry the `transient` flag and stay outside the reusable peer list. Every format uses `sync_merge_plans` for preview, decisions and committed outputs.
 
-Fields:
-
-- `id uuid primary key default uuidv7()`
-- `user_id uuid not null references users(id)`
-- `browser_client_id uuid not null references browser_clients(id)`
-- `library_id uuid not null references libraries(id)`
-- `base_clock bigint not null`
-- `to_clock bigint not null`
-- `status text not null`
-- `request_hash text not null`
-- `summary_json jsonb not null default '{}'::jsonb`
-- `server_ops_json jsonb not null default '[]'::jsonb`
-- `accepted_local_mutations_json jsonb not null default '[]'::jsonb`
-- `conflicts_json jsonb not null default '[]'::jsonb`
-- `expires_at timestamptz not null`
-- `created_at timestamptz not null`
-- `updated_at timestamptz not null`
-- `applied_at timestamptz null`
-
-Constraints and indexes:
-
-- `status in ('pending', 'applied', 'expired', 'conflicted')`
-- index on `(user_id, created_at desc)`
-- index on `(browser_client_id, library_id, status)`
-- owner-scoped RLS: `user_id = current_user_id`
-- `updated_at` is maintained by a shared PostgreSQL auto-update trigger
-
-Notes:
-
-- The preview record is the sole input source for apply.
-- `summary_json` also embeds the `applyResult` needed for idempotent replay after a successful apply.
-- Preview default validity is 10 minutes; apply returns `preview_expired` after expiry.
-
-### 5.6 `html_import_previews`
-
-Two-phase state table for HTML bookmark imports. Preview only parses Netscape HTML and persists the plan; apply must consume that preview and verify owner, library, base head clock, expiry, and `confirm=true` before writing `bookmark_nodes` / `node_revisions`.
-
-Fields:
-
-- `id uuid primary key default uuidv7()`
-- `owner_user_id uuid not null references users(id)`
-- `library_id uuid not null references libraries(id)`
-- `target_parent_id uuid not null references bookmark_nodes(id)`
-- `mode text not null`
-- `status text not null`
-- `base_head_clock bigint not null`
-- `summary_json jsonb not null default '{}'::jsonb`
-- `payload_json jsonb not null default '{}'::jsonb`
-- `expires_at timestamptz not null`
-- `created_at timestamptz not null`
-- `updated_at timestamptz not null`
-- `applied_at timestamptz null`
-
-Constraints and indexes:
-
-- `mode in ('merge_import', 'overwrite_import')`
-- `status in ('pending', 'applied', 'expired')`
-- index on `(owner_user_id, created_at desc)`
-- index on `(library_id, status, expires_at)`
-- owner-scoped RLS: `owner_user_id = current_user_id`
-- `updated_at` is maintained by a shared PostgreSQL auto-update trigger
-
-### 5.7 `sync_conflicts`
+### 5.6 `sync_conflicts`
 
 Recommended fields:
 
 - `id uuid primary key default uuidv7()`
-- `browser_client_id uuid not null references browser_clients(id)`
+- `peer_id uuid not null references sync_peers(id)`
 - `library_id uuid not null references libraries(id)`
 - `conflict_type text not null`
 - `state text not null`
@@ -486,8 +383,26 @@ Recommended fields:
 
 Index recommendations:
 
-- index on `(browser_client_id, state)`
+- index on `(peer_id, state)`
 - index on `(library_id, state)`
+
+When execution is requested, `details_json.executedAction` stores the result alongside the resolution in the same transaction as its side effects and the `sync.conflict.resolved` audit event.
+
+### 5.7 `sync_peer_bindings`
+
+Stores the owner, sync peer, library, optional profile, cloud subtree root, native anchor ID, kind and title, direction, enabled flag, and timestamps. A unique index on `(peer_id, local_anchor_external_id)` supports binding upserts. An index on `(owner_user_id, peer_id, library_id)` supports owner-scoped listing. Removing the profile clears the optional reference.
+
+### 5.8 `sync_binding_observations`
+
+The primary key `binding_id` also references the binding. The row stores `owner_user_id`, `base_clock`, paired node state in `nodes_json`, and `updated_at`. Ack replaces this snapshot in the same transaction that reconciles mappings and advances the cursor.
+
+### 5.9 `sync_merge_plans`
+
+Stores the owner, binding, client, library, profile, direction, base and remote clocks, status, expiry, and timestamps. `inputs_json`, `resolutions_json`, and `plan_json` store the input trees, decisions, and computed result. `apply_result_json` caches apply and ack results. The first successful apply sets nullable `applied_at`. Deleting a binding cascades to its plans and snapshot.
+
+Indexes cover `(owner_user_id, binding_id, created_at DESC)`, `(owner_user_id, status, expires_at)`, and `(owner_user_id, created_at DESC)` for plan lookup and sync preview history.
+
+The initial migration creates bindings, snapshots, and plans with `updated_at` triggers and forced owner RLS. Policies check the transaction's current owner and related resource ownership. The binding policy also constrains the remote root to its library.
 
 ---
 
@@ -501,6 +416,7 @@ Recommended fields:
 - `user_id uuid not null references users(id)`
 - `name text not null`
 - `mode text not null`
+- `schedule_interval_minutes integer null`
 - `default_direction text not null`
 - `conflict_policy text not null`
 - `enabled boolean not null default true`
@@ -510,6 +426,7 @@ Recommended fields:
 Constraint recommendations:
 
 - `mode in ('manual', 'scheduled', 'auto')`
+- `ck_sync_profiles_schedule_interval` accepts `NULL` and intervals from 5 through 1440 minutes. The API stores `NULL` for manual profiles and defaults new scheduled profiles to 30 minutes. Existing rows start with `NULL` when the migration is applied.
 
 ### 6.2 `sync_profile_targets`
 
@@ -518,10 +435,10 @@ Recommended fields:
 - `id uuid primary key default uuidv7()`
 - `profile_id uuid not null references sync_profiles(id)`
 - `platform text null`
-- `device_type text null`
-- `device_id uuid null references devices(id)`
+- `spoke_type text null`
+- `spoke_id uuid null references spokes(id)`
 - `browser_family text null`
-- `browser_client_id uuid null references browser_clients(id)`
+- `peer_id uuid null references sync_peers(id)`
 - `created_at timestamptz not null`
 
 Notes:
@@ -557,39 +474,45 @@ Index recommendations:
 
 ### 7.1 `vault_unlock_sessions`
 
-Recommended fields:
+Sessions bind `user_id` to `library_id`. The `vault_unlock_sessions_owner_isolation` policy checks both user and library ownership. Access requires `revoked_at IS NULL AND expires_at > statement_timestamp()`. The lookup index uses `(user_id, library_id, expires_at)`.
 
-- `id uuid primary key default uuidv7()`
-- `user_id uuid not null references users(id)`
-- `library_id uuid not null references libraries(id)`
-- `auth_context_json jsonb not null`
-- `acr text null`
-- `amr text[] not null default '{}'`
-- `expires_at timestamptz not null`
-- `created_at timestamptz not null`
-- `revoked_at timestamptz null`
-
-Index recommendations:
-
-- index on `(user_id, library_id, expires_at)`
-- partial index on active sessions if needed
+A WebAuthn unlock records `auth_context_json.authMethod = "webauthn"`, `acr = "phr"`, `amr = ["hwk", "user"]`; a TOTP unlock records `authMethod = "totp"`, `acr = "aal2"`, `amr = ["otp"]`; and a recovery-code unlock records `authMethod = "recovery_code"`, `acr = "aal2"`, `amr = ["recovery"]`, along with creation and expiration timestamps. Locking sets `revoked_at` on every active session for the user and library.
 
 ### 7.2 `webauthn_credentials`
 
-If WebAuthn is directly integrated in the first stage, create:
+- `id uuid primary key default uuidv7()` and `user_id uuid not null references users(id) on delete cascade`
+- `credential_id bytea not null unique` across all users and `public_key bytea not null` for the DER public key
+- `passkey_json jsonb not null` for the serialized Passkey used to verify assertions, and `sign_count bigint not null default 0`
+- `transports text[] not null default '{}'`, `aaguid uuid null`, and `nickname text null`
+- `rp_id text null` and `origin text null` store the RP ID and origin bound at registration. Reads use the configured `vault.webauthn.rp_id` and `vault.webauthn.rp_origin` for `NULL` values.
+- `created_at timestamptz not null` and `updated_at timestamptz not null`. The update trigger refreshes `updated_at`.
 
-- `id uuid primary key default uuidv7()`
-- `user_id uuid not null references users(id)`
-- `credential_id bytea not null unique`
-- `public_key bytea not null`
-- `sign_count bigint not null`
-- `transports text[] not null default '{}'`
-- `aaguid uuid null`
-- `nickname text null`
-- `created_at timestamptz not null`
-- `updated_at timestamptz not null`
+`webauthn_credentials_owner_isolation` forces RLS by `user_id`. The `(user_id, created_at)` index supports listing a user's credentials, and `(user_id, rp_id)` supports filtering credentials usable for the active RP ID.
 
-### 7.3 Optional `vault_keys`
+### 7.3 `vault_totp_credentials`
+
+Stores at most one active RFC 6238 TOTP credential per user:
+
+- `user_id uuid primary key references users(id) on delete cascade`
+- `secret_bytes bytea not null` for the 20-byte random secret
+- `algorithm text not null default 'SHA1'`, `digits smallint not null default 6`, and `period_seconds smallint not null default 30`
+- `last_used_step bigint null` recording the latest accepted time step to block same-window replay
+- `failed_attempts smallint not null default 0` and `locked_until timestamptz null` for consecutive-failure rate limiting
+- `created_at timestamptz not null`, `updated_at timestamptz not null`, and `last_used_at timestamptz null`
+
+`vault_totp_credentials_owner_isolation` forces RLS by `user_id`, and the update trigger refreshes `updated_at`.
+
+### 7.4 `vault_recovery_codes`
+
+Stores salted hashes of single-use recovery codes paired with a user's TOTP credential:
+
+- `id uuid primary key default uuidv7()` and `user_id uuid not null references users(id) on delete cascade`
+- `code_salt bytea not null` (independent 16-byte random salt per row) and `code_hash bytea not null` (`SHA-256(salt || normalized_code)`; plaintext codes are never persisted)
+- `used_at timestamptz null` stamped on single-use consumption, and `created_at timestamptz not null`
+
+`vault_recovery_codes_owner_isolation` forces RLS by `user_id`, and `(user_id, used_at)` indexes remaining unused codes.
+
+### 7.5 Optional `vault_keys`
 
 Only needed when entering the content encryption phase:
 
@@ -611,8 +534,8 @@ Recommended fields:
 
 - `id uuid primary key default uuidv7()`
 - `user_id uuid null references users(id)`
-- `device_id uuid null references devices(id)`
-- `browser_client_id uuid null references browser_clients(id)`
+- `spoke_id uuid null references spokes(id)`
+- `peer_id uuid null references sync_peers(id)`
 - `library_id uuid null references libraries(id)`
 - `event_type text not null`
 - `payload_json jsonb not null`
@@ -624,18 +547,20 @@ Index recommendations:
 - index on `(library_id, created_at desc)`
 - index on `(event_type, created_at desc)`
 
+The audit query reads events by `user_id` under owner RLS, ordered by `created_at DESC, id DESC`. Event payloads contain operational IDs and counts where applicable. Tokens, secrets, database URLs, and vault bookmark content are excluded.
+
 ---
 
 ## 9. Search and Archiving (First Stage Minimal)
 
 ### 9.1 PostgreSQL FTS
 
-In the first stage, full-text search support can be established on `bookmark_nodes.title`, `bookmark_meta.description`, and `bookmark_meta.page_title`.
+The initial migration creates two PostgreSQL GIN expression indexes. Dropping the bookmark tables during rollback removes both indexes.
 
-Optional approach:
+- `idx_bookmark_nodes_title_fts` on `to_tsvector('simple', coalesce(title, ''))`
+- `idx_bookmark_meta_text_fts` on `to_tsvector('simple', coalesce(description, '') || ' ' || coalesce(page_title, ''))`
 
-- Generate `tsvector` column
-- GIN index
+Bookmark search combines `simple` full-text predicates with case-insensitive substring matching. It derives paths by traversing live folders from the roots of the owner's normal libraries, which excludes descendants of deleted folders.
 
 ### 9.2 Archive Assets
 
@@ -648,41 +573,18 @@ But this is not a first-stage requirement.
 
 ---
 
-## 10. Migration Strategy Recommendations
+## 10. Migrations
 
-### 10.1 Create Core Tables First
+### 10.1 Initial Schema
 
-Recommended order for the first batch of migrations:
+`m20261201_000001_initial_schema` creates the current schema, including constraints, indexes, timestamp triggers and RLS policies. Its `down` drops the tables in reverse dependency order.
 
-1. users
-2. auth_users
-3. oidc_account_bindings
-4. devices
-5. browser_clients
-6. libraries
-7. bookmark_nodes
-8. bookmark_meta
-9. library_heads
-10. node_revisions
-11. sync_cursors
-12. node_client_mappings
-13. sync_previews
-14. html_import_previews
-15. sync_conflicts
-16. sync_profiles
-17. sync_profile_targets
-18. sync_profile_rules
-19. vault_unlock_sessions
-20. audit_events
-
-In the target implementation, the above tables are created by `packages/amagi-db-migration/src/m20260504_000001_create_core_tables.rs`'s `up`, and rolled back in reverse dependency order by `down`. Execution method:
+With `DATABASE_URL` set to a disposable PostgreSQL 19 database, run the migration CLI to verify both directions.
 
 ```sh
-DATABASE_URL=postgres://amagi:<redacted>@localhost:5432/amagi cargo run -p amagi-db-migration -- up
-DATABASE_URL=postgres://amagi:<redacted>@localhost:5432/amagi cargo run -p amagi-db-migration -- down
+cargo run -p amagi-db-migration -- up
+cargo run -p amagi-db-migration -- down
 ```
-
-Local verification must use the PostgreSQL 18-alpine development database provided by `just dev-deps` to actually execute `up` / `down`, and check key constraints, `uuidv7()` defaults, and RLS policy status.
 
 ### 10.2 Conservative Extension
 

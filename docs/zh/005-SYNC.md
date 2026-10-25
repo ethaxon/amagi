@@ -2,6 +2,8 @@
 
 ## 1. 本文档目的
 
+同步对端标识参与同步的对象。每次预览都读取完整的本地子树与当前云端投影。解绑或更换接入端，在同一事务中使旧计划失效并清除原生 ID 映射和当前绑定的已确认配对。对端 ID、云端进度和历史计划保留。下次预览从两侧当前内容重新匹配。
+
 本文档定义 amagi 的同步模型、同步协议、冲突处理、投影规则与实现建议。
 这是整个系统最关键的文档之一。
 
@@ -13,6 +15,10 @@
 - 浏览器适配：`006-BROWSER-ADAPTERS.md`
 
 ---
+
+### 以对端树生成计划
+
+选定或生成对端，解码当次输入，选择方向和子树。同步计划比较对端树与当前云端事实，生成预览并接收冲突裁决。确认后应用云端变更。适配器执行本地操作或序列化对端树。下载文件后，可以重新读取目标的有序树，核对写回结果。
 
 ## 2. 同步设计原则
 
@@ -31,19 +37,11 @@
 
 ### 2.3 手动同步优先
 
-默认工作流是：
+默认流程读取已绑定的浏览器子树快照，预览合并结果，裁决硬冲突，确认应用计划，并在浏览器操作成功后确认最终快照。
 
-1. scan local state
-2. generate mutations
-3. preview
-4. user confirm
-5. apply
-6. ack
+### 2.4 Revision、游标与合并基线
 
-### 2.4 revision + cursor 驱动
-
-服务端通过 revision feed 向目标下发增量。
-目标通过 cursor 表示已应用位置。
+Revision feed 提供云端变更。Cursor 记录客户端已确认的库时钟，每条绑定保存供三方合并使用的已确认基线。
 
 ### 2.5 conflict 是显式对象
 
@@ -59,10 +57,10 @@
 
 ### 3.2 Target
 
-一个具体 BrowserClient。
+一个具体 SyncPeer。
 它由以下因素描述：
 
-- device
+- spoke
 - platform
 - browser family
 - capabilities
@@ -80,8 +78,8 @@
 
 额外约束：
 
-- Dashboard 管理 API 保证每个 user 至少存在一个 enabled manual profile
-- sync session 中返回的 `selectedProfile` / `availableProfiles` 继续来自云端 profile 配置，而不是浏览器本地状态
+- 同步 profile API 保证每个 user 至少存在一个 enabled manual profile
+- 会话按云端配置选取 `selectedProfile`。保存预设时记录计划实际使用的 profile。
 
 ---
 
@@ -94,8 +92,7 @@
 
 ### 4.2 Scheduled
 
-按固定周期执行扫描与同步。
-适合桌面端，但当前只保留领域位点；UI/API 不允许创建该 mode。
+定时任务以 5–1440 分钟为间隔，默认 30 分钟。手动同步可调整范围并确认预览。将预览的绑定、profile、方向和跳过规则保存为预设后，后台按同一规则对当前两棵子树作临时预览。开启自动应用后，定时任务可提交无冲突且无需人工决策的计划，并通过同一写回流程确认结果。
 
 ### 4.3 Auto
 
@@ -130,17 +127,17 @@
 
 - target attributes
   - platform
-  - device_type
-  - device_id
+  - spoke_type
+  - spoke_id
   - browser_family
-  - browser_client_id
+  - peer_id
 - content attributes
   - library kind
   - folder id
   - folder path
   - tag
 
-dashboard 管理 API 中，JSON 字段使用 camelCase，例如 `matcherType` / `matcherValue`；但 matcher 的 canonical value 仍然使用：
+同步 profile API 中，JSON 字段使用 camelCase，例如 `matcherType` / `matcherValue`；但 matcher 的 canonical value 仍然使用：
 
 - `library_kind`
 - `folder_id`
@@ -153,255 +150,119 @@ dashboard 管理 API 中，JSON 字段使用 camelCase，例如 `matcherType` / 
 - `exclude`
 - `readonly`
 
-### 6.3 推荐评估方式
+### 6.3 评估方式
 
-1. 选择生效 profile
-2. 评估 target 是否命中 profile
-3. 对 library tree 自顶向下评估规则
-4. 生成当前 target 的可见 projection
-5. 在此 projection 上计算 delta / merge / apply
+未指定 profile 时，服务端匹配已启用的 manual 和 scheduled profile。单条 target 的所有非空字段必须匹配。UUID 精确比较，文本先去除首尾空白并按 ASCII 小写比较。匹配权重为 `peer_id` 100、`spoke_id` 40、`browser_family` 20、`platform` 10、`spoke_type` 5。一条 target 的权重相加，profile 取最高匹配权重。没有 target 的 profile 以 0 分匹配。高分优先，同分按 `created_at ASC, id ASC` 决定。没有任何匹配时使用默认 manual profile。
 
-### 6.4 默认行为建议
+普通库缺省为 `include`。库级投影只应用 `library_kind`。节点投影从根向下评估，包含 tombstone，以便解析删除和恢复 revision。规则按 `rule_order ASC, created_at ASC, id ASC` 执行，最后一条命中的规则决定动作。
 
-若 profile 已命中而无更细规则：
+- `library_kind` 匹配库类型。
+- `folder_id` 匹配节点自身或祖先的 UUID。
+- `folder_path` 匹配节点或祖先的目录路径，支持完整路径或以 `/` 分隔的前缀。根路径为空，文件夹标题去除首尾空白并转 ASCII 小写，再用 `/` 连接。书签和分隔符继承所在文件夹的路径。匹配值同样归一化，并去掉首尾 `/`。
+- `tag` 匹配当前节点的 `bookmark_meta.tags`。两侧去除首尾空白并按 ASCII 小写比较。
 
-- normal library 默认 include
-- vault library 默认 exclude
+Vault 始终排除，任何规则均不能覆盖。新建的默认 profile 使用 `include library_kind:normal` 和 `exclude library_kind:vault`。
 
-`ensure_default_profile()` 还会保证默认 profile 至少包含两条规则：
+同步 profile 模拟器复用相同的有序投影规则和标签来解释每个未删除节点，返回生效规则及匹配类型。可查询当前用户客户端选中的 profile。Vault 响应为空节点及零计数，且不读取节点标签。
 
-- include `library_kind:normal`
-- exclude `library_kind:vault`
+### 6.4 预览投影
+
+手动同步、扫描和自动同步共用预览计算。浏览器与文件输入都指定预期对端和云端根目录，避免绑定变化后写入错误范围。
+
+Preview 对齐浏览器快照与云端投影子树。方向和规则限制计划操作，包括节点及目标父节点的写入。计划以合并冲突呈现投影违规。
 
 ---
 
 ## 7. 同步数据模型
 
-### 7.1 服务端 revision event
+### 7.1 云端 revision 与 cursor
 
-每条 event 应至少包含：
+`node_revisions` 记录库的有序变更。`sync_cursors` 按对端和库记录已确认的时钟。这个数值只表示进度，无法证明对端当前内容与历史快照相同。
 
-- rev id
-- clock
-- op
-- node id
-- 相关 payload
+### 7.2 绑定与合并计划
 
-`op` 可能包括：
+`sync_peer_bindings` 将浏览器原生锚点与普通库中的文件夹配对。`sync_binding_observations` 为每条绑定保存上次确认的节点配对。`sync_merge_plans` 保存两侧快照、已确认基线、裁决、计算出的操作及 apply 和 ack 的结果。见[数据库结构](003-DATABASE.md#59-sync_merge_plans)。
 
-- create
-- update
-- move
-- delete
-- restore
+### 7.3 节点身份与映射
 
-服务端维护以下同步数据：
-
-- `POST /api/v1/sync/clients/register`
-- `POST /api/v1/sync/session/start`
-- `GET /api/v1/sync/feed`
-- `POST /api/v1/sync/preview`
-- `POST /api/v1/sync/apply`
-- `POST /api/v1/sync/cursors/ack`
-
-该 baseline 仍然是最小可用版本：
-
-- bearer principal 仍是唯一业务 API 认证基线
-- feed 直接读取 `node_revisions`
-- preview/apply 通过 `sync_previews` 持久化两阶段状态
-- apply 在单个事务内复用 `packages/amagi-bookmarks` 的 transaction-scoped mutation 边界
-- vault library 默认排除，不进入普通 sync feed
-- 本轮不实现完整 rule engine、自动后台 sync、复杂三方 merge 或 mapping rebuild API
-
-### 7.2 客户端 mutation
-
-客户端向服务端上报的本地变更，应包含：
-
-- client_mutation_id
-- base_clock
-- op
-- local node reference
-- node payload
-
-### 7.3 Mapping
-
-客户端必须维护：
-
-- server node id <-> client external id
-
-对于服务端下发的 create/restore，本地 apply 的 create op 必须同时携带 `serverNodeId`。adapter 在浏览器侧真正创建节点后，应返回新的 `clientExternalId`，由 orchestrator 在 ack cursor 前合并回 mapping。
-
-否则无法安全做 move/update/delete。
+`peer_node_mappings` 按浏览器客户端将云端 UUID 与原生 ID 关联。Apply 返回已知映射和云端创建节点的映射。适配器报告浏览器创建节点时分配的原生 ID，ack 根据最终快照协调映射。
 
 ---
 
 ## 8. 标准同步流程
 
-### 8.1 注册阶段
+### 8.1 注册与会话
 
-1. 扩展安装后注册 BrowserClient
-2. 服务端返回 client identity
-3. 匹配可用 sync profiles
+注册浏览器客户端并启动会话，获取选中的 profile 和可用普通库。选择已有绑定，或将浏览器锚点与云端文件夹配对。
 
-### 8.2 常规同步阶段
+### 8.2 对齐与应用
 
-1. 客户端读取本地树
-2. 以本地 cursor 的 `lastAppliedClock` 作为 `fromClock` 调用 feed，获取该 clock 之后的 server-side delta
-3. 生成本地变化摘要和 local mutations
-4. 以同一个本地已应用 clock 作为 `baseClock` 调用 preview，不能直接把 `feed.currentClock` 当作 preview 基线
-4. 服务端：
-  - 校验 browser client / owner / profile / library
-  - 拉取 server-side delta
-  - 评估基础 projection
-  - 接纳或拒绝 local mutations
-  - 生成 conflicts
-5. 用户查看 preview
-6. 用户确认 apply
-7. 服务端在单事务内写 bookmark mutation、revision 与 mapping
-8. 返回最终 local apply ops 与新 clock
-9. 客户端按 apply plan 分阶段应用本地操作，并合并服务端 apply 返回的 `createdMappings` 与本地 apply create 返回的 `createdMappings`
-10. 客户端 reload tree、保存 merged mappings 后 ack cursor
+1. 读取绑定的浏览器锚点下的后代快照，提交到 `POST /api/v1/sync/preview`。
+2. 查看已保存的计划，按需向 `POST /api/v1/sync/plans/{planId}/resolve` 提交单项、包裹层或批量裁决。
+3. 通过 `POST /api/v1/sync/plans/{planId}/apply` 确认待应用计划，服务端在书签事务中提交云端修改。
+4. 在浏览器执行返回的操作，读取最终子树快照。
+5. 将最终快照、浏览器创建节点的映射及返回的时钟提交到 `POST /api/v1/sync/plans/{planId}/ack`。
+
+两侧独立修改为相同内容、或恢复书签后原生 ID 改变时，操作数可能为零，仍需确认新的节点配对。只读扫描不保存计划。自动同步仅在没有待裁决项、且存在操作或需要更新已确认配对时保存本次比较结果并按该计划执行。回执成功后才更新已确认配对。见[同步 API](004-API.md#54-子树对齐与合并)。
 
 ---
 
-## 9. Preview / Apply 模型
+## 9. 子树对齐与应用
 
-### 9.1 为什么需要 preview
+绑定选择浏览器锚点和云端文件夹。每次 preview 比较本地子树与当前云端投影。首次成功 ack 并记录配对节点后，已确认的本地与云端状态作为增量比较基线。不同客户端即使绑定同一云端子树，也各自维护基线。
 
-原因：
+### 9.1 四轮匹配
 
-- 用户希望默认不自动同步
-- 需要让用户在覆盖前看到影响
-- 需要在冲突时阻止盲写
+1. 使用既有浏览器映射或基线配对作为锚点。节点类型不符或有充分证据表明原生 ID 已被回收时，放弃该配对。
+2. 比较内容与子树的 Merkle 指纹。子树内容相同且仅文件夹标题变化时，也可识别为同一目录。
+3. 对唯一归一化 URL 配对，用标题和目录路径区分重复 URL，并允许已对齐的后代书签为移动或改名的目录投票。查找未配对的外层目录或内层根，要求其覆盖至少 80% 的云端子树节点和直属根节点，且覆盖节点至少为两个。
+4. 使用 URL 结构、标题、已对齐父目录和共享后代为剩余候选打分，在候选连通分量内求一对一最大权匹配。模糊匹配分数最低为 0.65，低于 0.90 时一般作为推测展示，并受硬冲突及包裹根规则影响。
 
-### 9.2 Preview 输出
+根检测生成一项顶层建议，将适用的已对齐后代归入自动层。建议待处理时以内部目录参与合并，同时保留本地包裹结构。`reanchor_to_inner_root` 将内层目录保存为绑定锚点，`sync_wrapper_to_cloud` 在云端创建本地包裹结构，`flatten_wrapper_locally` 将内容移出后删除本地包裹。后两项要求相应同步方向可写。
 
-preview 至少应返回：
+### 9.2 三方合并与预览
 
-- server -> local ops 数量
-- local -> server accepted 数量
-- conflict 数量
-- 可读 summary
-- 明确的 conflict detail
-- 持久化 preview id 与过期时间
+适配器成功读取整个锚点后才声明快照完整，并报告本次创建分隔符的能力。读取不完整时拒绝生成计划。上次确认的节点如今在一侧缺失时，任何将缺失传播为删除的操作都需要裁决：恢复备份与主动删除可能产生相同的差异。原生 ID 被替换时按当前内容重新配对，旧字段值不能证明新配对的来源。
 
-### 9.3 Apply 语义
 
-apply 应以 preview 结果为基础，不应在客户端自行重算后偷偷改变行为。
-若 preview 过期，应要求重新 preview。
-同一个已 `applied` preview 必须可幂等回放，不得重复创建节点、revision 或 mapping。
+服务端按两端已确认的基线合并标题、URL 和父节点。单端修改可以传播，独立修改可以收敛。并发差异、删除对修改或移动，以及已删目录下新增子节点均为显式冲突。对两棵结果树执行孤儿节点和成环检查。写入受方向和 profile 规则约束。同级顺序在服务端使用 Base-62 分数索引，在浏览器使用位置索引。
 
-client baseline：
+- **自动消解（`auto_resolved`）** 包含无歧义修改和高置信度匹配。
+- **推测（`suggested`）** 展示低置信度匹配及证据，可接受或拆分为独立项。拆分文件夹也会重查后代。推测项与待处理的包裹根建议允许继续应用。
+- **硬冲突（`hard_conflict`）** 在解决前阻塞应用。预览展示基线、本地与云端值。每项列出可用裁决，投影允许时可自定义编辑。
 
-- `packages/amagi-app-core/src/infra/manual-sync` 提供 `runManualSync()`，顺序固定为 register -> session -> feed -> preview -> confirm -> apply -> local apply -> ack。
-- 若 preview 有 conflict，则保存 pending preview 并返回 `needs-user-resolution`，不会 apply、不会 ack。
-- 若用户未确认 apply，则保存 pending preview 并返回 `awaiting-confirmation`。
-- 若服务端 apply 成功但 local adapter apply 失败，则保存 pending recovery state，不 ack cursor。
-- 若本地 cursor 落后且本轮没有 local mutations，则仍应把 preview/apply 返回的 server ops 转成 local apply plan，adapter 成功应用后才能 ack cursor。
-- 若本地 cursor 落后且本轮还带 local mutations，服务端可返回 `stale_base_clock` conflict；客户端应保存 pending preview，不 apply、不 ack，等待先 pull/apply 新 server ops 后再重试 preview。
-- 对于 server-created local node，local apply create 必须返回 `createdMappings`，`runManualSync()` 合并后再 reload tree / ack cursor。
-- local apply plan 目前按 create -> update -> move -> delete 四阶段执行。
-- local apply plan 只处理 `node.*` revision；`library.create` 等非本地书签树操作用于 cursor/审计语义，不生成 browser bookmarks apply op。
-- client 解析 revision payload 时，字段来源以 `payload.node.*` 为主：`payload.node.nodeType`、`payload.node.parentId`、`payload.node.title`、`payload.node.url`、`payload.node.sortKey`；其中 `node.move` 的目标父节点优先取顶层 `payload.parentId`，其次才回退到 `payload.node.parentId`。
-- 若 start session 后没有任何 `projection=include` 的 normal library，manual sync client 必须返回稳定 domain error `manual_sync_no_included_library`，extension 渲染 Dashboard 创建 normal/demo library 的 CTA；`start_session`、preview、background sync 不得静默创建用户内容资源。
+魔棒可接受符合条件的推测，也可对未解决的硬冲突批量保留本地、云端或两者。仅标题策略处理没有 URL 或父节点竞争的并发标题差异。可用冲突类型筛选缩小批量范围。可重置全部裁决或指定项后重新选择。同一请求中的显式单项裁决优先于批量选择。服务端重算预览，全部硬冲突已解决时返回 `ready`。
 
-### 9.4 指定子树手动同步模式
+### 9.3 应用与确认
 
-子树传输面向普通库，不包含加密 vault。
+预览记录当前绑定下最近一次已应用计划的 ID 和确认状态。保存预览和首次应用时，服务端都要核对这两项。即使书签库时钟未推进，另一份计划的应用或确认也会使旧预览失效。重新预览可以接续已应用但尚未确认的计划。
 
-源与目标都必须显式选择，不允许隐式全树同步：
+Apply 检查确认、过期时间、绑定、策略和时钟，再原子提交云端操作，返回分阶段的浏览器操作及映射信息。浏览器先创建父节点，再更新与移动，删除时子节点先于父节点。浏览器成功应用后，ack 在同一事务中替换基线、协调映射并推进 cursor。浏览器不支持创建分隔符时可跳过并在 ack 中省略。本地应用失败后，可从缓存的 apply 结果继续，或提交最新浏览器快照重新预览。见[同步 API](004-API.md#54-子树对齐与合并)。
 
-- browser source：Firefox / Chrome 原生书签树中的 root、书签工具栏、移动设备书签或任意 folder subtree
-- amagi source：normal library 下的任意 folder subtree
-- HTML source：Netscape bookmark HTML 文件中的 root 或任意导入 subtree
-- browser target：Firefox / Chrome 原生书签树中的指定 parent folder
-- amagi target：normal library 下的指定 parent folder
-- HTML target：导出为 Netscape bookmark HTML 文件
+Ack 按浏览器序列化后的形式比较 HTTP(S) URL，包括浏览器为裸域名补上的斜杠。确认失败时，已完成的浏览器写入会保留；重试同一计划会复用已记录的原生 ID。
 
-手动操作模式：
+### 9.4 方向、范围与写入策略
 
-- `overwrite_import`：browser / HTML subtree 覆盖写入 amagi target。target 原有子树按 tombstone / revision 语义删除，再写入 source snapshot。
-- `merge_import`：browser / HTML subtree 合并写入 amagi target。保留 target 中未冲突内容，对同层级重复 bookmark 做去重。
-- `overwrite_export`：amagi subtree 覆盖写入 browser / HTML target。浏览器原 target 原有子树由 extension adapter 删除或替换。
-- `merge_export`：amagi subtree 合并写入 browser / HTML target。保留 target 中未冲突内容，对同层级重复 bookmark 做去重。
+绑定选定对端锚点及普通库子树。计划读取两侧有序树。推送、拉取和双向同步共用预览、冲突裁决与确认。单向操作可以保留目标独有条目，也可显式替换目标范围。按标题或相对路径排除的子树及其必要祖先受到保护。预览列出拟删除的条目，投影限制或冲突可能需要用户裁决。
 
-统一 selector / exclusion 字段：
-
-- amagi / HTML 侧使用 `libraryId`、`rootNodeId`、`targetParentId`。
-- 排除规则使用 `excludeNodeIds`、`excludePaths`、`excludeTitles`，path/title 比较前需要 trim + lowercase normalization。
-- 浏览器原生树字段预留为 `browserRootKind`、`browserFolderId`、`browserFolderPath`，由 adapter 负责把平台本地 root/folder 映射成稳定 selector。
-- 当前 HTML import 已落地两阶段 `preview -> apply`：preview 只解析和持久化计划，apply 必须消费 preview id、校验 owner/library/head clock/expiry/confirm 后再写 bookmark mutation。
-- Extension 原生浏览器树 MVP 复用 Netscape HTML 作为 browser 与 backend 之间的 transfer serialization：Browser -> amagi 先由 `packages/amagi-app-core/src/infra/webext` 读取 selected subtree，再由 `packages/amagi-app-core/src/infra/manual-sync` 序列化为 HTML 并调用 Dashboard HTML import preview/apply；Amagi -> browser 先调用 Dashboard HTML export，再在 extension 本地解析 HTML 并生成 browser-side preview/apply。
-
-同层级去重规则只承诺在 extension 原生树同步中执行：
-
-- bookmark 以 normalized URL 为主键，同 parent 下重复 URL 默认保留较早/已有节点，合并 title/meta 时必须可解释。
-- folder 以同 parent 下 normalized title 为候选 key；若同 parent 下已有多个同名 folder，本轮 extension MVP 不自动删除或合并该 subtree，而是在 preview summary 中计入 warning / skipped。
-- `overwrite_export` 删除 browser target 下未保留的 children；folder/subtree 删除优先使用 `browser.bookmarks.removeTree`，bookmark 删除可使用 `remove`。
-- Dashboard Web 不能伪造 browser native tree 能力；Dashboard 只处理 amagi tree 与 HTML import/export。
-
-必须覆盖的用例：
-
-- Firefox “书签工具栏” -> amagi 指定位置 -> Chrome “书签工具栏”
-- Firefox “书签工具栏” -> amagi 指定位置 -> Firefox “移动设备上的书签”
-- Chrome “书签工具栏” -> amagi 指定位置，并排除 `work` folder 及其子树
-- HTML 手动导入/导出到 amagi 指定位置，并排除指定子树，用于外部备份/恢复与 Safari 降级双向同步
-
-所有模式都必须先生成 preview，由用户确认后 apply；不允许默认静默后台覆盖。
-
----
+原生适配器按浏览器书签 ID 读取和写入；文档解码器为本次观察生成节点 ID。HTML 和有序书签树 JSON 均支持读写，输入与输出格式独立选择。本次观察的节点 ID 仅用于本计划内的引用。用户独立选择方向、格式和对端。确认后提交云端事实，计划提供对端操作及有序输出。可以从同一个已应用计划重复下载文件，重新观察目标树后可确认执行结果。
 
 ## 10. 冲突处理
 
-### 10.1 冲突类型建议
+### 10.1 合并冲突
 
-#### mapping_missing
+计划记录并发更新、移动冲突、删除与更新或移动冲突、在已删除父节点下新增子节点、移动成环和投影违规。每项展示基线、本地和云端值以及可用裁决。确认应用前需在计划中解决所有硬冲突。
 
-客户端失去了本地 id 与服务端 id 的映射。
+### 10.2 同步冲突记录
 
-#### stale_base_clock
+冲突接口仅列出当前 owner 普通库的冲突记录，并支持对记录执行裁决。见 [冲突接口](004-API.md#48-conflicts)。
 
-本地 mutation 基于过旧 clock，本轮要求先 pull/apply server ops 再重新 preview。
+### 10.3 可执行的解决动作
 
-#### invalid_parent
+用户明确执行时，`keep_server` 将当前浏览器客户端和库的游标重置为 0。`duplicate_both` 复用或在库根下创建存活的 `Amagi Conflicts` 文件夹，并将冲突引用的存活书签复制到该目录，标题追加 ` (Conflict copy)`。每个新节点推进库时钟并写入创建 revision。`skip_or_exclude` 在明确指定或按目标匹配的 profile 上复用或追加针对存活目标文件夹的 `exclude` 规则。`keep_local` 清理该客户端与目标服务端节点的映射。
 
-create/move 解析出的父节点不是当前 library 内的 live folder。
+同一事务保存执行结果并写入 `sync.conflict.resolved` 审计事件。审计载荷包含解决决定和动作类型，省略书签内容。后续同步按需重新发起会话和预览。
 
-#### unsupported_vault_sync
-
-vault library 不进入普通 sync feed / preview / apply。
-
-#### projection_violation
-
-客户端尝试 push 一个当前 profile 不允许暴露的节点。
-
-### 10.2 默认冲突策略建议
-
-#### title/url/meta 更新
-
-last-writer-wins，可记录审计。
-
-#### move
-
-若目标父节点无效，放到冲突收容 folder 或标记 unresolved。
-
-#### delete vs update
-
-默认 delete 优先，但保留恢复入口。
-
-#### duplicate normalized URL
-
-默认不自动 dedupe，只给出建议。
-
-### 10.3 冲突展示
-
-Dashboard 与扩展侧都应至少能展示：
-
-- 冲突类型
-- 涉及节点
-- server state 摘要
-- local state 摘要
-- 推荐处理方式
 
 ---
 
@@ -463,15 +324,18 @@ restore 本质上是一条新的 revision，而不是删除 tombstone 历史。
 - mapping 表损坏
 - 跨浏览器迁移
 
-### 13.2 rebuild 目标
+### 13.2 匹配
 
-- 重新建立 server node id 与 client external id 映射
-- 识别明显相同节点
-- 生成最小差异修复
+重建只考虑目标普通库中存活、非根且在选中 profile 下投影为 `include` 或 `readonly` 的节点。使用指定的已启用 profile，省略时按 §6.3 的目标匹配顺序选择。
 
-### 13.3 rebuild 不是全量盲覆盖
+1. 优先保留可见节点的既有映射，前提是快照中仍有相同外部 ID 和节点类型。书签还须匹配标题或规范化 URL。
+2. 按归一化路径匹配剩余文件夹。优先使用传入的 `folderPath`，否则通过父节点链和文件夹标题推导。路径省略服务端根节点标题，去掉首尾斜线，并逐段去空白、转小写。书签路径是所在文件夹的路径。
+3. 先按归一化 URL 与文件夹路径匹配书签，再对剩余候选仅按归一化 URL 匹配。每轮都要求同一键在两侧各有一个候选。
+4. 用子树匹配算法处理已知配对和剩余树，找回改名目录和被包裹的子树，采纳置信度至少为 0.85 的新配对。存在歧义的节点以及未配对的分隔符保持未匹配。
 
-除非用户明确选择 reset local tree，否则应优先尝试匹配与修复。
+### 13.3 持久化
+
+试运行返回候选映射和计数，不保存映射或写审计。`dryRun=false` 时，服务端在同一 owner-scoped 事务中清理指定对端和库的陈旧映射、保存新映射，并写入 `sync.mapping.rebuild` 审计事件。同一对端在其他库中已使用的外部 ID 仍保留给原库。重建只修改映射，书签和 cursor 仍通过标准同步流程更新。
 
 ---
 
@@ -479,7 +343,7 @@ restore 本质上是一条新的 revision，而不是删除 tombstone 历史。
 
 ### 14.1 默认规则
 
-vault 默认不进入普通 sync feed。
+vault 始终排除于普通同步预览。
 
 ### 14.2 特殊情况
 
@@ -505,11 +369,7 @@ vault 只在 Web UI / 受控应用壳中访问。
 
 ### 15.2 扫描策略
 
-先采用：
-
-- 手动触发扫描
-- 周期性轻量扫描
-- 基于 root hash 或 subtree hash 的变更判断
+手动与定时扫描均比较当前两侧的子树。摘要只用于在写回前检测预览后的本地变化，不能替代比较。
 
 ### 15.3 增量化
 
@@ -527,32 +387,8 @@ revision feed 应以 `(library_id, logical_clock)` 为主索引。
 - delete vs update
 - missing mapping rebuild
 - preview 过期 apply 失败
-- cursor 幂等 ack
-- vault 内容不进入普通 feed
-
----
-
-## 17. 实现优先级建议
-
-### 第一优先级
-
-- revision model
-- cursor model
-- preview/apply
-- mapping table
-- basic conflict types
-
-### 第二优先级
-
-- rule engine
-- readonly projection
-- rebuild mapping
-
-### 第三优先级
-
-- scheduled sync
-- event listeners
-- richer diff UI
+- 计划回执重试幂等且库进度不回退
+- vault 内容不进入普通同步预览
 
 ---
 

@@ -1,66 +1,21 @@
 use sea_orm_migration::{
     prelude::*,
     schema::*,
-    sea_query::{ColumnDef, ColumnType, Expr, IndexOrder, IndexType, IntoIden, SeaRc},
+    sea_query::{
+        ColumnDef, ColumnType, Expr, IndexOrder, IndexType, IntoIden, PostgresQueryBuilder,
+        QuotedBuilder,
+    },
 };
 
-pub async fn create_postgres_auto_update_ts_fn(
-    manager: &SchemaManager<'_>,
-    col_name: &str,
-) -> Result<(), DbErr> {
-    let sql = format!(
-        "CREATE OR REPLACE FUNCTION update_{col_name}_column() RETURNS TRIGGER AS $$ BEGIN \
-         NEW.{col_name} = current_timestamp; RETURN NEW; END; $$ language 'plpgsql';"
-    );
-
-    manager.get_connection().execute_unprepared(&sql).await?;
-
-    Ok(())
-}
-
-pub async fn create_postgres_auto_update_ts_trigger(
-    manager: &SchemaManager<'_>,
-    col_name: &str,
-    table_name: &str,
-) -> Result<(), DbErr> {
-    let sql = format!(
-        "CREATE OR REPLACE TRIGGER update_{table_name}_{col_name}_column_trigger BEFORE UPDATE ON \
-         {table_name} FOR EACH ROW EXECUTE PROCEDURE update_{col_name}_column();"
-    );
-
-    manager.get_connection().execute_unprepared(&sql).await?;
-
-    Ok(())
-}
-
-pub async fn drop_postgres_auto_update_ts_trigger(
-    manager: &SchemaManager<'_>,
-    col_name: &str,
-    table_name: &str,
-) -> Result<(), DbErr> {
-    let sql = format!(
-        "DROP TRIGGER IF EXISTS update_{table_name}_{col_name}_column_trigger ON {table_name};"
-    );
-
-    manager.get_connection().execute_unprepared(&sql).await?;
-
-    Ok(())
-}
-
-pub async fn drop_postgres_auto_update_ts_fn(
-    manager: &SchemaManager<'_>,
-    col_name: &str,
-) -> Result<(), DbErr> {
-    let sql = format!("DROP FUNCTION IF EXISTS update_{col_name}_column();");
-
-    manager.get_connection().execute_unprepared(&sql).await?;
-
-    Ok(())
+pub(crate) fn pg_identifier(iden: impl IntoIden) -> String {
+    let mut sql = String::new();
+    PostgresQueryBuilder.prepare_iden(&iden.into_iden(), &mut sql);
+    sql
 }
 
 pub fn pk_uuid_v7<T: IntoIden>(name: T) -> ColumnDef {
     uuid(name)
-        .default(Expr::cust("uuidv7()"))
+        .default(Func::cust("uuidv7"))
         .primary_key()
         .take()
 }
@@ -92,16 +47,20 @@ pub fn jsonb<T: IntoIden>(col: T) -> ColumnDef {
 }
 
 pub fn jsonb_default_object<T: IntoIden>(col: T) -> ColumnDef {
-    json_binary(col).default(Expr::cust("'{}'::jsonb")).take()
+    json_binary(col)
+        .default(Expr::val("{}").cast_as("jsonb"))
+        .take()
 }
 
 pub fn jsonb_default_array<T: IntoIden>(col: T) -> ColumnDef {
-    json_binary(col).default(Expr::cust("'[]'::jsonb")).take()
+    json_binary(col)
+        .default(Expr::val("[]").cast_as("jsonb"))
+        .take()
 }
 
 pub fn text_array_default_empty<T: IntoIden>(col: T) -> ColumnDef {
     array(col, ColumnType::Text)
-        .default(Expr::cust("'{}'::text[]"))
+        .default(Expr::val("{}").cast_as("text[]"))
         .take()
 }
 
@@ -134,7 +93,7 @@ pub fn gin_index<T: IntoIden, C: IntoIden + Copy>(
     columns: &[C],
 ) -> IndexCreateStatement {
     let mut statement = index(name, table, columns);
-    statement.index_type(IndexType::Custom(SeaRc::new("gin")));
+    statement.index_type(IndexType::Custom("gin".into_iden()));
     statement
 }
 

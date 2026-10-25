@@ -14,7 +14,9 @@ Start local development dependencies, including PostgreSQL and the local Dex OID
 just dev-deps
 ```
 
-The local API uses `dev/amagi.config.local.toml` by default. Sign in to the dashboard using the local Dex demo account (`amagi/amagi`) and create a normal library before the first sync.
+The local API uses `dev/amagi.config.local.toml` by default and applies the initial migration when it starts against an empty database. Sign in to the dashboard using the local Dex demo account (`amagi/amagi`) and create a normal library before the first sync.
+
+The Chrome extension dev command uses Playwright’s Chrome for Testing and downloads it on first use. WXT loads the unpacked extension into its dedicated persistent profile under `apps/extension-web/.wxt/chrome-for-testing-data`.
 
 Common loops:
 
@@ -47,6 +49,19 @@ mise exec --command "just lint"
 ```
 
 Do not add `mise exec` noise to project recipes solely for agent shells.
+
+## Building deployment images
+
+GitHub Actions compiles the API and migration binaries on native Linux amd64 and arm64 runners. One runner builds the Dashboard assets for both architectures. Cargo, the pnpm store, and BuildKit layers have separate caches. `docker/runtime.Dockerfile` packages the compiled artifacts. Pushes to main build and warm caches. A `v<version>` tag publishes both multi-platform images to GHCR with the corresponding version.
+
+For machines without the toolchains or to troubleshoot container builds, use `docker/build.Dockerfile` with the repository root as the build context.
+
+```sh
+docker build -f docker/build.Dockerfile --target api-server -t ghcr.io/ethaxon/amagi-api-server:0.1.0 .
+docker build -f docker/build.Dockerfile --target dashboard-web -t ghcr.io/ethaxon/amagi-dashboard-web:0.1.0 .
+```
+
+For custom image tags, set `AMAGI_API_IMAGE` and `AMAGI_DASHBOARD_IMAGE` in the deployment directory’s `.env`.
 
 ## Editing documentation
 

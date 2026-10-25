@@ -1,11 +1,17 @@
 {
 	"extends": "../../tsconfig.browser.json",
 	"compilerOptions": {
-		"outDir": "./dist-tsc/app",
+		"outDir": "./dist-tsc/test",
 		"rootDir": ".",
 		"types": ["node"]
 	},
-	"include": ["e2e", "test"],
+	"include": [
+		"e2e",
+		"tests/integration",
+		"src/**/__tests__/**/*.ts",
+		"src/**/__tests__/**/*.tsx",
+		".wxt/wxt.d.ts"
+	],
 	"references": [
 		{
 			"path": "./tsconfig.app.json"

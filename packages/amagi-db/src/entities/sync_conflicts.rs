@@ -5,7 +5,7 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
-    pub browser_client_id: Uuid,
+    pub peer_id: Uuid,
     pub library_id: Uuid,
     pub conflict_type: String,
     pub state: String,

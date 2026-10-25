@@ -9,6 +9,8 @@ Web UI 见 `007-WEB-UI.md`。
 
 ---
 
+扩展首次登记前，可在普通库「导入 / 导出」选择已有未绑定对端并点击「将本浏览器书签绑定到此对端」。后台按当前账号、安装和本地存储键登记。用户直接启动同步时自动解析本机对端。后台单独打包，使延迟加载服务可在没有 DOM 的 MV3 worker 中运行。
+
 ## 2. 核心原则
 
 ### 2.1 平台能力优先于抽象统一
@@ -27,7 +29,7 @@ WXT 的定位应限制为：
 
 - 扩展开发脚手架
 - manifest/background/popup/options/side panel 的构建与跨浏览器输出层
-- 扩展 UI 容器与入口编排层
+- 扩展页面入口与后台事件监听
 - 通过 `wxt/browser` / WebExtension API 访问浏览器扩展能力
 
 不应把以下能力固化在 WXT app 壳层：
@@ -47,29 +49,60 @@ Safari 是特例。首阶段不应承诺完整原生书签树双向同步。
 
 ## 3. 适配器抽象接口
 
-共享同步操作位于 `packages/amagi-app-core/src/infra/manual-sync`：
+共享同步操作位于 `packages/amagi-app-core/src/sync`：
 
 ```typescript
-interface LocalApplyResult {
-  createdMappings: Array<{
-    serverNodeId: string;
-    clientExternalId: string;
-  }>;
+interface LocalApplyOptions {
+  ops: readonly LocalApplyOp[];
+  localAnchorExternalId: string;
+  knownMappings?: readonly LocalCreatedMapping[];
+  completedMappings?: readonly LocalCreatedMapping[];
 }
 
-interface SyncAdapter {
-  getCapabilities(): Promise<AdapterCapabilities>;
-  loadTree(): Promise<LocalBookmarkNode[]>;
-  applyLocalPlan(plan: LocalApplyOp[]): Promise<LocalApplyResult>;
+interface LocalApplyResult {
+  localCreatedMappings: LocalCreatedMapping[];
+}
+
+interface LocalBookmarkAdapter {
+  getCapabilities(): Promise<LocalBookmarkCapabilities> | LocalBookmarkCapabilities;
+  loadBookmarkTree(): Promise<LocalBookmarkSnapshot>;
+  loadSubtree(options: {
+    localAnchorExternalId: string;
+  }): Promise<LocalNodeSnapshot[]>;
+  applyLocalPlan(options: LocalApplyOptions): Promise<LocalApplyResult>;
 }
 ```
 
-说明：
-
-- sync core 负责 local tree normalization、diff、preview/apply orchestration、server ops -> local apply plan。
+- 同步（`005-SYNC.md`）把一个浏览器文件夹（锚点）与一个库文件夹关联。两侧的对齐与合并由服务端完成；客户端读取该文件夹、展示计划，并执行计划的本地部分。
+- 在 `amagi-app-core/src/sync` 中，`protocol.ts` 定义通信协议类型，`api-client.ts` 发送请求。`session.ts` 注册同步对端、打开或刷新会话，`binding.ts` 管理文件夹绑定。
+- `preset.ts` 定义预设的绑定、方向和筛选条件。`preview.ts` 为手动预览和定时扫描读取绑定的子树。`scheduled-sync.ts` 决定仅报告计数，还是自动应用无冲突的计划。`storage.ts` 按绑定保存待处理计划和中断恢复进度。
+- `plan-execution.ts` 在提交前核对 `snapshot.ts` 计算的子树摘要，执行本地操作并发送回执。`local-operation-order.ts` 决定本地操作顺序。`mapping-rebuild.ts` 从快照提取文件夹路径以重建映射。
 - WXT / WebExtension adapter 只负责真实浏览器 API 调用、能力探测与本地 state 落盘。
-- `LocalApplyResult.createdMappings` 用于把 server-created local node 在浏览器侧新生成的 `clientExternalId` 回填回 sync state mapping。
-- 本轮没有实现 change event 驱动；仍然以 manual scan 为主。
+- `loadBookmarkTree` 读取整棵浏览器树，只有重建映射需要它。同步只读写已关联的文件夹。
+- 预览由用户操作或定时任务触发。浏览器书签变更事件不会直接触发同步。
+
+### 3.1 已关联的文件夹
+
+子树快照：
+
+- `loadSubtree` 按浏览器 id 找到锚点，列出其下的全部节点，父节点在前，每个节点带父节点 id 与同级索引。锚点自身不包含在内，锚点之外的内容既不进入快照也不发送。id 已不存在或不是文件夹时以 `local_anchor_not_found` 拒绝。
+- 有子项的节点是文件夹。浏览器标为 separator 或没有 URL 的节点是分隔符，`url` 为 `null`，因为 Firefox 会给分隔符一个占位 URL。
+- Amagi 客户端按关联保存待执行预览的 SHA-256 摘要。计划不是此浏览器预览的，或文件夹在预览后已变化时，`applyAndAckSyncPlan` 在请求云端应用之前就以 `local_tree_changed` 拒绝。
+
+按拓扑顺序的本地应用：
+
+- `applyLocalPlan` 依次执行服务端 `localApplyOps` 中的 create、update、move、delete。同类操作中父节点先于放入其中的内容，其余保持服务端顺序，因为每个目标索引都以此前的操作为前提。会让文件夹互相包含的操作以 `invalid_local_plan` 拒绝。
+- 整个计划先与浏览器当前的树核对。缺少父文件夹或书签时不写入任何内容。
+- 父节点依次取自本计划刚创建的文件夹、操作给出的浏览器 id、计划返回的映射；没有指定父节点的内容放入锚点。索引不超过文件夹大小，并修正 Chrome 在同一文件夹内向下移动时的索引规则。
+- 文件夹连同内容只删除一次，随之消失的内容直接跳过。move 先于 delete，因此展平包裹目录时先移出其内容。
+- 中途失败以 `local_apply_incomplete` 拒绝，并携带已创建的映射。这些映射会保存下来，服务端会重放已应用的计划，再次应用即可完成且不会重复创建。回执同样可以重试。
+
+分隔符：
+
+- Firefox 声明了 `BookmarkTreeNodeType.SEPARATOR`，可以创建分隔符。Chrome 与其他 Chromium 浏览器没有分隔符，否则会创建成文件夹，因此在那里跳过分隔符的创建且不报错，其后的索引自动补位。
+- 被跳过的分隔符没有映射，回执的 `localCreatedMappings` 与 `finalLocalNodes` 都不包含它。服务端仅对分隔符接受这种缺失，并保留云端的分隔符。
+
+回执：本地部分完成后重新读取锚点子树，作为 `finalLocalNodes` 发送；`reanchor_to_inner_root` 时使用计划移到的新锚点。只有回执被接受，才推进服务端的 cursor、清除待处理计划，并把这次同步记为完成。
 
 ---
 
@@ -96,42 +129,31 @@ interface SyncAdapter {
 
 WXT 扩展使用以下 WebExtension 能力：
 
-- `packages/amagi-app-core/src/infra/webext`
-  - `createWebExtBookmarkAdapter({ browser })`
-  - `createWebExtStorage({ storageArea: browser.storage.local })`
-  - `detectWebExtCapabilities(browserLike)`
-  - `browser.bookmarks.getTree()` -> `LocalBookmarkNode[]`
+- `apps/extension-web/src/bookmarks`
+  - `createBookmarkAdapter({ browser })`
+  - `bookmarkCapabilities(browser)`
+  - `listLocalBookmarkAnchors(browser)`
+  - `browser.bookmarks.getTree()` → `LocalBookmarkSnapshot`，包含根 ID 和父节点在前的 `LocalNodeSnapshot[]`
   - `LocalApplyOp[]` -> `browser.bookmarks.create/update/move/remove/removeTree`
   - server-created local node create -> local created mapping delta
 - `apps/extension-web`
   - WXT `entrypoints/background.ts`
   - WXT `entrypoints/popup/index.html`
   - WXT `entrypoints/options/index.html`
-  - `amagi.sync.preview` / `amagi.sync.apply` / `amagi.sync.status` typed message baseline
+  - 类型化的 `amagi.sync.*` 消息（见 4.7 节），以及后台扫描的 `amagi.scan.status` / `amagi.scan.run` / `amagi.scan.schedule`
   - Chrome MV3 real extension load smoke（Playwright Chromium persistent context + popup page check）
   - Firefox / Safari build + manifest smoke baseline
-  - host permissions 仅保留 `http://localhost/*` 与 `http://127.0.0.1/*`
+  - host permissions 仅保留 `http://localhost/*` 与 `http://127.0.0.1/*`；自托管 HTTPS host 使用 optional permissions（见 4.4 节）
   - options 保存与 background sync 前的扩展配置校验基线
 
-当前仍未实现：
-
-- 自动后台 sync
-- side panel
-- 完整 preview/apply UI 交互
-
- adapter 主线增加以下要求：
+适配器与子树传输约定：
 
 - 支持按浏览器原生 folder id / path 选择同步源与目标子树，不默认整棵树同步。
-- Chromium / Firefox 的书签工具栏、其他书签、移动设备书签等特殊 root 名称必须通过 adapter 层归一化为稳定 selector，UI 只展示本地化友好名称。
-- extension 侧支持覆盖导入、覆盖导出、合并导入、合并导出四种手动模式，并把同层级去重、排除子树、preview/apply 状态交给共享 sync-client 语义处理。
-- extension popup / options / side panel 与 Dashboard 都应支持 bookmark HTML import/export 的用户入口；popup 是紧凑 SPA，不是 lite 入口。若浏览器文件选择、权限或空间限制使某个流程无法在 popup 内完整完成，popup 必须提供同一 route/context 的 options 或 side panel 继续路径，而不是把功能永久藏到 options。
-- `packages/amagi-app-core/src/infra/manual-sync` 维护统一 transfer mode 与 selector/exclusion types，extension adapter 后续原生树模式应复用这些类型。
-- `apps/extension-web` 可以承载 popup/options/side panel 容器，但同步模式、dedupe 与 HTML tree 解析/序列化逻辑必须下沉到 `packages/amagi-app-core` 内的共享 slices。
-- `packages/amagi-app-core/src/infra/webext` 暴露 native root/folder discovery、selected subtree load、browser target preview/apply；Chrome / Firefox 的 toolbar、other/unfiled、mobile、root 与普通 folder 会归一化为 `BrowserBookmarkTargetView`。缺少 `browser.bookmarks` API 或不可写 root target 时返回 typed error。
-- Amagi -> browser 的 `overwrite_export` 在 preview summary 中计数将删除节点，apply 时对 folder/subtree 优先调用 `removeTree`；separator 不参与 dedupe，也不会作为删除保留 key。
-- conflict resolution UI
-- 真实 extension OIDC / token-set 登录闭环
-- Firefox / Safari 真实浏览器加载 smoke
+- 扩展用原生 ID 和父子关系标识书签文件夹（`LocalBookmarkAnchor`）。仅在根的直接子目录上识别特殊角色，优先读取 `folderType`，缺失时精确匹配已知的 Chromium 或 Firefox 内置 ID。未知目录按普通文件夹处理，不用标题或界面语言推断角色。受管理目录及其子目录标记为只读。
+- 绑定保留浏览器原始标题，包括空字符串。界面根据父子关系生成路径，根目录名称及空标题的兜底文案随界面语言变化。缺少 `browser.bookmarks` API 或目标不可写时返回类型化错误。
+- 扩展将选中的原生文件夹读成节点快照，通过书签 API 执行已确认的计划。单向传输与双向同步共用绑定、预览、冲突解决与应用流程。排除规则同时作用于两侧树。
+
+后续扩展规划（不在当前基础闭环中承诺）：Firefox / Safari 真实浏览器侧载自动化。
 
 ### 4.2 扩展形态建议
 
@@ -148,18 +170,9 @@ WXT 只用于：
 - 产出 Chromium / Firefox 所需构建结果
 - 承载 SolidJS / Vite 等 UI 页面容器
 
-真正的同步流程编排应调用 `packages/amagi-app-core` 内的共享 manual-sync / webext slices，而不是直接把业务逻辑写死在扩展入口文件里。
+扩展入口组合存储、认证与原生书签适配器，通过 `sync` 调用共享同步流程。
 
-### 4.3 本地状态建议存储
-
-- browser_client_id
-- dev-only auth config 占位
-- local mapping cache
-- last normalized tree snapshot
-- pending preview / pending recovery state
-- profile selection
-
-### 4.4 最小 UI
+### 4.3 最小 UI
 
 至少包含：
 
@@ -170,21 +183,55 @@ WXT 只用于：
 - last sync status
 - conflict count
 
-### 4.5 Host permission 与扩展配置基线
+本地状态模型见第 9 节。
+
+### 4.4 Host permission 与扩展配置基线
 
 - manifest 不引入 `<all_urls>`
-- 本轮默认 host permission 只允许 `http://localhost/*` 与 `http://127.0.0.1/*`
-- options 保存与 background sync 前都要校验 `apiBaseUrl` 与 `enabledAuthSources` / `selectedAuthSource`（统一 `ClientSettingsV1` contract 以共享 app-core settings/auth 领域为准，不应在各个 extension 入口重复定义）
+- 默认本地开发 host permission 只允许 `http://localhost/*` 与 `http://127.0.0.1/*`
+- 选项页和后台同步从 `amagi.client.settings` 读取同一份 `ClientSettings`，统一校验 API 地址与认证来源。未配置时扩展不会自行连接开发服务器。
 - extension app-core host 应提供一套 generic `StorageService`，底层封装 browser local/session storage area；Client Settings、auth 的 persistent/session record store 与其它领域数据都应从这套 raw storage boundary 派生自己的 key 与 codec，避免在 popup/options/background 控制器里重复拼接 storage key 与 prefix
-- popup 是 extension 的主操作面，提供登录/清理认证、云端书签 CRUD、搜索、manual sync preview/apply、HTML import/export 与 native browser tree transfer 的主要入口；options 主要承载连接设置、权限、调试、长表单和高级配置，并与 popup/side panel 复用同一套 routes 与 feature components
-- 后台手动同步通过共享 SecurityDept 客户端与扩展存储恢复当前来源的会话；后台不挂载 SolidJS 页面服务容器，也不接受手填 bearer。
-- 生产自托管 HTTPS host 与 optional permissions 仍留作后续项
+- popup 是 extension 的主操作面，提供登录/清理认证、云端书签 CRUD、搜索、sync preview/apply、HTML import/export 与 native browser tree transfer 的主要入口；options 主要承载连接设置、权限、调试、长表单和高级配置，并与 popup/side panel 复用同一套 routes 与 feature components
+- 后台同步通过共享 SecurityDept 客户端与扩展存储恢复当前来源的会话；后台不挂载 SolidJS 页面服务容器，也不接受手填 bearer。
+- 自托管 HTTPS 使用 `optional_host_permissions: ["https://*/*"]`。安装时不授予任何项：检查或保存非 localhost 的 HTTPS 地址时，通过宿主能力 `requestOriginPermission` 只申请 `https://<host>/*`。Firefox 要求在点击内、任何 await 之前发起申请；不允许弹出提示时由 `permissions.contains` 给出结果。manifest 检查验证这两个列表
+- API 权限恰好是 `bookmarks`、`storage`、`tabs`、`contextMenus`、`alarms`，Chrome 另有 `sidePanel`；manifest 检查拒绝任何其他权限。`tabs` 只用于读取用户将要保存的内容，`alarms` 只用于唤醒后台扫描
+- 宿主能力 `AppCoreTabCaptureClient` 读取当前标签页和本窗口的标签页，只保留 `http(s)` 页面
+- 右键菜单项（英文 `Save page to Amagi` / `Save link to Amagi`，中文对应本地化标题）在安装时按已存语言偏好（`system` 时按浏览器语言）创建，并在 `storage.onChanged` 时动态更新，同时避免向后台 worker 打包全量 UI 词典。点击后地址在 session storage 中至多保留十分钟，并打开 popup 的 `/capture`，由它取用一次。两者都在任何 await 之前启动，因为 Firefox 只允许在点击内打开 popup；无法打开时在标签页打开 `options.html?capture`
+- 当服务端在 `[clients.<key>]` 中声明扩展客户端并将其加入 `vault.webauthn.allow_clients`（或 `vault.webauthn.additional_origins`）时，扩展页面（`chrome-extension://<id>`，以及 Firefox 150+ 结合 `internal_uuid` 与 `webauthn_origin_hash` 的 `moz-extension://`）可直接原生注册和验证 Passkey：默认采用绑定当前扩展 origin 的方案 A，也支持在具备对应 host permission 时与 Dashboard 共享 `vault.webauthn.rp_id` 的方案 B（认证自动优先方案 A、回退方案 B）。当 `GET /api/v1/vault/config` 返回 `callerOriginAllowed = false` 时，Vault 页面会隐藏当前扩展页的 Passkey 注册与解锁入口，并引导使用 TOTP 或前往 Dashboard；Passkey 列表会逐条展示在当前扩展页的可用性与不可用原因。扩展同时支持跨域名 TOTP 验证码与一次性恢复码解锁 Vault 及完成 step-up，也可继续在 Dashboard 解锁并共享账户级解锁会话
 - WXT dev runner 应将浏览器 profile 持久化到 `temp/chrome-user-data` 与 `temp/firefox-user-data`，保证本地 extension options 和测试书签树在 `just dev` 重启后不被清空。这些目录只属于本地开发，已被 git 忽略。
 
-### 4.6 不建议做的事情
+### 4.5 不建议做的事情
 
 - 不要默认后台静默双向 auto sync
 - 不要把 vault 内容直接混入本地书签树
+
+### 4.6 定时同步
+
+手动预览和定时同步共用 `SyncPreset`。可将本次预览的设置保存为定时预设。预设记录绑定、profile、方向、跳过规则和单向替换选项。每次巡检重新读取本地子树，使用与手动预览相同的合并算法比较云端子树。角标和同步页显示两端计划操作总数及待处理冲突，待确认的包裹根也需要人工处理。临时预览不占用计划历史或正在审阅的草稿。只有启用自动应用的定时任务才会提交就绪计划、写回浏览器并确认结果。“立即扫描”始终只生成摘要。 自动应用会等待该绑定上尚可确认的手动草稿结束。 自动应用直接使用本次比较返回的计划 ID。提交前重新读取本地树并核对 SHA-256 摘要。中断的自动写回按原计划恢复。
+
+调度：
+
+- alarm 名为 `amagi-scheduled-scan`。设置（`preset`、`autoApply`、`enabled`、`intervalMinutes` 5–1440）与最近摘要（`lastScanAt`、`plannedChanges`、`openConflicts`、`status`、`lastError`）是 `browser.storage.local` 中互相独立的键。 缺少登录或同步预设时，摘要使用 `sign_in_required` 或 `preset_required` 状态，由界面翻译。`lastError` 只保存实际失败的诊断信息。
+- 默认关闭。同步或扫描得到 `scheduled` profile 时采用其间隔，profile 变回 manual 后停止。用户在 Sync 页面设置过之后，profile 不再改变它。
+- 后台每次启动时补上缺失的 alarm 和角标，已匹配的 alarm 保持不动。扫描开启或角标有内容时，应用计划后刷新数量。关闭扫描会清空摘要与角标。 切换预设时清空旧预设的摘要和角标。
+- 扫描期间的 alarm、点击和状态读取共用同一次扫描。
+
+| 状态 | 角标 | 颜色 |
+| --- | --- | --- |
+| 有未解决冲突 | `!`，有计划变更时附上数量 | `#B45309` |
+| 预览中的计划变更 | 数量，超过 9 为 `9+` | `#4E6E6A` |
+| 无计划变更及未解决冲突，或未登录 | 无 | |
+
+扫描失败时保留原有数量与角标。宿主能力 `ScheduledSyncClient` 读取状态、立即扫描并设置调度；没有后台的宿主不提供它。
+
+### 4.7 同步消息
+
+- 页面调用 `LocalBookmarkSyncClient`；无法访问浏览器书签的宿主传 `null`。`listLocalAnchors` 在页面内读取文件夹列表，其余调用各为一条发往 background worker 的消息，会话与同步状态都由 worker 持有。
+- 关联与计划消息形如 `{ type, options }`，回答为 `{ ok: true, result }`：`amagi.sync.bindings.list`、`.bindings.upsert`、`.bindings.delete`、`amagi.sync.preview`、`amagi.sync.resolve` 与 `amagi.sync.apply`。`isLocalSyncMessage` 在执行前拒绝不完整的消息，包括 `clearResolutions` 不是布尔值、`resetItemIds` 不是字符串列表的 `resolve`。
+- `resolve` 把整个请求交给 `POST /sync/plans/{planId}/resolve`：逐项裁决及其自定义标题与网址、包裹目录的裁决、批量操作、`clearResolutions` 与 `resetItemIds`。
+- 失败时返回 `{ status: "error", code?, message }`。页面按已知错误码翻译，其余情况显示诊断消息。`apply` 在一条消息内完成云端应用、本地应用与回执，随后刷新后台扫描。
+- `amagi.sync.rebuild` 必须写明 `dryRun`，避免因默认模式而写入。
+- `amagi.sync.status` 不需要会话，回答 `{ status, message }`：`idle`、`synced`、`error`，或在计划已由云端应用但此浏览器尚未完成时为 `recovery-required`。再次应用或重新预览即可完成。
 
 ---
 
@@ -192,7 +239,9 @@ WXT 只用于：
 
 ### 5.1 总体策略
 
-Firefox 不再默认规划单独的第一等 adapter package。后续应复用同一个 WXT app 和 WebExtension adapter，通过 WXT 的 browser target、manifest version target 与运行期 feature detection 处理差异。
+Firefox 与 Chromium 共用 WXT 应用和 WebExtension 适配器。Firefox 构建通过 `browser_specific_settings.gecko.data_collection_permissions.required` 声明数据传输范围。登录和同步需要认证信息与书签信息。用户保存标签页或链接时，扩展还会把所选地址、页面标题或链接文字发送到用户配置的服务。后台扫描不会读取浏览历史。
+
+安装时使用 [Firefox 内置数据同意提示](https://extensionworkshop.com/documentation/develop/firefox-builtin-data-consent/)，对应的最低版本为桌面 140、Android 142。该声明不授予站点访问权限。连接自托管服务时仍按来源申请权限。
 
 ### 5.2 差异处理
 
@@ -211,7 +260,7 @@ Firefox 不再默认规划单独的第一等 adapter package。后续应复用�
 
 - load tree
 - apply ops
-- manual preview/apply
+- preview、resolve、apply 与 ack
 - conflict reporting
 
 ---
@@ -264,7 +313,7 @@ Safari 不作为首阶段"原生书签树完整双向同步"平台。
 
 - 响应式 Web UI
 - PWA
-- 系统分享入口（后续）
+- 系统分享入口，经由 PWA 的 share target（见 `007-WEB-UI.md` 4.9 节）
 
 ### 7.3 可支持能力
 
@@ -286,69 +335,34 @@ Safari 不作为首阶段"原生书签树完整双向同步"平台。
 
 ---
 
-## 8. 共享扩展核心建议
+## 8. 扩展各模块的职责
 
-建议建立：
+### 8.1 共享同步流程
 
-- `packages/amagi-app-core/src/infra/manual-sync`
-- `packages/amagi-app-core/src/infra/webext` 或 `apps/extension-web/src/extension`
-- `apps/extension-web`（基于 WXT 的扩展壳层）
+`packages/amagi-app-core/src/sync` 负责绑定、合并预览、裁决、重建映射、应用顺序和中断恢复，提供类型化的同步 API 客户端。服务端决定节点配对、合并结果和规则投影。
 
-浏览器共用 WXT 和 WebExtension adapter，平台差异通过 capability override 表达。
+### 8.2 宿主能力
 
-### 8.1 `sync-client` 负责
+扩展在 `apps/extension-web/src` 下按能力组织代码。
 
-- local tree normalization
-- diff
-- preview response handling
-- apply plan
-- mapping helper
-- error model
-- manual sync orchestrator
-- typed Sync API client
+| 目录 | 职责 |
+| --- | --- |
+| `bookmarks/` | 判断书签读写与分隔符支持情况、读取快照、解析原生 ID、执行本地操作 |
+| `storage/` | 将 `browser.storage` 适配成通用的本地和会话存储 |
+| `sync/` | 定义同步消息，处理页面请求，调度扫描与自动应用。由 `createSyncStorage(storage.local)` 持久化同步状态 |
+| `auth/` | 读取连接配置，按服务器和认证来源维护后台登录会话 |
+| `capture/` | 读取标签页、处理右键菜单、暂存待保存的页面或链接 |
+| `permissions/` | 申请具体来源的访问权限 |
 
-### 8.2 平台 adapter 只负责
+### 8.3 WXT 入口与装配
 
-- 平台 API 调用
-- 本地 node id 解析
-- capability 报告
-- 扩展本地 sync state 的落盘适配
-
-### 8.3 `apps/extension-web` / WXT 只负责
-
-- manifest 与入口声明
-- background/popup/options/side panel 的宿主装配
-- 构建、打包、跨浏览器输出
-- 挂载共享 `AppCore` shell、宿主服务容器与调用共享包
-
-popup、options 与 side panel 不是三套产品。它们应复用同一 `AppCore` shell、routes、feature modules、Effect-managed domain services 与 Solid 读桥接，只按容器宽度、权限和浏览器 capability 改变默认 route、navigation 与布局密度。popup 必须能完成绝大多数 amagi extension 用户路径；options 不是普通功能的唯一操作面。
-
-不要在这一层直接沉淀：
-
-- 浏览器树 diff 算法
-- preview/apply 规则解释
-- mapping 修复策略
-- Safari / Firefox / Chromium 平台差异逻辑
+WXT 负责 manifest、入口声明和多浏览器构建。关闭 WXT 的自动导入，扩展代码显式导入所需 API，避免构建器向共享模块注入同名扩展依赖。`pages/` 为弹窗、选项页和侧栏装配共享的 `AppCore`、路由及 Effect 服务。页面按可用空间和浏览器能力调整导航与布局，弹窗可直接完成常用操作。`background/` 同步注册唤醒监听器并装配后台事件处理函数。浏览器之间的能力差异留在各自的适配器中。
 
 ---
 
-## 9. 本地数据模型建议
+## 9. 本地同步状态
 
-本地扩展侧至少需要：
-
-- current session
-- browser_client_id
-- selected profile
-- last known cursor per library
-- local mapping cache
-- pending preview result
-- pending apply result
-- sync logs
-
-注意：
-
-- 本地缓存不是 source of truth
-- 本地缓存丢失后应可通过 rebuild/relogin 修复
+扩展保存接入端 ID、对端 ID、最近同步结果与定时预设。按绑定保存待执行计划 ID、本地锚点、预览时的 SHA-256 摘要、是否自动触发、云端提交状态和已创建的映射。会话短期缓存在内存中。云端保存映射、已确认配对与库进度。
 
 ---
 
@@ -367,7 +381,7 @@ popup、options 与 side panel 不是三套产品。它们应复用同一 `AppCo
 不要求完整事务式回滚，但要保证：
 
 - apply 失败不推进 cursor
-- 用户可重新 preview 或 rebuild
+- 用户可再次 apply、重新 preview 或 rebuild
 
 ---
 
@@ -376,13 +390,13 @@ popup、options 与 side panel 不是三套产品。它们应复用同一 `AppCo
 ### 桌面 WebExtension MVP
 
 - 登录
-- 注册 browser client
+- 首次使用时注册本地书签对端，引用当前安装登记的接入端。修改接入端别名不会注册对端或改变绑定。
 - 读取书签树
-- 扫描本地变更
+- 关联浏览器文件夹与库文件夹
 - preview
+- resolve
 - apply
 - ack
-- 最小 conflict 显示
 
 默认先以 WXT 产出的 Chromium MV3 构建验证完整闭环，再用同一 app 输出 Firefox 构建并补足必要 compatibility override。
 
@@ -400,7 +414,7 @@ popup、options 与 side panel 不是三套产品。它们应复用同一 `AppCo
 
 ### 12.1 用户手动改动本地树
 
-会导致 mapping 失配，需要 rebuild。
+会导致 mapping 失配，需要 rebuild。rebuild 只改写服务端的映射：`rebuildPeerMappings` 发送整棵本地树，并丢弃基于旧映射预览的待处理计划；云端已应用的计划仍须在此完成，因此保留。dry run 不丢弃任何内容。
 
 ### 12.2 平台 API 差异
 

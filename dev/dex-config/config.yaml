@@ -1,7 +1,9 @@
 issuer: http://localhost:5556
 
 storage:
-  type: memory
+  type: sqlite3
+  config:
+    file: /var/dex/dex.db
 
 web:
   http: 0.0.0.0:5556
@@ -27,10 +29,14 @@ staticClients:
     name: Amagi Local Dev
     secret: amagi
     redirectURIs:
-      - http://127.0.0.1:7800/api/auth/token-set/oidc/source/default/callback
-      - http://localhost:7800/api/auth/token-set/oidc/source/default/callback
+      - http://127.0.0.1:7800/api/v1/auth/token-set/oidc/source/default/callback
+      - http://localhost:7800/api/v1/auth/token-set/oidc/source/default/callback
       - http://127.0.0.1:4174/auth/token-set/oidc/source/default/callback
       - http://localhost:4174/auth/token-set/oidc/source/default/callback
+      - http://127.0.0.1:7802/api/v1/auth/token-set/oidc/source/default/callback
+      - http://localhost:7802/api/v1/auth/token-set/oidc/source/default/callback
+      - http://127.0.0.1:4175/auth/token-set/oidc/source/default/callback
+      - http://localhost:4175/auth/token-set/oidc/source/default/callback
 
 enablePasswordDB: true
 

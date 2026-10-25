@@ -42,7 +42,7 @@ async function readJson(response: Response): Promise<unknown> {
 export async function probeApi(value: string) {
 	const baseUrl = parseBaseUrl(value);
 	return Promise.all(
-		["/healthz", "/readyz"].map(async (endpoint) => {
+		["/api/healthz", "/api/readyz"].map(async (endpoint) => {
 			try {
 				const response = await request(baseUrl, endpoint);
 				if (!response.ok) {
@@ -74,7 +74,7 @@ export async function probeApi(value: string) {
 }
 
 export async function getOpenApi(value: string): Promise<unknown> {
-	const endpoint = "/docs/api.json";
+	const endpoint = "/api/openapi.json";
 	const response = await request(parseBaseUrl(value), endpoint);
 	if (!response.ok) {
 		await response.body?.cancel();

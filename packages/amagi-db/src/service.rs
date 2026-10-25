@@ -1,36 +1,20 @@
-use std::fmt;
+use std::{fmt, time::Duration};
 
 use amagi_config::DatabaseConfig;
-use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement};
+use amagi_db_migration::postgres_connect_options;
+use sea_orm::{ConnectOptions, Database, DatabaseConnection};
 
 use crate::{
-    error::{DbError, DbResult, StartupIssueKind},
+    error::StartupIssueKind,
     health::{DatabaseReport, DatabaseState},
     migrate,
 };
-
-#[derive(Clone)]
-pub struct DbHandle {
-    connection: DatabaseConnection,
-}
-
-impl DbHandle {
-    pub fn connection(&self) -> &DatabaseConnection {
-        &self.connection
-    }
-}
-
-impl fmt::Debug for DbHandle {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("DbHandle").finish_non_exhaustive()
-    }
-}
 
 #[derive(Clone, Default)]
 pub struct DatabaseService {
     configured: bool,
     auto_migrate: bool,
-    handle: Option<DbHandle>,
+    connection: Option<DatabaseConnection>,
     startup_issue: Option<StartupIssueKind>,
 }
 
@@ -40,7 +24,7 @@ impl fmt::Debug for DatabaseService {
             .debug_struct("DatabaseService")
             .field("configured", &self.configured)
             .field("auto_migrate", &self.auto_migrate)
-            .field("handle_present", &self.handle.is_some())
+            .field("connection_present", &self.connection.is_some())
             .field(
                 "startup_issue",
                 &self.startup_issue.map(StartupIssueKind::code),
@@ -61,40 +45,94 @@ impl DatabaseService {
             return Self {
                 configured: false,
                 auto_migrate: bool::from(config.auto_migrate),
-                handle: None,
+                connection: None,
                 startup_issue: None,
             };
         };
 
         let auto_migrate = bool::from(config.auto_migrate);
-        let connection = match Database::connect(database_url).await {
+        let connection = match Self::connect(config, database_url, auto_migrate).await {
             Ok(connection) => connection,
-            Err(_) => {
+            Err(issue) => {
                 return Self {
                     configured: true,
                     auto_migrate,
-                    handle: None,
-                    startup_issue: Some(StartupIssueKind::ConnectionFailed),
+                    connection: None,
+                    startup_issue: Some(issue),
                 };
             }
-        };
-
-        let handle = DbHandle { connection };
-        let startup_issue = if auto_migrate {
-            migrate::run_auto_migrate(&handle)
-                .await
-                .err()
-                .map(|_| StartupIssueKind::MigrationFailed)
-        } else {
-            None
         };
 
         Self {
             configured: true,
             auto_migrate,
-            handle: Some(handle),
-            startup_issue,
+            connection: Some(connection),
+            startup_issue: None,
         }
+    }
+
+    async fn connect(
+        config: &DatabaseConfig,
+        database_url: &str,
+        auto_migrate: bool,
+    ) -> Result<DatabaseConnection, StartupIssueKind> {
+        let password = config.password.as_ref().map(|value| value.expose_secret());
+        let migration_url = config
+            .migration_url
+            .as_ref()
+            .map(|value| value.expose_secret());
+
+        if auto_migrate && let Some(migration_url) = migration_url {
+            let migration_password = config
+                .migration_password
+                .as_ref()
+                .map(|value| value.expose_secret());
+            if password.is_some() && password == migration_password {
+                return Err(StartupIssueKind::MigrationFailed);
+            }
+            let mut options = postgres_connect_options(migration_url, migration_password);
+            options
+                .set_schema_search_path("public")
+                .sqlx_logging(false)
+                .acquire_timeout(Duration::from_secs(config.acquire_timeout_seconds));
+            let migrator_connection = Database::connect(options)
+                .await
+                .map_err(|_| StartupIssueKind::MigrationFailed)?;
+            migrate::run_auto_migrate(&migrator_connection, password)
+                .await
+                .map_err(|_| StartupIssueKind::MigrationFailed)?;
+            migrator_connection
+                .close()
+                .await
+                .map_err(|_| StartupIssueKind::MigrationFailed)?;
+        }
+
+        let options = Self::application_connect_options(database_url, password, config);
+        let connection = Database::connect(options)
+            .await
+            .map_err(|_| StartupIssueKind::ConnectionFailed)?;
+        if auto_migrate && migration_url.is_none() {
+            migrate::run_auto_migrate(&connection, None)
+                .await
+                .map_err(|_| StartupIssueKind::MigrationFailed)?;
+        }
+        Ok(connection)
+    }
+
+    fn application_connect_options(
+        database_url: &str,
+        password: Option<&str>,
+        config: &DatabaseConfig,
+    ) -> ConnectOptions {
+        let mut options = postgres_connect_options(database_url, password);
+        options
+            .sqlx_logging(false)
+            .max_connections(config.max_connections)
+            .min_connections(config.min_connections.min(config.max_connections))
+            .acquire_timeout(Duration::from_secs(config.acquire_timeout_seconds))
+            .idle_timeout(Duration::from_secs(config.idle_timeout_seconds))
+            .max_lifetime(Duration::from_secs(config.max_lifetime_seconds));
+        options
     }
 
     pub fn is_configured(&self) -> bool {
@@ -105,8 +143,8 @@ impl DatabaseService {
         self.auto_migrate
     }
 
-    pub fn handle(&self) -> Option<&DbHandle> {
-        self.handle.as_ref()
+    pub fn connection(&self) -> Option<&DatabaseConnection> {
+        self.connection.as_ref()
     }
 
     pub fn startup_issue(&self) -> Option<StartupIssueKind> {
@@ -131,19 +169,19 @@ impl DatabaseService {
             );
         }
 
-        let Some(handle) = self.handle() else {
+        let Some(connection) = self.connection() else {
             return self.readiness_from_state(
                 DatabaseState::ConnectionFailed,
                 Some(StartupIssueKind::ConnectionFailed.message()),
             );
         };
 
-        if ping(handle).await.is_err() {
+        if connection.ping().await.is_err() {
             return self
                 .readiness_from_state(DatabaseState::PingFailed, Some("database ping failed"));
         }
 
-        match migrate::core_schema_ready(handle.connection()).await {
+        match migrate::core_schema_ready(connection).await {
             Ok(true) => self.readiness_from_state(DatabaseState::Ready, None),
             Ok(false) => self.readiness_from_state(
                 DatabaseState::SchemaMissing,
@@ -155,18 +193,6 @@ impl DatabaseService {
             ),
         }
     }
-}
-
-pub async fn ping(handle: &DbHandle) -> DbResult<()> {
-    handle
-        .connection()
-        .query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT 1".to_owned(),
-        ))
-        .await
-        .map(|_| ())
-        .map_err(|_| DbError::Query)
 }
 
 #[cfg(test)]
@@ -182,5 +208,35 @@ mod tests {
         assert_eq!(health.state, DatabaseState::NotConfigured);
         assert_eq!(readiness.state, DatabaseState::NotConfigured);
         assert!(!health.configured);
+    }
+
+    #[test]
+    fn application_connect_options_disables_sqlx_logging_and_applies_pool_settings() {
+        let config = DatabaseConfig {
+            max_connections: 32,
+            min_connections: 4,
+            acquire_timeout_seconds: 12,
+            idle_timeout_seconds: 240,
+            max_lifetime_seconds: 900,
+            ..DatabaseConfig::default()
+        };
+        let options = DatabaseService::application_connect_options(
+            "postgres://amagi@localhost:5432/amagi",
+            None,
+            &config,
+        );
+
+        assert!(!options.get_sqlx_logging());
+        assert_eq!(options.get_max_connections(), Some(32));
+        assert_eq!(options.get_min_connections(), Some(4));
+        assert_eq!(options.get_acquire_timeout(), Some(Duration::from_secs(12)));
+        assert_eq!(
+            options.get_idle_timeout(),
+            Some(Some(Duration::from_secs(240)))
+        );
+        assert_eq!(
+            options.get_max_lifetime(),
+            Some(Some(Duration::from_secs(900)))
+        );
     }
 }

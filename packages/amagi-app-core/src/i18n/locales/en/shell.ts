@@ -1,0 +1,20 @@
+export const enShell = {
+	"shell.checkingServer": "Checking server",
+	"shell.goToTheStartPage": "Go to the start page",
+	"shell.linkMayOutDateOr":
+		"The link may be out of date, or the page may have moved.",
+	"shell.main": "Main",
+	"shell.mainCompact": "Main, compact",
+	"shell.more": "More",
+	"shell.noServerConfigured": "No server configured",
+	"shell.notSignedIn": "Not signed in",
+	"shell.openInFullTab": "Open in full page",
+	"shell.pageNotFound": "Page not found",
+	"shell.serverNotChecked": "Server not checked",
+	"shell.serverReachable": "Server reachable",
+	"shell.serverUnreachable": "Server unreachable",
+	"shell.session": "Session",
+	"shell.settings": "Settings",
+	"shell.skipToContent": "Skip to content",
+	"shell.thereNothingAtAddress": "There is nothing at this address",
+} as const;

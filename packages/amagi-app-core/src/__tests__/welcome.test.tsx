@@ -4,11 +4,14 @@ import { cleanup, render, screen } from "@solidjs/testing-library";
 import type { JSX } from "@solidjs/web";
 import { Loading, omit } from "solid-js";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { AppServicesProvider, createAppContainer } from "../infra/app";
-import { ConnectionStatus } from "../infra/endpoints";
-import { defaultClientSettings } from "../infra/settings";
-import { resolveWelcomeState, WelcomeRouteComponent } from "../routes/welcome";
-import { createTestSnapshot, testHostOptions } from "./host-fixtures";
+import { AppServicesProvider, createAppContainer } from "../app";
+import {
+	resolveWelcomeState,
+	WelcomeRouteComponent,
+} from "../routes/-welcome-route";
+import { ConnectionStatus } from "../server-connection";
+import { defaultClientSettings } from "../settings";
+import { createTestSnapshot, testHostLayer } from "../testing/host.fixture";
 
 type MockLinkProps = JSX.AnchorHTMLAttributes<HTMLAnchorElement> & {
 	children?: JSX.Element;
@@ -33,10 +36,8 @@ afterEach(() => {
 async function renderWelcome(
 	snap: ReturnType<typeof createTestSnapshot>,
 ): Promise<void> {
-	const appContainer = createAppContainer({
-		...testHostOptions({ snapshot: snap }),
-	});
-	onTestFinished(() => appContainer.dispose());
+	const appContainer = createAppContainer(testHostLayer({ snapshot: snap }));
+	onTestFinished(() => appContainer[Symbol.asyncDispose]());
 	const services = await appContainer.ready;
 	await services.auth.whenAuthenticatedReady();
 	render(() => (
@@ -108,14 +109,16 @@ describe("WelcomeRouteComponent", () => {
 			createTestSnapshot({ settings: defaultClientSettings("") }),
 		);
 
-		expect(await screen.findByText("Configure the client")).toBeTruthy();
-		expect(screen.getByText("Needs configuration")).toBeTruthy();
+		expect(
+			await screen.findByText("Connect Amagi to your server"),
+		).toBeTruthy();
+		expect(screen.getByText(/Enter the address of your/)).toBeTruthy();
 		expect(
 			screen
 				.getByRole("link", { name: "Open client settings" })
 				.getAttribute("href"),
 		).toBe("/client-settings");
-		expect(screen.queryByText("Sign in to continue")).toBeNull();
+		expect(screen.queryByRole("button")).toBeNull();
 	});
 
 	it("renders sign-in matrix intersected with server meta", async () => {
@@ -131,20 +134,22 @@ describe("WelcomeRouteComponent", () => {
 							source: "default",
 							displayName: "Default",
 							type: "oidc-token-set",
-							loginPath: "/api/auth/start/default",
-							configProjectionPath: "/api/auth/projection/default",
+							loginPath: "/api/v1/auth/start/default",
+							configProjectionPath: "/api/v1/auth/projection/default",
 						},
 					],
 				},
 			}),
 		);
 
-		expect(await screen.findByText("Sign in to continue")).toBeTruthy();
-		expect(screen.getByText("Default")).toBeTruthy();
+		expect(await screen.findByText("Sign in to your bookmarks")).toBeTruthy();
+		expect(
+			screen.getByRole("button", { name: "Continue with Default" }),
+		).toBeTruthy();
 		expect(
 			screen.getByRole("link", { name: "Need more settings?" }),
 		).toBeTruthy();
-		expect(screen.queryByText("Configure the client")).toBeNull();
+		expect(screen.queryByText("Connect Amagi to your server")).toBeNull();
 	});
 
 	it("hides login button when enabled sources do not intersect server meta", async () => {
@@ -159,8 +164,8 @@ describe("WelcomeRouteComponent", () => {
 							source: "other",
 							displayName: "Other",
 							type: "oidc-token-set",
-							loginPath: "/api/auth/start/other",
-							configProjectionPath: "/api/auth/projection/other",
+							loginPath: "/api/v1/auth/start/other",
+							configProjectionPath: "/api/v1/auth/projection/other",
 						},
 					],
 				},
@@ -170,5 +175,6 @@ describe("WelcomeRouteComponent", () => {
 		expect(
 			await screen.findByText(/No enabled auth source matches the server meta/),
 		).toBeTruthy();
+		expect(screen.queryByRole("button")).toBeNull();
 	});
 });

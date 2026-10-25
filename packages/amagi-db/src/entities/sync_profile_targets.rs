@@ -7,10 +7,10 @@ pub struct Model {
     pub id: Uuid,
     pub profile_id: Uuid,
     pub platform: Option<String>,
-    pub device_type: Option<String>,
-    pub device_id: Option<Uuid>,
+    pub spoke_type: Option<String>,
+    pub spoke_id: Option<Uuid>,
     pub browser_family: Option<String>,
-    pub browser_client_id: Option<Uuid>,
+    pub peer_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
 }
 

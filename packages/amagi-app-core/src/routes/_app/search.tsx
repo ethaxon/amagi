@@ -1,16 +1,545 @@
-import { RoutePlaceholder } from "@ethaxon/amagi-app-core/components/layout/route-placeholder";
-import { createFileRoute } from "@tanstack/solid-router";
+import LockKeyhole from "@lucide/solid/icons/lock-keyhole";
+import Search from "@lucide/solid/icons/search";
+import SearchX from "@lucide/solid/icons/search-x";
+import {
+	keepPreviousData,
+	useInfiniteQuery,
+	useQuery,
+} from "@tanstack/solid-query";
+import { createFileRoute, Link, useNavigate } from "@tanstack/solid-router";
+import { type } from "arktype";
+import { isEqual } from "es-toolkit/predicate";
+import {
+	createEffect,
+	createMemo,
+	createSignal,
+	For,
+	latest,
+	Match,
+	onSettled,
+	Show,
+	Switch,
+} from "solid-js";
+import type {
+	AppCoreSearchBookmarksOptions,
+	AppCoreSearchResultItemView,
+} from "../../api-client";
+import {
+	apiLibrariesQueryKey,
+	apiSearchQueryKey,
+	isVaultUnlockRequired,
+} from "../../api-client";
+import { useAppServices } from "../../app";
+import { SEARCH_INPUT_ID } from "../../components/layout/search-input-id";
+import { EmptyState } from "../../components/ui/empty-state";
+import { Notice, NoticeTone } from "../../components/ui/notice";
+import { Page } from "../../components/ui/page";
+import { StarToggle } from "../../components/ui/star-toggle";
+import { normalizeTags, TagInput } from "../../components/ui/tag-input";
+import { useI18n } from "../../i18n";
+import { NodeTile } from "./libraries/-node-glyph";
+import { StarMark, TagLine } from "./libraries/-node-meta";
+import { displayTitle } from "./libraries/-tree-model";
+
+const PAGE_SIZE = 50;
+const TYPING_PAUSE_MS = 250;
+
+// The router reads `?q=2026` as a number and `?starred=true` as a boolean.
+const searchParam = type("string | number | boolean | undefined").pipe(
+	(value) => (value === undefined ? undefined : String(value)),
+);
+
+const searchFlag = type("string | number | boolean | undefined").pipe(
+	(value) => (String(value) === "true" ? true : undefined),
+);
+
+const searchRouteSchema = type({
+	"q?": searchParam,
+	"libraryId?": searchParam,
+	"tags?": searchParam,
+	"starred?": searchFlag,
+	"includeVault?": searchFlag,
+});
 
 export const Route = createFileRoute("/_app/search")({
+	validateSearch: searchRouteSchema,
 	component: SearchRoute,
 });
 
 function SearchRoute() {
+	const { t } = useI18n();
+	const navigate = useNavigate({ from: "/search" });
+	const {
+		apiClient: client,
+		apiBaseUrl,
+		selectedAuthSource,
+	} = useAppServices();
+	const search = Route.useSearch();
+
+	const connectionOptions = createMemo(() => ({
+		apiBaseUrl: apiBaseUrl(),
+		selectedAuthSource: selectedAuthSource(),
+	}));
+	const librariesQuery = useQuery(() => {
+		const activeClient = client();
+		return {
+			queryKey: apiLibrariesQueryKey(connectionOptions()),
+			queryFn: async () => {
+				if (!activeClient) {
+					throw new Error("API client is unavailable");
+				}
+				return activeClient.listLibraries();
+			},
+			enabled: activeClient !== null,
+		};
+	});
+	const libraries = createMemo(() =>
+		librariesQuery.isSuccess
+			? (librariesQuery.data ?? []).filter(
+					(library) => library.kind === "normal",
+				)
+			: [],
+	);
+	const libraryId = createMemo(() => {
+		const requested = search().libraryId;
+		return !librariesQuery.isSuccess ||
+			libraries().some((library) => library.id === requested)
+			? requested
+			: undefined;
+	});
+	const tags = createMemo(() => parseTags(search().tags));
+	const starred = createMemo(() => search().starred === true);
+	const includeVault = createMemo(() => search().includeVault === true);
+	const filter = createMemo(
+		(): AppCoreSearchBookmarksOptions => ({
+			...(search().q?.trim() ? { q: search().q?.trim() } : {}),
+			...(libraryId() ? { libraryId: libraryId() } : {}),
+			...(tags().length > 0 ? { tags: tags() } : {}),
+			...(starred() ? { starred: true } : {}),
+			...(includeVault() ? { includeVault: true } : {}),
+		}),
+		{ equals: isEqual },
+	);
+	const searching = createMemo(() => {
+		const { q, tags, starred } = filter();
+		return Boolean(q || tags || starred);
+	});
+
+	const [text, setText] = createSignal("");
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	// Queries sent to the URL and not yet back from it.
+	let sent: string[] = [];
+	createEffect(
+		() => search().q ?? "",
+		(q) => {
+			const index = sent.indexOf(q);
+			if (index >= 0) {
+				sent = sent.slice(index + 1);
+				return;
+			}
+			// A link changed it, so it replaces whatever was being typed.
+			clearTimeout(timer);
+			sent = [];
+			setText(q);
+		},
+	);
+	const changeText = (value: string) => {
+		setText(value);
+		clearTimeout(timer);
+		timer = setTimeout(() => {
+			if (value !== (sent.at(-1) ?? search().q ?? "")) {
+				sent.push(value);
+				void navigate({
+					replace: true,
+					search: (current) => ({ ...current, q: value || undefined }),
+				});
+			}
+		}, TYPING_PAUSE_MS);
+	};
+
+	let searchInput: HTMLInputElement | undefined;
+	onSettled(() => {
+		searchInput?.focus();
+		return () => clearTimeout(timer);
+	});
+
 	return (
-		<RoutePlaceholder
-			description="Search keeps its own route contract and shell slot. It will move to shared TanStack Query loaders instead of host-local component effects."
-			eyebrow="Search"
-			title="Search workspace"
-		/>
+		<Page layout="fill" title={t("common.search")}>
+			<div class="flex h-full flex-col">
+				{/* Filters answer a change at once; `latest` keeps them ahead of the results. */}
+				<search class="grid flex-none grid-cols-2 gap-2 px-4 pb-3 @min-[40rem]/page:grid-cols-[minmax(0,1fr)_14rem_auto] @min-[40rem]/page:px-6">
+					<label class="input input-lg col-span-2 w-full @min-[40rem]/page:col-span-3">
+						<Search aria-hidden="true" class="size-4 flex-none opacity-60" />
+						<span class="sr-only">{t("search.searchBookmarksAndFolders")}</span>
+						<input
+							autocomplete="off"
+							id={SEARCH_INPUT_ID}
+							ref={searchInput}
+							onInput={(event) => changeText(event.currentTarget.value)}
+							placeholder={t("search.titleAddressFolderTagOr")}
+							spellcheck="false"
+							type="search"
+							value={text()}
+						/>
+					</label>
+					<label class="sr-only" for="search-tags">
+						{t("common.tags")}
+					</label>
+					<TagInput
+						class="col-span-2 @min-[40rem]/page:col-span-1"
+						id="search-tags"
+						onChange={(update) =>
+							void navigate({
+								replace: true,
+								search: (current) => ({
+									...current,
+									tags: update(parseTags(current.tags)).join(",") || undefined,
+								}),
+							})
+						}
+						placeholder={t("search.filterByTag")}
+						tags={latest(tags)}
+					/>
+					<label class="sr-only" for="search-library">
+						{t("common.library")}
+					</label>
+					<select
+						class="select w-full"
+						id="search-library"
+						onChange={(event) => {
+							const next = event.currentTarget.value;
+							void navigate({
+								replace: true,
+								search: (current) => ({
+									...current,
+									libraryId: next || undefined,
+								}),
+							});
+						}}
+						value={latest(libraryId) ?? ""}
+					>
+						<option value="">{t("common.allLibraries")}</option>
+						<For each={libraries()} keyed={(library) => library.id}>
+							{(library) => (
+								<option value={library().id}>{library().name}</option>
+							)}
+						</For>
+					</select>
+					<StarToggle
+						label={t("common.starred")}
+						onChange={(next) =>
+							void navigate({
+								replace: true,
+								search: (current) => ({
+									...current,
+									starred: next || undefined,
+								}),
+							})
+						}
+						pressed={latest(starred)}
+						size="md"
+					/>
+					<label class="col-span-full flex w-fit items-center gap-2 text-[0.8125rem]">
+						<input
+							checked={latest(includeVault)}
+							class="toggle toggle-sm"
+							onChange={(event) => {
+								const next = event.currentTarget.checked;
+								void navigate({
+									replace: true,
+									search: (current) => ({
+										...current,
+										includeVault: next || undefined,
+									}),
+								});
+							}}
+							type="checkbox"
+						/>
+						{t("search.includeUnlockedVault")}
+					</label>
+				</search>
+				<div class="workspace-sheet flex-1 overflow-y-auto">
+					<Show
+						fallback={
+							<EmptyState icon={<Search />} title={t("search.findABookmark")}>
+								{latest(includeVault)
+									? t("search.hintWithUnlockedVaults")
+									: t("search.hintWithoutVaults")}
+							</EmptyState>
+						}
+						when={searching()}
+					>
+						<SearchResults
+							filter={filter()}
+							isVaultLibrary={(libraryId) =>
+								includeVault() &&
+								librariesQuery.isSuccess &&
+								!libraries().some((library) => library.id === libraryId)
+							}
+							onLeaveVaultOut={() =>
+								void navigate({
+									replace: true,
+									search: (current) => ({
+										...current,
+										includeVault: undefined,
+									}),
+								})
+							}
+						/>
+					</Show>
+				</div>
+			</div>
+		</Page>
+	);
+}
+
+/**
+ * Mounted only with something to search for: a disabled query never resolves,
+ * and its pending read would hold every update committed alongside it.
+ */
+function SearchResults(props: {
+	filter: AppCoreSearchBookmarksOptions;
+	isVaultLibrary: (libraryId: string) => boolean;
+	onLeaveVaultOut: () => void;
+}) {
+	const { t } = useI18n();
+	const {
+		apiClient: client,
+		apiBaseUrl,
+		selectedAuthSource,
+	} = useAppServices();
+
+	const resultsQuery = useInfiniteQuery(() => {
+		const activeClient = client();
+		const filter = props.filter;
+		return {
+			queryKey: apiSearchQueryKey(
+				{
+					apiBaseUrl: apiBaseUrl(),
+					selectedAuthSource: selectedAuthSource(),
+				},
+				filter,
+			),
+			queryFn: async ({ pageParam }: { pageParam: string | null }) => {
+				if (!activeClient) {
+					throw new Error("API client is unavailable");
+				}
+				return activeClient.searchBookmarks({
+					...filter,
+					limit: PAGE_SIZE,
+					...(pageParam ? { cursor: pageParam } : {}),
+				});
+			},
+			initialPageParam: null as string | null,
+			getNextPageParam: (page: { nextCursor: string | null }) =>
+				page.nextCursor,
+			enabled: activeClient !== null,
+			// Keep previous normal results visible while filters change, but never retain
+			// vault results once the user searches without vault items.
+			placeholderData: (previousData, previousQuery) => {
+				const previousFilter = previousQuery?.queryKey.at(-1) as
+					| AppCoreSearchBookmarksOptions
+					| undefined;
+				return previousFilter?.includeVault
+					? undefined
+					: keepPreviousData(previousData);
+			},
+			// Vault results go once they are off screen, and a locked vault is an answer.
+			...(filter.includeVault
+				? {
+						gcTime: 0,
+						retry: (failures: number, error: Error) =>
+							failures < 3 && !isVaultUnlockRequired(error),
+					}
+				: {}),
+		};
+	});
+	// Earlier pages stay when a later one fails, and previous results stay while filters change.
+	const pages = createMemo(() =>
+		resultsQuery.dataUpdatedAt > 0 || resultsQuery.isPlaceholderData
+			? (resultsQuery.data?.pages ?? [])
+			: [],
+	);
+	// An offset cursor can repeat an item when the library changed between pages.
+	const items = createMemo(() => [
+		...new Map(
+			pages().flatMap((page) =>
+				page.items.map((item) => [item.node.id, item] as const),
+			),
+		).values(),
+	]);
+	const totalCount = createMemo(() => pages().at(-1)?.totalCount ?? 0);
+
+	return (
+		<Switch>
+			{/* Also when a vault locks between pages: what it held goes with it. */}
+			<Match when={isVaultUnlockRequired(resultsQuery.error)}>
+				<div class="p-4">
+					<Notice
+						actions={
+							<button
+								class="btn btn-sm"
+								onClick={() => props.onLeaveVaultOut()}
+								type="button"
+							>
+								{t("search.searchWithoutIt")}
+							</button>
+						}
+						title={t("search.yourVaultIsLocked")}
+						tone={NoticeTone.Info}
+					>
+						<Link class="text-link" to="/vault">
+							{t("search.unlockItInVault")}
+						</Link>{" "}
+						{t("search.searchThenComeBack")}
+					</Notice>
+				</div>
+			</Match>
+			<Match when={pages().length === 0 && resultsQuery.error}>
+				{(error) => (
+					<div class="p-4">
+						<Notice
+							actions={
+								<button
+									class="btn btn-sm"
+									onClick={() => void resultsQuery.refetch()}
+									type="button"
+								>
+									{t("common.retry")}
+								</button>
+							}
+							title={t("search.searchCouldNotRun")}
+							tone={NoticeTone.Error}
+						>
+							{error().message}
+						</Notice>
+					</div>
+				)}
+			</Match>
+			<Match when={pages().length === 0}>
+				<p class="muted p-4" role="status">
+					{t("search.searching")}
+				</p>
+			</Match>
+			<Match when={items().length === 0}>
+				<EmptyState icon={<SearchX />} title={t("search.noMatches")}>
+					{t("search.tryFewerWordsOrTags")}
+				</EmptyState>
+			</Match>
+			<Match when={items().length > 0}>
+				<p
+					aria-live="polite"
+					class="muted px-4 pt-3 text-[0.8125rem] tabular-nums"
+				>
+					{t("search.countMatch", { count: totalCount() })}
+					<Show when={items().length < totalCount()}>
+						{t("search.firstCountShown", { count: items().length })}
+					</Show>
+				</p>
+				<ul aria-label={t("search.searchResults")} class="p-2">
+					<For each={items()} keyed={(item) => item.node.id}>
+						{(item) => (
+							<ResultEntry
+								inVault={props.isVaultLibrary(item().node.libraryId)}
+								item={item()}
+							/>
+						)}
+					</For>
+				</ul>
+				<Show when={resultsQuery.hasNextPage}>
+					<div class="space-y-3 px-4 pb-4">
+						<Show when={resultsQuery.isFetchNextPageError}>
+							<Notice
+								title={t("search.moreResultsCouldNotLoaded")}
+								tone={NoticeTone.Error}
+							>
+								{resultsQuery.error?.message}
+							</Notice>
+						</Show>
+						<button
+							class="btn btn-sm"
+							disabled={resultsQuery.isFetchingNextPage}
+							onClick={() => void resultsQuery.fetchNextPage()}
+							type="button"
+						>
+							{resultsQuery.isFetchingNextPage
+								? t("common.loading")
+								: resultsQuery.isFetchNextPageError
+									? t("common.retry")
+									: t("search.loadMore")}
+						</button>
+					</div>
+				</Show>
+			</Match>
+		</Switch>
+	);
+}
+
+function parseTags(value: string | number | boolean | undefined): string[] {
+	return normalizeTags(String(value ?? "").split(","));
+}
+
+function ResultEntry(props: {
+	item: AppCoreSearchResultItemView;
+	inVault: boolean;
+}) {
+	const { t } = useI18n();
+	const node = createMemo(() => props.item.node);
+
+	return (
+		<li>
+			<Link
+				class="row row-roomy items-start gap-3 px-2"
+				search={{
+					libraryId: node().libraryId,
+					folderId:
+						node().nodeType === "folder"
+							? node().id
+							: (node().parentId ?? undefined),
+					nodeId: node().id,
+				}}
+				to={props.inVault ? "/vault" : "/libraries"}
+			>
+				<NodeTile
+					faviconAssetId={props.inVault ? null : node().meta?.faviconAssetId}
+					size="md"
+					type={node().nodeType}
+					url={node().url}
+				/>
+				<span class="min-w-0 flex-1">
+					<span class="flex items-center gap-2">
+						<span class="min-w-0 truncate font-medium">
+							{displayTitle(node(), t)}
+						</span>
+						<Show when={props.inVault}>
+							<span
+								class="flex-none text-secondary"
+								title={t("search.inAVault")}
+							>
+								<LockKeyhole aria-hidden="true" class="size-3.5" />
+								<span class="sr-only">{t("search.inAVault")}</span>
+							</span>
+						</Show>
+						<StarMark node={node()} />
+						<TagLine class="max-w-[45%] flex-none" node={node()} />
+					</span>
+					<Show when={node().meta?.description}>
+						{(description) => (
+							<span class="mt-0.5 block truncate text-[0.8125rem]">
+								{description()}
+							</span>
+						)}
+					</Show>
+					<span class="muted mt-0.5 flex gap-3 text-xs">
+						<Show when={node().url}>
+							{(url) => <span class="min-w-0 truncate font-mono">{url()}</span>}
+						</Show>
+						<span class="max-w-[55%] flex-none truncate">
+							{props.item.path.join(" / ")}
+						</span>
+					</span>
+				</span>
+			</Link>
+		</li>
 	);
 }

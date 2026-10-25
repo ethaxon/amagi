@@ -1,77 +1,29 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { dashboardBaseUrl } from "./support/constants";
+import { createLibrary, signIn } from "./support/dashboard";
 
-import {
-	apiBaseUrl,
-	dashboardBaseUrl,
-	dexPassword,
-	dexUsername,
-} from "./support/constants";
-
-test.describe.configure({ mode: "serial" });
-
-test("Dex login enables Dashboard API calls and explicit demo library creation", async ({
+test("a user can sign in with Dex and restore a deleted bookmark", async ({
 	page,
 }) => {
-	const dashboardApiRequests: string[] = [];
-	const successfulLibraryCalls: string[] = [];
-	page.on("response", (response) => {
-		if (
-			new URL(response.url()).pathname === "/api/v1/dashboard/libraries" &&
-			response.ok()
-		) {
-			successfulLibraryCalls.push(response.request().method());
-		}
-	});
-	page.on("request", (request) => {
-		const url = new URL(request.url());
-		if (url.pathname.startsWith("/api/v1/dashboard/")) {
-			dashboardApiRequests.push(`${request.method()} ${url.pathname}`);
-		}
-	});
-
-	await page.addInitScript(
-		({ origin, endpoint }) => {
-			if (location.origin === origin)
-				localStorage.setItem(
-					"amagi.client.settings",
-					JSON.stringify({
-						apiBaseUrl: endpoint,
-						selectedAuthSource: "default",
-						enabledAuthSources: ["default"],
-						logLevel: "info",
-					}),
-				);
-		},
-		{ origin: dashboardBaseUrl, endpoint: apiBaseUrl },
+	await signIn(page, dashboardBaseUrl);
+	await createLibrary(
+		page,
+		`Playwright ${Temporal.Now.instant().epochMilliseconds}`,
 	);
-	await page.goto("/welcome");
-	await page.waitForURL("**/welcome");
-	await expect(
-		page.getByRole("heading", { name: "Get this client ready" }),
-	).toBeVisible();
-	await expect(page.getByRole("button", { name: "Continue" })).toBeVisible();
-	expect(dashboardApiRequests).toEqual([]);
 
-	await page.getByRole("button", { name: "Continue" }).click();
-	await expect(page).toHaveURL(/localhost:5556/u);
-	await fillDexLogin(page);
-	await expect(page).toHaveURL(/\/libraries/u);
+	await page.keyboard.press("n");
+	await page.getByRole("textbox", { name: "Address" }).fill("example.org/e2e");
+	await page.getByRole("button", { name: "Add bookmark" }).click();
+	const contents = page.getByRole("list", { name: "Folder contents" });
+	await contents.getByRole("button", { name: /example\.org/u }).click();
+	await page.getByRole("button", { name: "Delete bookmark" }).click();
+	await page
+		.getByRole("dialog")
+		.getByRole("button", { name: "Delete bookmark" })
+		.click();
+	await expect(contents).toHaveCount(0);
+	await page.getByRole("button", { name: "Undo" }).click();
 	await expect(
-		page.getByRole("heading", { name: "Dashboard library workspace" }),
+		contents.getByRole("button", { name: /example\.org/u }),
 	).toBeVisible();
-	await expect.poll(() => successfulLibraryCalls).toContain("GET");
-
-	const libraryName = `Playwright ${Date.now()}`;
-	await page.getByRole("textbox", { name: "New library" }).fill(libraryName);
-	await page.getByRole("button", { name: "Create normal library" }).click();
-	await expect(
-		page.getByText(`Created normal library ${libraryName}.`),
-	).toBeVisible();
-	await expect.poll(() => successfulLibraryCalls).toContain("POST");
 });
-
-async function fillDexLogin(page: Page) {
-	await page.locator("input").nth(0).fill(dexUsername);
-	await page.locator("input").nth(1).fill(dexPassword);
-	await page.getByRole("button", { name: /login|sign in/iu }).click();
-}

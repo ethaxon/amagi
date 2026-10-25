@@ -1,96 +1,59 @@
+import Command from "@lucide/solid/icons/command";
+import Ellipsis from "@lucide/solid/icons/ellipsis";
+import ExternalLink from "@lucide/solid/icons/external-link";
+import type { JSX } from "@solidjs/web";
+import { Link, useLocation, useNavigate } from "@tanstack/solid-router";
+import {
+	createEffect,
+	createMemo,
+	createSignal,
+	For,
+	Loading,
+	lazy,
+	onSettled,
+	Show,
+	untrack,
+} from "solid-js";
+import { useAppServices } from "../../app";
+
+import { ClientTheme } from "../../appearance";
+
+import { useI18n } from "../../i18n";
+import { resolveClientLocale } from "../../i18n/locale";
+
 import {
 	connectionStatusLabel,
 	connectionStatusTone,
-	useAppCoreHostConfig,
-} from "@ethaxon/amagi-app-core/infra/app";
-import { useAppCoreIsAuthenticated } from "@ethaxon/amagi-app-core/infra/auth";
-import {
-	useAppCoreConnectionMessage,
-	useAppCoreConnectionStatus,
-	useAppCoreEndpointSnapshot,
-} from "@ethaxon/amagi-app-core/infra/endpoints";
-import { useAppCoreSettings } from "@ethaxon/amagi-app-core/infra/settings";
-import {
-	BookMarked,
-	CloudCog,
-	Globe,
-	Search,
-	Settings2,
-	Shield,
-	TriangleAlert,
-	Waypoints,
-} from "@lucide/solid";
-import type { JSX } from "@solidjs/web";
-import { Link, useLocation } from "@tanstack/solid-router";
-import { createMemo, For, Show } from "solid-js";
+} from "../../server-connection/status-labels";
 
-const primaryNavigation = [
-	{
-		id: "welcome",
-		label: "Welcome",
-		to: "/welcome",
-		requiresAuth: false,
-		icon: Globe,
-	},
-	{
-		id: "libraries",
-		label: "Libraries",
-		to: "/libraries",
-		requiresAuth: true,
-		icon: BookMarked,
-	},
-	{
-		id: "search",
-		label: "Search",
-		to: "/search",
-		requiresAuth: true,
-		icon: Search,
-	},
-	{
-		id: "devices",
-		label: "Devices",
-		to: "/devices",
-		requiresAuth: true,
-		icon: Waypoints,
-	},
-	{
-		id: "sync",
-		label: "Sync",
-		to: "/sync",
-		requiresAuth: true,
-		icon: CloudCog,
-	},
-	{
-		id: "vault",
-		label: "Vault",
-		to: "/vault",
-		requiresAuth: true,
-		icon: Shield,
-	},
-	{
-		id: "conflicts",
-		label: "Conflicts",
-		to: "/conflicts",
-		requiresAuth: true,
-		icon: TriangleAlert,
-	},
-	{
-		id: "client-settings",
-		label: "Client Settings",
-		to: "/client-settings",
-		requiresAuth: false,
-		icon: Settings2,
-	},
-] as const;
+import { IconTile } from "../ui/icon-tile";
+import { StatusText, StatusTone } from "../ui/status-text";
+import { Brand } from "./brand";
+import {
+	CompactPlacement,
+	NavigationGroup,
+	type NavigationItem,
+	visibleNavigation,
+} from "./navigation";
+import { SEARCH_INPUT_ID } from "./search-input-id";
+
+const CommandPalette = lazy(() => import("./command-palette"), {
+	export: "CommandPalette",
+});
 
 export function AppLayout(props: { children?: JSX.Element }) {
+	const { t } = useI18n();
+	const {
+		hostConfig,
+		connectionSnapshot,
+		currentSettings: settings,
+		isAuthenticated: authenticated,
+	} = useAppServices();
 	const location = useLocation();
-	const hostConfig = useAppCoreHostConfig();
-	const connectionStatus = useAppCoreConnectionStatus();
-	const connectionMessage = useAppCoreConnectionMessage();
-	const endpointSnapshot = useAppCoreEndpointSnapshot();
-	const settings = useAppCoreSettings();
-	const authenticated = useAppCoreIsAuthenticated();
+	const navigate = useNavigate();
+	const [commanding, setCommanding] = createSignal(false);
+	let shell!: HTMLDivElement;
+	let moreMenu: HTMLElement | undefined;
 
 	const activeSessionDisplayName = createMemo(() => {
 		if (!authenticated()) {
@@ -98,153 +61,330 @@ export function AppLayout(props: { children?: JSX.Element }) {
 		}
 		const currentSettings = settings();
 		return (
-			endpointSnapshot().meta?.oidcSources.find(
+			connectionSnapshot().meta?.oidcSources.find(
 				(entry) => entry.source === currentSettings.selectedAuthSource,
 			)?.displayName ?? currentSettings.selectedAuthSource
 		);
 	});
 
-	const navigation = createMemo(() =>
-		primaryNavigation.filter((item) => !item.requiresAuth || authenticated()),
+	const navigation = createMemo(() => visibleNavigation(authenticated()));
+	const leadItems = createMemo(() =>
+		navigation().filter(
+			(item) =>
+				item.group === NavigationGroup.Entry ||
+				item.group === NavigationGroup.Work,
+		),
 	);
+	const clientItems = createMemo(() =>
+		navigation().filter((item) => item.group === NavigationGroup.Client),
+	);
+	const tabItems = createMemo(() =>
+		navigation().filter(
+			(item) => (item.compact ?? CompactPlacement.Tab) === CompactPlacement.Tab,
+		),
+	);
+	const moreItems = createMemo(() =>
+		navigation().filter((item) => item.compact === CompactPlacement.More),
+	);
+	const stripItems = createMemo(() =>
+		navigation().filter((item) => item.compact === CompactPlacement.Strip),
+	);
+	const serverLabel = createMemo(() => {
+		const apiBaseUrl = settings().apiBaseUrl;
+		return URL.canParse(apiBaseUrl)
+			? new URL(apiBaseUrl).host
+			: t("shell.noServerConfigured");
+	});
 
-	function isActivePath(to: string): boolean {
+	function isCurrent(to: string): boolean {
 		const pathname = location().pathname;
 		return pathname === to || pathname.startsWith(`${to}/`);
 	}
 
-	return (
-		<div class="min-h-dvh bg-base-200/60 text-base-content">
-			<header class="border-b border-base-300 bg-base-100/90 backdrop-blur">
-				<div class="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-5 sm:px-6 lg:flex-row lg:items-end lg:justify-between lg:px-8">
-					<div class="space-y-2">
-						<p class="font-medium text-[0.72rem] tracking-[0.28em] text-primary uppercase">
-							{hostConfig.shellEyebrow}
-						</p>
-						<div class="space-y-1">
-							<h1 class="font-heading font-semibold text-2xl tracking-tight">
-								{hostConfig.shellTitle}
-							</h1>
-							<p class="max-w-2xl text-base-content/70 text-sm">
-								{hostConfig.shellDescription}
-							</p>
-						</div>
-					</div>
-					<div class="flex flex-wrap items-center gap-2">
-						<span
-							class={[
-								"badge badge-sm",
-								connectionStatusTone(connectionStatus()),
-							]}
-						>
-							{connectionStatusLabel(connectionStatus())}
-						</span>
-						<Show when={activeSessionDisplayName()}>
-							{(displayName) => (
-								<span class="badge badge-secondary badge-sm">
-									{displayName()}
-								</span>
-							)}
-						</Show>
-						<Link class="btn btn-outline btn-sm" to="/client-settings">
-							Configure client
-						</Link>
-					</div>
-				</div>
-			</header>
-			<nav
-				aria-label="Compact navigation"
-				class="mx-auto flex max-w-7xl gap-2 overflow-x-auto px-4 pt-4 pb-2 sm:px-6 lg:hidden"
-				data-slot="compact-nav"
+	createEffect(
+		() => {
+			const { locale, theme, density } = settings();
+			return { locale, theme, density };
+		},
+		({ locale, theme, density }) => {
+			const root = shell.ownerDocument.documentElement;
+			root.lang = resolveClientLocale({
+				locale,
+				preferredLanguages: hostConfig.presentation.languages,
+			});
+			root.dataset.density = density;
+			if (theme === ClientTheme.System) {
+				// Unset, the stylesheet follows the system.
+				delete root.dataset.theme;
+			} else {
+				root.dataset.theme =
+					theme === ClientTheme.Dark ? "amagi-dark" : "amagi";
+			}
+		},
+	);
+
+	onSettled(() => {
+		const document = shell.ownerDocument;
+		const onKeyDown = (event: KeyboardEvent) => {
+			const typing =
+				event.target instanceof HTMLElement &&
+				event.target.closest("input, textarea, select, [contenteditable]") !==
+					null;
+			const commandK =
+				event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey);
+			const slash =
+				event.key === "/" && !typing && !event.metaKey && !event.ctrlKey;
+			if (commandK && untrack(commanding)) {
+				event.preventDefault();
+				setCommanding(false);
+				return;
+			}
+			if (
+				(!commandK && !slash) ||
+				document.querySelector("dialog[open]") ||
+				(slash && !authenticated())
+			) {
+				return;
+			}
+			event.preventDefault();
+			if (commandK) {
+				setCommanding(true);
+				return;
+			}
+			const input = document.getElementById(SEARCH_INPUT_ID);
+			if (input) {
+				input.focus();
+			} else {
+				void navigate({ to: "/search" });
+			}
+		};
+		document.addEventListener("keydown", onKeyDown);
+		return () => {
+			document.removeEventListener("keydown", onKeyDown);
+		};
+	});
+
+	const railLink = (item: NavigationItem) => {
+		const Icon = item.icon;
+		return (
+			<Link
+				aria-current={isCurrent(item.to) ? "page" : undefined}
+				class="rail-link"
+				to={item.to}
 			>
-				<For each={navigation()}>
-					{(item) => {
-						const Icon = item.icon;
-						return (
-							<Link
-								class={[
-									"btn btn-sm shrink-0 gap-2",
-									isActivePath(item.to) ? "btn-secondary" : "btn-ghost",
-								]}
-								to={item.to}
+				<Icon aria-hidden="true" class="size-[1.125rem] flex-none" />
+				<span class="flex-1 truncate">{t(item.label)}</span>
+				<Show when={item.to === "/search"}>
+					<kbd>/</kbd>
+				</Show>
+			</Link>
+		);
+	};
+
+	const moreLink = (item: NavigationItem) => {
+		const Icon = item.icon;
+		return (
+			<Link
+				aria-current={isCurrent(item.to) ? "page" : undefined}
+				class="row gap-3 px-2 py-1 aria-[current=page]:font-semibold"
+				onClick={() => moreMenu?.hidePopover?.()}
+				to={item.to}
+			>
+				<IconTile>
+					<Icon />
+				</IconTile>
+				{t(item.label)}
+			</Link>
+		);
+	};
+
+	const openCurrentRouteInFullPage = () => {
+		const openInFullPage = hostConfig.openInFullPage;
+		if (!openInFullPage) {
+			return;
+		}
+		const current = location();
+		const targetPath = `${current.pathname}${current.searchStr ?? ""}`;
+		void openInFullPage(targetPath);
+	};
+
+	const serverStatus = () => (
+		<StatusText
+			label={t(connectionStatusLabel(connectionSnapshot().connectionStatus))}
+			title={connectionSnapshot().connectionMessage ?? undefined}
+			tone={connectionStatusTone(connectionSnapshot().connectionStatus)}
+		/>
+	);
+
+	return (
+		<div class="app-shell" ref={shell}>
+			<a
+				class="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:m-2 focus:bg-surface-raised focus:shadow-popover focus:px-3 focus:py-2"
+				href="#main"
+			>
+				{t("shell.skipToContent")}
+			</a>
+			<div class="app-frame">
+				<aside class="app-rail">
+					<div class="flex items-center justify-between gap-2 px-3 pb-5">
+						<Brand />
+						<Show when={hostConfig.openInFullPage}>
+							<button
+								aria-label={t("shell.openInFullTab")}
+								class="btn btn-ghost btn-square btn-xs"
+								onClick={openCurrentRouteInFullPage}
+								title={t("shell.openInFullTab")}
+								type="button"
 							>
-								<Icon class="size-4" />
-								{item.label}
-							</Link>
-						);
-					}}
-				</For>
-			</nav>
-			<div class="mx-auto grid max-w-7xl gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[17rem_minmax(0,1fr)] lg:px-8">
-				<aside class="hidden min-w-0 space-y-4 lg:block">
-					<div class="card border border-base-300 bg-base-100 shadow-xs">
-						<div class="card-body gap-3 p-5">
-							<div class="space-y-1">
-								<h2 class="card-title text-base">Navigate</h2>
-								<p class="text-base-content/70 text-xs">
-									Public routes stay visible before sign-in. Protected routes
-									appear only after the client confirms an authenticated
-									session.
-								</p>
-							</div>
-							<ul class="menu w-full gap-1 p-0">
-								<For each={navigation()}>
-									{(item) => {
-										const Icon = item.icon;
-										return (
-											<li>
-												<Link
-													class={[
-														"gap-2",
-														{ "menu-active": isActivePath(item.to) },
-													]}
-													to={item.to}
-												>
-													<Icon class="size-4" />
-													{item.label}
-												</Link>
-											</li>
-										);
-									}}
-								</For>
-							</ul>
-						</div>
+								<ExternalLink aria-hidden="true" class="size-3.5" />
+							</button>
+						</Show>
 					</div>
-					<div class="card border border-base-300 bg-base-100/80 shadow-xs">
-						<div class="card-body gap-3 p-5">
-							<div class="space-y-1">
-								<h2 class="card-title text-base">Client status</h2>
-								<p class="text-base-content/70 text-xs">
-									{connectionMessage() ??
-										"Client settings and auth sessions are managed as shared client state."}
-								</p>
-							</div>
-							<div class="space-y-2 text-sm">
-								<div class="flex items-center justify-between gap-3">
-									<span class="text-base-content/70">API base URL</span>
-									<span class="max-w-[11rem] truncate font-medium">
-										{settings().apiBaseUrl || "Not configured"}
-									</span>
-								</div>
-								<div class="divider my-1" />
-								<div class="flex items-center justify-between gap-3">
-									<span class="text-base-content/70">Enabled sources</span>
-									<span class="font-medium">
-										{settings().enabledAuthSources.length}
-									</span>
-								</div>
-								<div class="flex items-center justify-between gap-3">
-									<span class="text-base-content/70">Active session</span>
-									<span class="font-medium">
-										{activeSessionDisplayName() ?? "None"}
-									</span>
-								</div>
-							</div>
-						</div>
-					</div>
+					<button
+						class="rail-command"
+						onClick={() => setCommanding(true)}
+						title={t("palette.open")}
+						type="button"
+					>
+						<Command aria-hidden="true" class="size-4 flex-none" />
+						<span class="flex-1 truncate text-left">
+							{t("palette.trigger")}
+						</span>
+						<kbd>{hostConfig.presentation.commandShortcut}</kbd>
+					</button>
+					<nav
+						aria-label={t("shell.main")}
+						class="flex min-h-0 flex-1 flex-col overflow-y-auto"
+					>
+						<ul>
+							<For each={leadItems()}>
+								{(item) => <li>{railLink(item)}</li>}
+							</For>
+						</ul>
+						<ul class="mt-auto pt-4">
+							<For each={clientItems()}>
+								{(item) => <li>{railLink(item)}</li>}
+							</For>
+						</ul>
+					</nav>
+					<dl class="rail-foot mt-2 space-y-1.5">
+						<dt class="sr-only">{t("common.server")}</dt>
+						<dd class="flex flex-col">
+							{serverStatus()}
+							<span class="muted truncate pl-4 font-mono text-[0.6875rem]">
+								{serverLabel()}
+							</span>
+						</dd>
+						<dt class="sr-only">{t("shell.session")}</dt>
+						<dd>
+							<StatusText
+								class="max-w-full"
+								label={activeSessionDisplayName() ?? t("shell.notSignedIn")}
+								tone={
+									activeSessionDisplayName() ? StatusTone.Ok : StatusTone.Idle
+								}
+							/>
+						</dd>
+					</dl>
 				</aside>
-				<main class="min-w-0 space-y-6">{props.children}</main>
+				<header class="app-strip">
+					<div class="min-w-0 flex-1">
+						<Brand />
+					</div>
+					<div class="text-xs">{serverStatus()}</div>
+					<button
+						aria-label={t("palette.open")}
+						class="strip-action"
+						onClick={() => setCommanding(true)}
+						title={t("palette.open")}
+						type="button"
+					>
+						<Command aria-hidden="true" class="size-[1.125rem]" />
+					</button>
+					<For each={stripItems()}>
+						{(item) => {
+							const Icon = item.icon;
+							return (
+								<Link
+									aria-current={isCurrent(item.to) ? "page" : undefined}
+									aria-label={t(item.label)}
+									class="strip-action"
+									title={t(item.label)}
+									to={item.to}
+								>
+									<Icon aria-hidden="true" class="size-[1.125rem]" />
+								</Link>
+							);
+						}}
+					</For>
+					<Show when={hostConfig.openInFullPage}>
+						<button
+							aria-label={t("shell.openInFullTab")}
+							class="strip-action"
+							onClick={openCurrentRouteInFullPage}
+							title={t("shell.openInFullTab")}
+							type="button"
+						>
+							<ExternalLink aria-hidden="true" class="size-[1.125rem]" />
+						</button>
+					</Show>
+				</header>
+				<main class="app-main" id="main" tabindex={-1}>
+					{props.children}
+				</main>
+				<nav aria-label={t("shell.mainCompact")} class="app-tabs">
+					<For each={tabItems()}>
+						{(item) => {
+							const Icon = item.icon;
+							return (
+								<Link
+									aria-current={isCurrent(item.to) ? "page" : undefined}
+									aria-label={t(item.label)}
+									class="app-tab"
+									to={item.to}
+								>
+									<Icon aria-hidden="true" class="size-[1.125rem]" />
+									<span class="max-w-full truncate px-1">
+										{t(item.tabLabel ?? item.label)}
+									</span>
+								</Link>
+							);
+						}}
+					</For>
+					<Show when={moreItems().length > 0}>
+						<button
+							aria-current={
+								moreItems().some((item) => isCurrent(item.to))
+									? "page"
+									: undefined
+							}
+							class="app-tab"
+							popovertarget="more-menu"
+							type="button"
+						>
+							<Ellipsis aria-hidden="true" class="size-[1.125rem]" />
+							{t("shell.more")}
+						</button>
+					</Show>
+				</nav>
+				<div
+					class="more-menu"
+					id="more-menu"
+					popover="auto"
+					ref={(element) => {
+						moreMenu = element;
+					}}
+				>
+					<ul>
+						<For each={moreItems()}>{(item) => <li>{moreLink(item)}</li>}</For>
+					</ul>
+				</div>
 			</div>
+			<Show when={commanding()}>
+				<Loading fallback={null}>
+					<CommandPalette onClose={() => setCommanding(false)} />
+				</Loading>
+			</Show>
 		</div>
 	);
 }

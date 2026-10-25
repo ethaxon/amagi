@@ -1,0 +1,4 @@
+@import "@ethaxon/amagi-app-core/globals.css";
+
+@source "./**/*.{ts,tsx}";
+@source not "./**/__tests__/**";

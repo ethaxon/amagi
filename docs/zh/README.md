@@ -7,95 +7,64 @@
 > — **𝓣𝓱𝓮 𝓔𝔁𝓬𝓮𝓹𝓽𝓲𝓸𝓷𝓪𝓵 𝓑𝓸𝓸𝓴𝓶𝓪𝓻𝓴-𝓜𝓪𝓷𝓪𝓰𝓲𝓷𝓰 𝓜𝓪𝓲𝓭 𝓐𝓷𝓭𝓻𝓸𝓲𝓭-**
 >
 
-<!-- placeholder for badgets -->
+<!-- placeholder for badges -->
 
 </div>
 
-## 📖 Introduction
+## 简介
 
-Amagi 是一个自托管的收藏夹控制平面（bookmark control plane）。
+Amagi 是一个自托管的书签控制平面（bookmark control plane）。
 
-它不是单纯的书签同步器。项目围绕云端持有收藏状态、规则驱动投影、手动 preview/apply 同步、浏览器能力差异，以及默认不进入普通浏览器书签树的私密 vault library 来设计。
+与传统书签同步工具不同，Amagi 将书签库统一托管在云端，并按设备与浏览器配置，通过显式规则将所需子树投影到各个浏览器中。
 
 > **状态：早期原型**
 >
-> amagi 尚未生产可用。当前架构、API、数据库 schema、配置面、浏览器扩展打包方式和同步协议都仍允许变化。不要把当前代码或文档视为稳定 release contract。
+> Amagi 仍处于早期开发阶段，尚未达到生产可用状态。API、数据库 schema、配置、浏览器扩展打包方式与同步协议均可能发生变化。
 
 ---
 
 [English](../../README.md) | [中文](README.md)
 
-## 使用 amagi
+## 核心特性
 
-当前还没有稳定的打包发布版本。本仓库首先是开发工作区和架构原型。
+- **云端统一书签库**：跨设备集中管理书签、文件夹、分隔符以及标签、备注、星标与阅读状态。
+- **规则驱动投影**：通过目标匹配与有序 `include` / `exclude` / `readonly` 规则为不同设备或浏览器生成独立书签投影，而非在所有终端镜像同一棵树。
+- **显式预览与确认同步**：同步前先预览新增、修改、删除与冲突，经用户确认后再写入浏览器，并提供映射重建、预览历史与冲突处理中心。
+- **HTML 与指定子树传输**：支持按指定位置与排除子树导入导出 Netscape 书签 HTML，桌面扩展支持浏览器原生子树双向传输。支持预览并导入 Raindrop、Pinboard 与 Pocket 导出文件。
+- **服务端搜索与审计活动流**：基于 PostgreSQL FTS 支持多条件检索（关键词、标签、星标及显式解锁后的私密库），并记录 owner-scoped 审计活动流。
+- **WebAuthn 二次解锁的私密库隔离**：私密书签库（Vault）默认与普通树、常规搜索、HTML 传输及同步流严格隔离，仅在限时可撤销的 WebAuthn Passkey 解锁会话内可访问。
+- **自托管与 OIDC 认证**：自主部署服务端（支持可配置 CORS），并接入一个或多个自有 OIDC 身份提供方。
 
-预期产品形态包括：
+## 平台支持
 
-- Rust + Axum API server，使用 PostgreSQL 作为持久化层
-- SeaORM / SeaQuery schema 与 repository 边界
-- 基于 SecurityDept token-set OIDC 的浏览器和 Dashboard 认证
-- 用于 library、sync、vault、conflict 管理的 Dashboard Web UI
-- 基于 WXT 的浏览器扩展壳层和共享 WebExtension adapter
-- 用于手动 preview/apply 编排的共享 TypeScript sync client
+- **Dashboard Web UI**：在任意现代浏览器中管理书签库、同步配置、规则与 HTML 导入导出。
+- **浏览器扩展**：支持桌面端 Chromium（Chrome / Edge）与 Firefox（WebExtension）。
+- **Safari 与移动端**：作为降级能力目标，优先通过 Web 端与 HTML 交换提供支持，不承诺原生书签树完整双向同步。
 
-当前实现是分阶段 baseline，不是完整产品。一些 surface 仍是骨架或窄纵切片，用来验证核心模型。
+## 自托管
 
-建议先阅读：
+使用 Docker Compose 运行 API、Dashboard 和 PostgreSQL 19。参阅[自托管部署指南](010-DEPLOYMENT.md)配置 HTTPS、OIDC 和备份。
 
-- [产品与架构](000-OVERVIEW.md)
-- [同步](005-SYNC.md)
-- [浏览器适配](006-BROWSER-ADAPTERS.md)
-- [安全](008-SECURITY.md)
-- [仓库与交付](009-REPOSITORY-AND-DELIVERY.md)
+## 文档
 
-## 开发本仓库
+完整的产品架构、领域模型、数据库、API、同步协议、Web UI 与安全设计文档位于 `docs/zh/` 与 `docs/en/`。
 
-本地开发、测试命令和文档检出要求见[贡献指南](CONTRIBUTING.md)。版本记录见[变更日志](CHANGELOG.md)。
+建议从[产品与架构概览](000-OVERVIEW.md)开始阅读，其中包含全部主题文档索引。
 
-## 当前架构边界
+## 参与贡献与变更记录
 
-- 云端数据库是 source of truth。浏览器原生书签树只是 projection。
-- 同步是规则驱动且显式的。默认流程是 scan、preview、用户确认、apply、ack。
-- normal library 和 vault library 是不同的安全与同步概念。vault 内容默认不得进入普通浏览器同步流。
-- 协议绑定的认证接口使用稳定的 `/api/auth/...` facade；业务资源使用带版本的 `/api/v1/...` API。
-- 浏览器扩展方向应收敛到 WXT + 共享 WebExtension adapter，而不是长期维护多套 per-browser adapter package。
-- Safari 和移动浏览器在原生书签控制能力明确解决前，都属于降级能力目标。
-
-## 文档地图
-
-源文档位于 `docs/en` 与 `docs/zh`。
-
-实现者入口：
-
-- [领域模型](002-DOMAIN-MODEL.md)
-- [数据库](003-DATABASE.md)
-- [API](004-API.md)
-- [同步](005-SYNC.md)
-- [Web UI](007-WEB-UI.md)
-- [仓库与交付](009-REPOSITORY-AND-DELIVERY.md)
-
-文档应描述当前行为或明确的未来计划。历史实施过程放在 `CHANGELOG.md` 或 `temp/IMPL_*` 迭代文件中。
-
-## 首阶段非目标
-
-- Safari 原生书签树完整双向同步
-- 移动端原生书签树控制
-- 端到端加密搜索
-- 实时 CRDT 协同
-- 复杂多租户团队共享
-- 稳定 public package 或 Docker release contract
-
-这些能力可以后续增加，但应从已文档化的 source-of-truth、projection、sync 和 vault 模型增量演进，而不是反向推翻这些基础。
+- 本地开发初始化、常用命令与文档维护约定：见[贡献指南](CONTRIBUTING.md)
+- 版本与变更记录：见[变更日志](CHANGELOG.md)
 
 ## 许可证
 
-[MPL-2.0](../../LICENSE.md)
+本项目基于 [MPL-2.0](../../LICENSE.md) 许可证开源。
 
 ## 命名
 
 项目名 `amagi` 取自《我是星际国家的恶德领主！》中的国家管理女仆机器人“天城”。
 
-在本项目中，amagi 的职责是收藏状态、同步投影、设备协调、授权、解锁与审计的控制平面。
+在本项目中，Amagi 承担书签状态、同步投影、设备协调、授权与审计控制平面的职责。
 
 ---
 

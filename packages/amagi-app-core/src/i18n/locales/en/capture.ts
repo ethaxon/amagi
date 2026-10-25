@@ -1,0 +1,45 @@
+export const enCapture = {
+	"capture.alreadySaved": "Already saved",
+	"capture.alreadySavedInCountPlaces": "Already saved in {count} places",
+	"capture.andCountMore": "and {count} more",
+	"capture.chooseALibraryFirst": "Choose a library first.",
+	"capture.couldNotCheckWhetherPage":
+		"Could not check whether this page is already saved. You can save it anyway.",
+	"capture.countDuplicateSkipped":
+		"{count} {count:duplicate|duplicates} skipped.",
+	"capture.countOfTotalSelected": "{count} of {total} selected",
+	"capture.createALibraryFirst": "Create a library first",
+	"capture.currentTabNotWebPage": "The current tab is not a web page.",
+	"capture.foldersLibraryCouldNotLoaded":
+		"The folders of this library could not be loaded",
+	"capture.inTheFolderName": "In the folder {name}.",
+	"capture.leaveEmptySaveStraightInto":
+		"Leave empty to save straight into the chosen folder.",
+	"capture.loadingLibraries": "Loading libraries…",
+	"capture.newFolder": "New folder",
+	"capture.noWebPagesOpenWindow": "No web pages are open in this window.",
+	"capture.notAvailable": "Not available",
+	"capture.notesCanHoldUpLimit": "Notes can hold up to {limit} characters.",
+	"capture.openInLibraries": "Open in Libraries",
+	"capture.openLibraries": "Open Libraries",
+	"capture.openTabsCouldNotRead": "The open tabs could not be read",
+	"capture.optional": "Optional",
+	"capture.readingOpenTabs": "Reading open tabs…",
+	"capture.saveBookmark": "Save bookmark",
+	"capture.saveCountTab": "Save {count} {count:tab|tabs}",
+	"capture.saveOpenTabs": "Save open tabs",
+	"capture.savedCountTab": "Saved {count} {count:tab|tabs}.",
+	"capture.selectAll": "Select all",
+	"capture.selectNone": "Select none",
+	"capture.sessionDate": "Session {date}",
+	"capture.show": "Show",
+	"capture.skipDuplicates": "Skip duplicates",
+	"capture.tabsToSave": "Tabs to save",
+	"capture.theBookmarkWasNotSaved": "The bookmark was not saved",
+	"capture.theTabsWereNotSaved": "The tabs were not saved",
+	"capture.upLimitTabsCanSaved":
+		"Up to {limit} tabs can be saved at once. Leave some out, then save the rest.",
+	"capture.useCurrentTab": "Use current tab",
+	"capture.whatSaveNeedsLibraryGo":
+		"What you save needs a library to go to. Create one, then come back.",
+} as const;

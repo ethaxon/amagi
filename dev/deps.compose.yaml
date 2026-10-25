@@ -1,0 +1,24 @@
+services:
+  postgres:
+    image: postgres:19-alpine
+    environment:
+      POSTGRES_USER: amagi
+      POSTGRES_PASSWORD: amagi
+      POSTGRES_DB: amagi
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres19:/var/lib/postgresql
+
+  dexidp:
+    image: dexidp/dex:v2.46.1-alpine
+    command: ["dex", "serve", "/etc/dex/config.yaml"]
+    ports:
+      - "5556:5556"
+    volumes:
+      - ./dev/dex-config:/etc/dex:ro
+      - dex_data:/var/dex
+
+volumes:
+  postgres19:
+  dex_data:

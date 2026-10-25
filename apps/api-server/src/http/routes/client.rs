@@ -1,3 +1,4 @@
+use super::paths;
 use axum::{Json, Router, extract::State, routing::get};
 use rovo::schemars::JsonSchema;
 use serde::Serialize;
@@ -5,17 +6,27 @@ use serde::Serialize;
 use crate::app::AppState;
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/api/client/meta", get(client_meta))
+    Router::new().route(paths::CLIENT_META, get(client_meta))
 }
 
-async fn client_meta(State(state): State<AppState>) -> Json<ClientMetaResponse> {
-    Json(ClientMetaResponse::from_state(&state))
+async fn client_meta(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> impl axum::response::IntoResponse {
+    let (platform, browser) = super::spoke_environment::from_headers(&headers);
+    let name =
+        super::spoke_environment::suggested_spoke_name(platform.as_deref(), browser.as_deref());
+    (
+        [(axum::http::header::CACHE_CONTROL, "private, no-store")],
+        Json(ClientMetaResponse::from_state(&state, name)),
+    )
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientMetaResponse {
     pub service: String,
+    pub suggested_spoke_name: String,
     pub default_oidc_source: Option<String>,
     pub oidc_sources: Vec<ClientOidcSourceView>,
 }
@@ -41,32 +52,30 @@ impl ClientMetaResponse {
     pub fn placeholder() -> Self {
         Self {
             service: "amagi-api-server".to_owned(),
+            suggested_spoke_name: "Amagi".into(),
             default_oidc_source: None,
             oidc_sources: Vec::new(),
         }
     }
 
-    fn from_state(state: &AppState) -> Self {
-        let token_set = &state.auth.securitydept.token_set;
-        let mut oidc_sources = token_set
+    fn from_state(state: &AppState, suggested_spoke_name: String) -> Self {
+        let oidc_sources = state
+            .config
             .oidc_sources
-            .values()
+            .keys()
             .map(|source| ClientOidcSourceView {
-                source: source.host.source_key.clone(),
-                display_name: source.host.source_key.clone(),
+                source: source.clone(),
+                display_name: source.clone(),
                 source_type: ClientOidcSourceType::OidcTokenSet,
-                login_path: token_set
-                    .facade_paths
-                    .start
-                    .replace("{source}", &source.host.source_key),
-                config_projection_path: source.host.frontend_config_projection_path.clone(),
+                login_path: paths::oidc_source_path(paths::OIDC_START, source),
+                config_projection_path: paths::oidc_source_path(paths::OIDC_CONFIG, source),
             })
-            .collect::<Vec<_>>();
-        oidc_sources.sort_by(|left, right| left.source.cmp(&right.source));
+            .collect();
 
         Self {
             service: "amagi-api-server".to_owned(),
-            default_oidc_source: token_set.default_oidc_source.clone(),
+            suggested_spoke_name,
+            default_oidc_source: state.config.default_oidc_source.clone(),
             oidc_sources,
         }
     }
@@ -117,12 +126,13 @@ mod tests {
 
     #[tokio::test]
     async fn client_meta_lists_public_oidc_sources_without_secrets() {
-        let app = build_app(build_state(sample_config()).await);
+        let app = build_app(build_state(sample_config()).await.unwrap());
 
         let response = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/client/meta")
+                    .uri("/api/v1/client/meta")
+                    .header("user-agent", "Mozilla/5.0 (Android) Firefox/124")
                     .body(axum::body::Body::empty())
                     .expect("request builds"),
             )
@@ -131,13 +141,17 @@ mod tests {
 
         assert_eq!(response.status(), axum::http::StatusCode::OK);
 
+        assert!(response.headers().get("www-authenticate").is_none());
         let body = to_bytes(response.into_body(), usize::MAX)
             .await
             .expect("body is readable");
         let payload: Value = serde_json::from_slice(&body).expect("response is JSON");
 
         assert_eq!(payload["service"], "amagi-api-server");
+        assert_eq!(payload["suggestedSpokeName"], "Android · Firefox");
         assert_eq!(payload["defaultOidcSource"], "primary");
+        assert!(payload.get("vaultOrigin").is_none());
+        assert!(payload.get("vault").is_none());
         let sources = payload["oidcSources"].as_array().expect("sources");
         assert_eq!(sources.len(), 2);
         // sorted by source key
@@ -165,37 +179,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn client_meta_does_not_require_bearer_token() {
-        let app = build_app(build_state(sample_config()).await);
-
-        let response = app
-            .oneshot(
-                Request::builder()
-                    .uri("/api/client/meta")
-                    .body(axum::body::Body::empty())
-                    .expect("request builds"),
-            )
-            .await
-            .expect("router responds");
-
-        assert_eq!(response.status(), axum::http::StatusCode::OK);
-        assert_eq!(
-            response
-                .headers()
-                .get("www-authenticate")
-                .and_then(|value| value.to_str().ok()),
-            None
-        );
-    }
-
-    #[tokio::test]
     async fn client_meta_returns_empty_sources_when_unconfigured() {
-        let app = build_app(build_state(ApiServerConfig::default()).await);
+        let app = build_app(build_state(ApiServerConfig::default()).await.unwrap());
 
         let response = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/client/meta")
+                    .uri("/api/v1/client/meta")
                     .body(axum::body::Body::empty())
                     .expect("request builds"),
             )
@@ -209,6 +199,7 @@ mod tests {
             .expect("body is readable");
         let payload: Value = serde_json::from_slice(&body).expect("response is JSON");
 
+        assert_eq!(payload["suggestedSpokeName"], "Amagi");
         assert_eq!(payload["service"], "amagi-api-server");
         assert!(
             payload["defaultOidcSource"].is_null()

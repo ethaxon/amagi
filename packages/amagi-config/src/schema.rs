@@ -4,7 +4,8 @@ use schemars::{JsonSchema, schema_for};
 use serde::Deserialize;
 
 use crate::model::{
-    ApiServerConfig, DatabaseConfig, OidcSourceConfig, ServerConfig, TokenSetConfig,
+    ApiServerConfig, CorsConfig, DatabaseConfig, OidcSourceConfig, ResourceGrantsConfig,
+    ServerConfig, TokenSetConfig, VaultConfig,
 };
 
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
@@ -16,6 +17,10 @@ struct ApiServerConfigInput {
     pub oidc_sources: BTreeMap<String, OidcSourceConfig>,
     pub token_set: TokenSetConfig,
     pub database: DatabaseConfig,
+    pub clients: BTreeMap<String, crate::ClientManifestConfig>,
+    pub cors: CorsConfig,
+    pub vault: VaultConfig,
+    pub resource_grants: ResourceGrantsConfig,
 }
 
 impl ApiServerConfig {

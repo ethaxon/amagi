@@ -1,22 +1,24 @@
 [package]
 name = "amagi-bookmarks"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 edition = "2024"
 
 [dependencies]
 amagi-db = { workspace = true }
 chrono = { workspace = true }
-html-escape = { workspace = true }
+hex = { workspace = true }
+reqwest = { workspace = true }
 rovo = { workspace = true }
 scraper = { workspace = true }
 sea-orm = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 snafu = { workspace = true }
+tokio = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
 amagi-config = { workspace = true }
 amagi-test-utils = { workspace = true }
-tokio = { workspace = true }

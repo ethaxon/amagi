@@ -13,6 +13,19 @@
 		"enabled": true,
 		"rules": {
 			"recommended": true,
+			"style": {
+				"noRestrictedImports": {
+					"level": "error",
+					"options": {
+						"paths": {
+							"@lucide/solid": "Import individual icons from '@lucide/solid/icons/<kebab-name>' to avoid loading 2,400+ unbundled JSX modules in Vite dev.",
+							"@lucide/solid/icons": "Import individual icons from '@lucide/solid/icons/<kebab-name>' instead of the icons barrel.",
+							"effect": "Import Effect modules from subpaths such as 'effect/Effect', 'effect/Layer', 'effect/Context', and 'effect/ManagedRuntime' instead of the root barrel.",
+							"es-toolkit": "Import utilities from category subpaths such as 'es-toolkit/predicate' or 'es-toolkit/object' instead of the root barrel."
+						}
+					}
+				}
+			},
 			"suspicious": {
 				"noConfusingVoidType": "off"
 			}
@@ -59,6 +72,10 @@
 		]
 	},
 	"overrides": [
+		{
+			"includes": ["amagi.config.schema.json"],
+			"formatter": { "enabled": false }
+		},
 		{
 			"includes": [".vscode/**/*.json"],
 			"json": {

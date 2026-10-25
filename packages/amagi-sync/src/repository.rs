@@ -1,12 +1,21 @@
+use std::collections::HashMap;
+
+use amagi_bookmarks::LibraryKind;
+
 use amagi_db::entities::{
-    browser_clients, devices, libraries, library_heads, node_client_mappings, node_revisions,
-    sync_conflicts, sync_cursors, sync_previews, sync_profile_rules, sync_profile_targets,
-    sync_profiles,
+    audit_events, bookmark_meta, bookmark_nodes, libraries, library_heads, peer_node_mappings,
+    spokes, sync_conflicts, sync_cursors, sync_merge_plans, sync_peers, sync_profile_rules,
+    sync_profile_targets, sync_profiles, users,
 };
-use chrono::{Duration, Utc};
+use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, IntoActiveModel,
-    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, FromQueryResult,
+    IntoActiveModel, JoinType, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
+    Select, Set,
+    sea_query::{
+        Expr, LockType, NullOrdering, OnConflict, Order, SelectStatement,
+        extension::postgres::PgExpr,
+    },
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -16,191 +25,210 @@ use uuid::Uuid;
 use crate::{
     SyncError, SyncResult,
     model::{
-        AcceptedLocalMutationView, BrowserClientRegistrationRequest, BrowserClientView,
-        CreateSyncProfileRequest, CreateSyncProfileRuleRequest, CreateSyncProfileTargetRequest,
-        CursorSummaryView, DeviceRegistrationRequest, DeviceView, LocalMutationInput,
-        NodeClientMappingView, PreviewSummaryView, ServerOpView, SyncConflictView, SyncLibraryView,
-        SyncProfileDetailView, SyncProfileRuleView, SyncProfileTargetView, SyncProfileView,
-        UpdateSyncProfileRequest, UpdateSyncProfileRuleRequest,
+        ConflictResolution, ConflictStateFilter, CreateSyncProfileRequest,
+        CreateSyncProfileRuleRequest, CreateSyncProfileTargetRequest, CursorSummaryView,
+        RebuildMappingsResponse, SpokeRegistrationRequest, SpokeView, SyncLibraryView,
+        SyncPeerRegistrationRequest, SyncPeerView, SyncProfileDetailView, SyncProfileRuleView,
+        SyncProfileTargetView, SyncProfileView, UpdateSyncProfileRequest,
+        UpdateSyncProfileRuleRequest,
     },
+    policy::{NodeProjection, ProfileTargets, Projection, ProjectionRules},
 };
 
-const DEFAULT_DEVICE_TRUST_LEVEL: &str = "trusted";
 const DEFAULT_PROFILE_NAME: &str = "Default Manual Sync";
 
-pub(crate) struct InsertPreviewParams<'a> {
-    pub owner_user_id: Uuid,
-    pub browser_client_id: Uuid,
+#[derive(FromQueryResult)]
+pub(crate) struct NormalLibrary {
+    pub(crate) id: Uuid,
+    pub(crate) name: String,
+    owner_user_id: Uuid,
+}
+
+impl NormalLibrary {
+    pub(crate) fn owner_user_id(&self) -> Uuid {
+        self.owner_user_id
+    }
+}
+
+fn owned_normal_libraries(owner: Uuid) -> Select<libraries::Entity> {
+    libraries::Entity::find()
+        .filter(libraries::Column::OwnerUserId.eq(owner))
+        .filter(libraries::Column::Kind.eq(LibraryKind::Normal.as_str()))
+}
+
+fn normal_library_rows(owner: Uuid) -> Select<libraries::Entity> {
+    owned_normal_libraries(owner).select_only().columns([
+        libraries::Column::Id,
+        libraries::Column::Name,
+        libraries::Column::OwnerUserId,
+    ])
+}
+
+#[derive(FromQueryResult)]
+pub(crate) struct RebuildMappingRow {
     pub library_id: Uuid,
+    pub server_node_id: Uuid,
+    pub client_external_id: String,
+}
+
+#[derive(FromQueryResult)]
+pub(crate) struct PreviewHistoryRow {
+    pub id: Uuid,
+    pub peer_id: Uuid,
+    pub browser_family: String,
+    pub resolved_name_snapshot: String,
+    pub library_id: Uuid,
+    pub library_name: String,
     pub base_clock: i64,
-    pub to_clock: i64,
-    pub status: &'a str,
-    pub request_hash: String,
-    pub summary: &'a PreviewSummaryView,
-    pub server_ops: &'a [ServerOpView],
-    pub accepted_local_mutations: &'a [AcceptedLocalMutationView],
-    pub conflicts: &'a [SyncConflictView],
+    pub remote_clock: i64,
+    pub status: String,
+    pub summary_json: Value,
+    pub expires_at: chrono::DateTime<chrono::FixedOffset>,
+    pub created_at: chrono::DateTime<chrono::FixedOffset>,
+    pub applied_at: Option<chrono::DateTime<chrono::FixedOffset>>,
 }
 
 pub struct SyncRepository;
 
 impl SyncRepository {
-    pub async fn upsert_device(
+    pub async fn update_spoke_environment(
         txn: &DatabaseTransaction,
-        owner_user_id: Uuid,
-        request: &DeviceRegistrationRequest,
-    ) -> SyncResult<devices::Model> {
-        let now = now();
-        let device_id = match request.device_id.as_deref() {
-            Some(device_id) => {
-                Uuid::parse_str(device_id).map_err(|_| SyncError::InvalidRequest {
-                    code: "device_id_invalid",
-                    message: "device.deviceId must be a UUID".to_owned(),
-                })?
-            }
-            None => Uuid::now_v7(),
-        };
-
-        let existing = devices::Entity::find_by_id(device_id)
-            .filter(devices::Column::UserId.eq(owner_user_id))
-            .one(txn)
-            .await
-            .map_err(|_| SyncError::DatabaseQuery {
-                action: "load device for register",
-            })?;
-
-        match existing {
-            Some(device) => {
-                let mut active = device.into_active_model();
-                active.device_name = Set(request.device_name.trim().to_owned());
-                active.device_type = Set(request.device_type.trim().to_owned());
-                active.platform = Set(request.platform.trim().to_owned());
-                active.last_seen_at = Set(Some(now));
-                active
-                    .update(txn)
-                    .await
-                    .map_err(|_| SyncError::DatabaseQuery {
-                        action: "update device for register",
-                    })
-            }
-            None if request.device_id.is_some() => Err(SyncError::DeviceNotFound),
-            None => devices::ActiveModel {
-                id: Set(device_id),
-                user_id: Set(owner_user_id),
-                device_name: Set(request.device_name.trim().to_owned()),
-                device_type: Set(request.device_type.trim().to_owned()),
-                platform: Set(request.platform.trim().to_owned()),
-                trust_level: Set(DEFAULT_DEVICE_TRUST_LEVEL.to_owned()),
-                last_seen_at: Set(Some(now)),
-                ..Default::default()
-            }
-            .insert(txn)
-            .await
-            .map_err(|_| SyncError::DatabaseQuery {
-                action: "insert device for register",
-            }),
+        spoke_id: Uuid,
+        request: &SpokeRegistrationRequest,
+    ) -> SyncResult<spokes::Model> {
+        spokes::ActiveModel {
+            id: Set(spoke_id),
+            spoke_name: Set(request.spoke_name.trim().to_owned()),
+            spoke_type: Set(request.spoke_type.trim().to_owned()),
+            platform: Set(request.platform.trim().to_owned()),
+            ..Default::default()
         }
+        .update(txn)
+        .await
+        .map_err(|_| SyncError::DatabaseQuery {
+            action: "update spoke environment",
+        })
     }
 
-    pub async fn upsert_browser_client(
+    pub async fn upsert_peer(
         txn: &DatabaseTransaction,
-        device_id: Uuid,
-        request: &BrowserClientRegistrationRequest,
-    ) -> SyncResult<browser_clients::Model> {
+        spoke: &spokes::Model,
+        request: &SyncPeerRegistrationRequest,
+    ) -> SyncResult<sync_peers::Model> {
         let now = now();
-        let existing = browser_clients::Entity::find()
-            .filter(browser_clients::Column::DeviceId.eq(device_id))
-            .filter(
-                browser_clients::Column::ExtensionInstanceId
-                    .eq(request.extension_instance_id.trim().to_owned()),
-            )
+        let existing = sync_peers::Entity::find()
+            .filter(sync_peers::Column::SpokeId.eq(spoke.id))
+            .filter(sync_peers::Column::LocalStoreKey.eq(&request.local_store_key))
             .one(txn)
             .await
             .map_err(|_| SyncError::DatabaseQuery {
-                action: "load browser client for register",
+                action: "load sync peer for register",
             })?;
 
+        let existing = if let Some(id) = request.existing_peer_id {
+            let selected = Self::find_peer_for_owner(txn, spoke.user_id, id).await?;
+            if selected.transient
+                || existing.as_ref().is_some_and(|bound| bound.id != id)
+                || (selected.spoke_id.is_some() && existing.is_none())
+            {
+                return Err(SyncError::InvalidRequest {
+                    code: "peer_binding_invalid",
+                    message: "Peer or local store is already bound".into(),
+                });
+            }
+            Some(selected)
+        } else {
+            existing
+        };
         match existing {
-            Some(client) => {
-                let mut active = client.into_active_model();
-                active.browser_family = Set(request.browser_family.trim().to_owned());
-                active.browser_profile_name = Set(request
-                    .browser_profile_name
+            Some(peer) => {
+                let binding_generation = peer.binding_generation;
+                let attaching = peer.spoke_id.is_none();
+                let mut active = peer.into_active_model();
+                if attaching {
+                    active.spoke_id = Set(Some(spoke.id));
+                    active.local_store_key = Set(Some(request.local_store_key.clone()));
+                    active.binding_generation = Set(binding_generation + 1);
+                }
+                active.last_observed_browser_family = Set(request.browser_family.trim().to_owned());
+                active.last_observed_host_profile_name = Set(request
+                    .host_profile_name
                     .as_deref()
                     .map(str::trim)
                     .map(ToOwned::to_owned));
-                active.capabilities_json = Set(request.capabilities.clone());
+                active.last_observed_capabilities_json = Set(request.capabilities.clone());
                 active.last_seen_at = Set(Some(now));
                 active
                     .update(txn)
                     .await
                     .map_err(|_| SyncError::DatabaseQuery {
-                        action: "update browser client for register",
+                        action: "update sync peer for register",
                     })
             }
-            None => browser_clients::ActiveModel {
+            None => sync_peers::ActiveModel {
                 id: Set(Uuid::now_v7()),
-                device_id: Set(device_id),
-                browser_family: Set(request.browser_family.trim().to_owned()),
-                browser_profile_name: Set(request
-                    .browser_profile_name
+                spoke_id: Set(Some(spoke.id)),
+                owner_user_id: Set(spoke.user_id),
+                last_known_name: Set(spoke.display_name().to_owned()),
+                last_observed_browser_family: Set(request.browser_family.trim().to_owned()),
+                last_observed_host_profile_name: Set(request
+                    .host_profile_name
                     .as_deref()
                     .map(str::trim)
                     .map(ToOwned::to_owned)),
-                extension_instance_id: Set(request.extension_instance_id.trim().to_owned()),
-                capabilities_json: Set(request.capabilities.clone()),
+                local_store_key: Set(Some(request.local_store_key.clone())),
+                last_observed_capabilities_json: Set(request.capabilities.clone()),
                 last_seen_at: Set(Some(now)),
                 ..Default::default()
             }
             .insert(txn)
             .await
             .map_err(|_| SyncError::DatabaseQuery {
-                action: "insert browser client for register",
+                action: "insert sync peer for register",
             }),
         }
     }
 
-    pub async fn find_browser_client_for_owner(
+    pub async fn find_peer_for_owner(
         txn: &DatabaseTransaction,
         owner_user_id: Uuid,
-        browser_client_id: Uuid,
-    ) -> SyncResult<browser_clients::Model> {
-        let client = browser_clients::Entity::find_by_id(browser_client_id)
+        peer_id: Uuid,
+    ) -> SyncResult<sync_peers::Model> {
+        owned_sync_peers(owner_user_id)
+            .filter(sync_peers::Column::Id.eq(peer_id))
             .one(txn)
             .await
             .map_err(|_| SyncError::DatabaseQuery {
-                action: "load browser client",
+                action: "load sync peer",
             })?
-            .ok_or(SyncError::BrowserClientNotFound)?;
-
-        let device = devices::Entity::find_by_id(client.device_id)
-            .filter(devices::Column::UserId.eq(owner_user_id))
-            .one(txn)
-            .await
-            .map_err(|_| SyncError::DatabaseQuery {
-                action: "load browser client owner device",
-            })?;
-
-        if device.is_none() {
-            return Err(SyncError::BrowserClientNotFound);
-        }
-
-        Ok(client)
+            .ok_or(SyncError::SyncPeerNotFound)
     }
 
-    pub async fn find_device_for_owner(
+    pub async fn find_spoke_for_owner(
         txn: &DatabaseTransaction,
         owner_user_id: Uuid,
-        device_id: Uuid,
-    ) -> SyncResult<devices::Model> {
-        devices::Entity::find_by_id(device_id)
-            .filter(devices::Column::UserId.eq(owner_user_id))
+        spoke_id: Uuid,
+    ) -> SyncResult<spokes::Model> {
+        spokes::Entity::find_by_id(spoke_id)
+            .filter(spokes::Column::UserId.eq(owner_user_id))
             .one(txn)
             .await
             .map_err(|_| SyncError::DatabaseQuery {
-                action: "load sync target device",
+                action: "load sync target spoke",
             })?
-            .ok_or(SyncError::DeviceNotFound)
+            .ok_or(SyncError::SpokeNotFound)
+    }
+
+    pub async fn lock_peer(txn: &DatabaseTransaction, peer_id: Uuid) -> SyncResult<()> {
+        sync_peers::Entity::find_by_id(peer_id)
+            .lock_exclusive()
+            .one(txn)
+            .await
+            .map_err(|_| SyncError::DatabaseQuery {
+                action: "lock sync peer for mapping changes",
+            })?
+            .ok_or(SyncError::SyncPeerNotFound)?;
+        Ok(())
     }
 
     pub async fn find_library_for_owner(
@@ -218,13 +246,30 @@ impl SyncRepository {
             .ok_or(SyncError::LibraryNotFound)
     }
 
+    pub async fn lock_library_for_owner(
+        txn: &DatabaseTransaction,
+        owner: Uuid,
+        library_id: Uuid,
+        lock: LockType,
+    ) -> SyncResult<libraries::Model> {
+        libraries::Entity::find_by_id(library_id)
+            .filter(libraries::Column::OwnerUserId.eq(owner))
+            .lock(lock)
+            .one(txn)
+            .await
+            .map_err(|_| SyncError::DatabaseQuery {
+                action: "lock sync library",
+            })?
+            .ok_or(SyncError::LibraryNotFound)
+    }
+
     pub async fn list_libraries_for_owner(
         txn: &DatabaseTransaction,
         owner_user_id: Uuid,
-    ) -> SyncResult<Vec<libraries::Model>> {
-        libraries::Entity::find()
-            .filter(libraries::Column::OwnerUserId.eq(owner_user_id))
+    ) -> SyncResult<Vec<NormalLibrary>> {
+        normal_library_rows(owner_user_id)
             .order_by_asc(libraries::Column::CreatedAt)
+            .into_model::<NormalLibrary>()
             .all(txn)
             .await
             .map_err(|_| SyncError::DatabaseQuery {
@@ -246,15 +291,76 @@ impl SyncRepository {
             .ok_or(SyncError::LibraryNotFound)
     }
 
+    pub async fn library_head_clocks(
+        txn: &DatabaseTransaction,
+        library_ids: &[Uuid],
+    ) -> SyncResult<HashMap<Uuid, i64>> {
+        if library_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        library_heads::Entity::find()
+            .filter(library_heads::Column::LibraryId.is_in(library_ids.iter().copied()))
+            .select_only()
+            .columns([
+                library_heads::Column::LibraryId,
+                library_heads::Column::CurrentRevisionClock,
+            ])
+            .into_tuple::<(Uuid, i64)>()
+            .all(txn)
+            .await
+            .map(|rows| rows.into_iter().collect())
+            .map_err(|_| SyncError::DatabaseQuery {
+                action: "load library head clocks",
+            })
+    }
+
+    pub async fn find_library_root_id(
+        txn: &DatabaseTransaction,
+        library_id: Uuid,
+    ) -> SyncResult<Uuid> {
+        bookmark_nodes::Entity::find()
+            .filter(bookmark_nodes::Column::LibraryId.eq(library_id))
+            .filter(bookmark_nodes::Column::ParentId.is_null())
+            .filter(bookmark_nodes::Column::NodeType.eq("folder"))
+            .filter(bookmark_nodes::Column::IsDeleted.eq(false))
+            .order_by_asc(bookmark_nodes::Column::Id)
+            .select_only()
+            .column(bookmark_nodes::Column::Id)
+            .into_tuple::<Uuid>()
+            .one(txn)
+            .await
+            .map_err(|_| SyncError::DatabaseQuery {
+                action: "load library root folder id",
+            })?
+            .ok_or(SyncError::LibraryNotFound)
+    }
+
+    pub async fn lock_library_head_clock(
+        txn: &DatabaseTransaction,
+        library_id: Uuid,
+    ) -> SyncResult<i64> {
+        library_heads::Entity::find_by_id(library_id)
+            .lock_shared()
+            .one(txn)
+            .await
+            .map_err(|_| SyncError::DatabaseQuery {
+                action: "lock library head for mapping rebuild",
+            })?
+            .map(|head| head.current_revision_clock)
+            .ok_or(SyncError::LibraryNotFound)
+    }
+
     pub async fn ensure_default_profile(
         txn: &DatabaseTransaction,
         owner_user_id: Uuid,
     ) -> SyncResult<sync_profiles::Model> {
+        Self::lock_profile_owner(txn, owner_user_id).await?;
         if let Some(profile) = sync_profiles::Entity::find()
             .filter(sync_profiles::Column::UserId.eq(owner_user_id))
             .filter(sync_profiles::Column::Mode.eq("manual"))
             .filter(sync_profiles::Column::Enabled.eq(true))
             .order_by_asc(sync_profiles::Column::CreatedAt)
+            .order_by_asc(sync_profiles::Column::Id)
             .one(txn)
             .await
             .map_err(|_| SyncError::DatabaseQuery {
@@ -332,6 +438,7 @@ impl SyncRepository {
         sync_profiles::Entity::find()
             .filter(sync_profiles::Column::UserId.eq(owner_user_id))
             .order_by_asc(sync_profiles::Column::CreatedAt)
+            .order_by_asc(sync_profiles::Column::Id)
             .all(txn)
             .await
             .map_err(|_| SyncError::DatabaseQuery {
@@ -346,7 +453,9 @@ impl SyncRepository {
         sync_profiles::Entity::find()
             .filter(sync_profiles::Column::UserId.eq(owner_user_id))
             .filter(sync_profiles::Column::Enabled.eq(true))
+            .filter(sync_profiles::Column::Mode.is_in(["manual", "scheduled"]))
             .order_by_asc(sync_profiles::Column::CreatedAt)
+            .order_by_asc(sync_profiles::Column::Id)
             .all(txn)
             .await
             .map_err(|_| SyncError::DatabaseQuery {
@@ -375,7 +484,7 @@ impl SyncRepository {
         profile_id: Uuid,
     ) -> SyncResult<sync_profiles::Model> {
         let profile = Self::find_profile_for_owner(txn, owner_user_id, profile_id).await?;
-        if !profile.enabled {
+        if !profile.enabled || !matches!(profile.mode.as_str(), "manual" | "scheduled") {
             return Err(SyncError::ProfileDisabled);
         }
         Ok(profile)
@@ -388,11 +497,37 @@ impl SyncRepository {
         sync_profile_rules::Entity::find()
             .filter(sync_profile_rules::Column::ProfileId.eq(profile_id))
             .order_by_asc(sync_profile_rules::Column::RuleOrder)
+            .order_by_asc(sync_profile_rules::Column::CreatedAt)
+            .order_by_asc(sync_profile_rules::Column::Id)
             .all(txn)
             .await
             .map_err(|_| SyncError::DatabaseQuery {
                 action: "list sync profile rules",
             })
+    }
+
+    pub async fn list_profile_rules_for_profiles(
+        txn: &DatabaseTransaction,
+        profile_ids: &[Uuid],
+    ) -> SyncResult<HashMap<Uuid, Vec<sync_profile_rules::Model>>> {
+        if profile_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let rules = sync_profile_rules::Entity::find()
+            .filter(sync_profile_rules::Column::ProfileId.is_in(profile_ids.iter().copied()))
+            .order_by_asc(sync_profile_rules::Column::RuleOrder)
+            .order_by_asc(sync_profile_rules::Column::CreatedAt)
+            .order_by_asc(sync_profile_rules::Column::Id)
+            .all(txn)
+            .await
+            .map_err(|_| SyncError::DatabaseQuery {
+                action: "list sync profile rules",
+            })?;
+        let mut by_profile = HashMap::<Uuid, Vec<sync_profile_rules::Model>>::new();
+        for rule in rules {
+            by_profile.entry(rule.profile_id).or_default().push(rule);
+        }
+        Ok(by_profile)
     }
 
     pub async fn list_profile_targets(
@@ -407,6 +542,111 @@ impl SyncRepository {
             .map_err(|_| SyncError::DatabaseQuery {
                 action: "list sync profile targets",
             })
+    }
+
+    pub async fn list_profile_targets_for_profiles(
+        txn: &DatabaseTransaction,
+        profile_ids: &[Uuid],
+    ) -> SyncResult<ProfileTargets> {
+        if profile_ids.is_empty() {
+            return Ok(ProfileTargets::new());
+        }
+        let targets = sync_profile_targets::Entity::find()
+            .filter(sync_profile_targets::Column::ProfileId.is_in(profile_ids.iter().copied()))
+            .order_by_asc(sync_profile_targets::Column::CreatedAt)
+            .all(txn)
+            .await
+            .map_err(|_| SyncError::DatabaseQuery {
+                action: "list sync profile targets",
+            })?;
+        let mut by_profile = ProfileTargets::new();
+        for target in targets {
+            by_profile
+                .entry(target.profile_id)
+                .or_default()
+                .push(target);
+        }
+        Ok(by_profile)
+    }
+
+    pub async fn profile_targets_for_owner(
+        txn: &DatabaseTransaction,
+        owner_user_id: Uuid,
+    ) -> SyncResult<ProfileTargets> {
+        let profile_ids = sync_profiles::Entity::find()
+            .filter(sync_profiles::Column::UserId.eq(owner_user_id))
+            .filter(sync_profiles::Column::Enabled.eq(true))
+            .select_only()
+            .column(sync_profiles::Column::Id)
+            .into_query();
+        let targets = sync_profile_targets::Entity::find()
+            .filter(sync_profile_targets::Column::ProfileId.in_subquery(profile_ids))
+            .all(txn)
+            .await
+            .map_err(|_| SyncError::DatabaseQuery {
+                action: "load enabled sync profile targets",
+            })?;
+        let mut by_profile = ProfileTargets::new();
+        for target in targets {
+            by_profile
+                .entry(target.profile_id)
+                .or_default()
+                .push(target);
+        }
+        Ok(by_profile)
+    }
+
+    pub async fn projection_nodes(
+        txn: &DatabaseTransaction,
+        library: &libraries::Model,
+        profile_id: Uuid,
+    ) -> SyncResult<(Vec<bookmark_nodes::Model>, NodeProjection)> {
+        let rules = Self::list_profile_rules(txn, profile_id).await?;
+        let (nodes, tags) = Self::load_projection_tree(txn, library, false).await?;
+        let projection = ProjectionRules::new(&rules).nodes(&library.kind, &nodes, &tags);
+        Ok((nodes, projection))
+    }
+
+    pub async fn load_projection_tree(
+        txn: &DatabaseTransaction,
+        library: &libraries::Model,
+        live_only: bool,
+    ) -> SyncResult<(Vec<bookmark_nodes::Model>, HashMap<Uuid, Vec<String>>)> {
+        if library.kind == LibraryKind::Vault.as_str() {
+            return Err(SyncError::VaultSyncNotSupported);
+        }
+        let mut tree_query =
+            bookmark_nodes::Entity::find().filter(bookmark_nodes::Column::LibraryId.eq(library.id));
+        if live_only {
+            tree_query = tree_query
+                .filter(bookmark_nodes::Column::IsDeleted.eq(false))
+                .order_by_asc(bookmark_nodes::Column::SortKey)
+                .order_by_asc(bookmark_nodes::Column::Id);
+        }
+        let nodes = tree_query
+            .all(txn)
+            .await
+            .map_err(|_| SyncError::DatabaseQuery {
+                action: "load nodes for sync projection",
+            })?;
+        let mut tags = HashMap::new();
+        if !nodes.is_empty() {
+            let node_ids: Vec<Uuid> = nodes.iter().map(|node| node.id).collect();
+            for chunk in node_ids.chunks(4096) {
+                let rows = bookmark_meta::Entity::find()
+                    .filter(bookmark_meta::Column::NodeId.is_in(chunk.iter().copied()))
+                    .select_only()
+                    .columns([bookmark_meta::Column::NodeId, bookmark_meta::Column::Tags])
+                    .into_tuple::<(Uuid, Vec<String>)>()
+                    .all(txn)
+                    .await
+                    .map_err(|_| SyncError::DatabaseQuery {
+                        action: "load tags for sync projection",
+                    })?;
+                tags.extend(rows);
+            }
+        }
+        Ok((nodes, tags))
     }
 
     pub async fn count_enabled_manual_profiles(
@@ -428,12 +668,14 @@ impl SyncRepository {
         txn: &DatabaseTransaction,
         owner_user_id: Uuid,
         request: &CreateSyncProfileRequest,
+        schedule_interval_minutes: Option<i32>,
     ) -> SyncResult<sync_profiles::Model> {
         sync_profiles::ActiveModel {
             id: Set(Uuid::now_v7()),
             user_id: Set(owner_user_id),
             name: Set(request.name.trim().to_owned()),
             mode: Set(request.mode.trim().to_owned()),
+            schedule_interval_minutes: Set(schedule_interval_minutes),
             default_direction: Set(request.default_direction.trim().to_owned()),
             conflict_policy: Set(request.conflict_policy.trim().to_owned()),
             enabled: Set(true),
@@ -450,13 +692,21 @@ impl SyncRepository {
         txn: &DatabaseTransaction,
         profile: sync_profiles::Model,
         request: &UpdateSyncProfileRequest,
+        schedule_interval_minutes: Option<i32>,
     ) -> SyncResult<sync_profiles::Model> {
+        let interval_changed = profile.schedule_interval_minutes != schedule_interval_minutes;
         let mut active = profile.into_active_model();
         if let Some(name) = &request.name {
             active.name = Set(name.trim().to_owned());
         }
         if let Some(enabled) = request.enabled {
             active.enabled = Set(enabled);
+        }
+        if let Some(mode) = &request.mode {
+            active.mode = Set(mode.trim().to_owned());
+        }
+        if interval_changed {
+            active.schedule_interval_minutes = Set(schedule_interval_minutes);
         }
         if let Some(default_direction) = &request.default_direction {
             active.default_direction = Set(default_direction.trim().to_owned());
@@ -472,6 +722,74 @@ impl SyncRepository {
             })
     }
 
+    pub async fn lock_profile_owner(txn: &DatabaseTransaction, owner: Uuid) -> SyncResult<()> {
+        users::Entity::find_by_id(owner)
+            .lock(LockType::NoKeyUpdate)
+            .one(txn)
+            .await
+            .map_err(|_| SyncError::DatabaseQuery {
+                action: "lock sync profile owner",
+            })?;
+        Ok(())
+    }
+
+    pub async fn delete_profile(
+        txn: &DatabaseTransaction,
+        owner: Uuid,
+        profile_id: Uuid,
+    ) -> SyncResult<()> {
+        Self::lock_profile_owner(txn, owner).await?;
+        let profile = sync_profiles::Entity::find_by_id(profile_id)
+            .filter(sync_profiles::Column::UserId.eq(owner))
+            .lock_exclusive()
+            .one(txn)
+            .await
+            .map_err(|_| SyncError::DatabaseQuery {
+                action: "lock sync profile for deletion",
+            })?
+            .ok_or(SyncError::ProfileNotFound)?;
+        if profile.enabled
+            && profile.mode == "manual"
+            && Self::count_enabled_manual_profiles(txn, owner).await? <= 1
+        {
+            return Err(SyncError::LastEnabledManualProfile);
+        }
+
+        sync_profile_rules::Entity::delete_many()
+            .filter(sync_profile_rules::Column::ProfileId.eq(profile_id))
+            .exec(txn)
+            .await
+            .map_err(|_| SyncError::DatabaseQuery {
+                action: "delete sync profile rules",
+            })?;
+        sync_profile_targets::Entity::delete_many()
+            .filter(sync_profile_targets::Column::ProfileId.eq(profile_id))
+            .exec(txn)
+            .await
+            .map_err(|_| SyncError::DatabaseQuery {
+                action: "delete sync profile targets",
+            })?;
+        sync_profiles::Entity::delete_by_id(profile_id)
+            .exec(txn)
+            .await
+            .map_err(|_| SyncError::DatabaseQuery {
+                action: "delete sync profile",
+            })?;
+        audit_events::ActiveModel {
+            id: Set(Uuid::now_v7()),
+            user_id: Set(Some(owner)),
+            event_type: Set("sync.profile.deleted".to_owned()),
+            payload_json: Set(json!({ "profileId": profile_id, "name": profile.name })),
+            ..Default::default()
+        }
+        .insert(txn)
+        .await
+        .map_err(|_| SyncError::DatabaseQuery {
+            action: "audit sync profile deletion",
+        })?;
+        Ok(())
+    }
+
     pub async fn create_profile_target(
         txn: &DatabaseTransaction,
         profile_id: Uuid,
@@ -481,25 +799,25 @@ impl SyncRepository {
             id: Set(Uuid::now_v7()),
             profile_id: Set(profile_id),
             platform: Set(request.platform.clone()),
-            device_type: Set(request.device_type.clone()),
-            device_id: Set(request
-                .device_id
+            spoke_type: Set(request.spoke_type.clone()),
+            spoke_id: Set(request
+                .spoke_id
                 .as_deref()
                 .map(Uuid::parse_str)
                 .transpose()
                 .map_err(|_| SyncError::InvalidRequest {
-                    code: "device_id_invalid",
-                    message: "deviceId must be a UUID".to_owned(),
+                    code: "spoke_id_invalid",
+                    message: "spokeId must be a UUID".to_owned(),
                 })?),
             browser_family: Set(request.browser_family.clone()),
-            browser_client_id: Set(request
-                .browser_client_id
+            peer_id: Set(request
+                .peer_id
                 .as_deref()
                 .map(Uuid::parse_str)
                 .transpose()
                 .map_err(|_| SyncError::InvalidRequest {
-                    code: "browser_client_id_invalid",
-                    message: "browserClientId must be a UUID".to_owned(),
+                    code: "peer_id_invalid",
+                    message: "peerId must be a UUID".to_owned(),
                 })?),
             ..Default::default()
         }
@@ -618,62 +936,14 @@ impl SyncRepository {
         Ok(())
     }
 
-    pub async fn list_cursors_for_browser_client(
-        txn: &DatabaseTransaction,
-        browser_client_id: Uuid,
-    ) -> SyncResult<Vec<sync_cursors::Model>> {
-        sync_cursors::Entity::find()
-            .filter(sync_cursors::Column::BrowserClientId.eq(browser_client_id))
-            .order_by_asc(sync_cursors::Column::LibraryId)
-            .all(txn)
-            .await
-            .map_err(|_| SyncError::DatabaseQuery {
-                action: "list sync cursors",
-            })
-    }
-
-    pub async fn list_server_ops(
-        txn: &DatabaseTransaction,
-        library_id: Uuid,
-        from_clock: i64,
-        limit: u64,
-    ) -> SyncResult<Vec<node_revisions::Model>> {
-        node_revisions::Entity::find()
-            .filter(node_revisions::Column::LibraryId.eq(library_id))
-            .filter(node_revisions::Column::LogicalClock.gt(from_clock))
-            .order_by_asc(node_revisions::Column::LogicalClock)
-            .limit(limit)
-            .all(txn)
-            .await
-            .map_err(|_| SyncError::DatabaseQuery {
-                action: "list sync server ops",
-            })
-    }
-
-    pub async fn find_node_mapping_by_external_id(
-        txn: &DatabaseTransaction,
-        browser_client_id: Uuid,
-        client_external_id: &str,
-    ) -> SyncResult<Option<node_client_mappings::Model>> {
-        node_client_mappings::Entity::find()
-            .filter(node_client_mappings::Column::BrowserClientId.eq(browser_client_id))
-            .filter(node_client_mappings::Column::ClientExternalId.eq(client_external_id))
-            .one(txn)
-            .await
-            .map_err(|_| SyncError::DatabaseQuery {
-                action: "load node client mapping by external id",
-            })
-    }
-
     pub async fn upsert_cursor(
         txn: &DatabaseTransaction,
-        browser_client_id: Uuid,
+        peer_id: Uuid,
         library_id: Uuid,
         applied_clock: i64,
-        last_ack_rev_id: Option<Uuid>,
     ) -> SyncResult<sync_cursors::Model> {
         let now = now();
-        let existing = sync_cursors::Entity::find_by_id((browser_client_id, library_id))
+        let existing = sync_cursors::Entity::find_by_id((peer_id, library_id))
             .one(txn)
             .await
             .map_err(|_| SyncError::DatabaseQuery {
@@ -685,7 +955,6 @@ impl SyncRepository {
             Some(cursor) => {
                 let mut active = cursor.into_active_model();
                 active.last_applied_clock = Set(applied_clock);
-                active.last_ack_rev_id = Set(last_ack_rev_id);
                 active.last_sync_at = Set(Some(now));
                 active
                     .update(txn)
@@ -695,10 +964,9 @@ impl SyncRepository {
                     })
             }
             None => sync_cursors::ActiveModel {
-                browser_client_id: Set(browser_client_id),
+                peer_id: Set(peer_id),
                 library_id: Set(library_id),
                 last_applied_clock: Set(applied_clock),
-                last_ack_rev_id: Set(last_ack_rev_id),
                 last_sync_at: Set(Some(now)),
                 ..Default::default()
             }
@@ -710,171 +978,479 @@ impl SyncRepository {
         }
     }
 
-    pub async fn insert_preview(
-        txn: &DatabaseTransaction,
-        params: InsertPreviewParams<'_>,
-    ) -> SyncResult<sync_previews::Model> {
-        sync_previews::ActiveModel {
-            id: Set(Uuid::now_v7()),
-            user_id: Set(params.owner_user_id),
-            browser_client_id: Set(params.browser_client_id),
-            library_id: Set(params.library_id),
-            base_clock: Set(params.base_clock),
-            to_clock: Set(params.to_clock),
-            status: Set(params.status.to_owned()),
-            request_hash: Set(params.request_hash),
-            summary_json: Set(serde_json::to_value(params.summary).expect("summary serializes")),
-            server_ops_json: Set(
-                serde_json::to_value(params.server_ops).expect("server ops serialize")
-            ),
-            accepted_local_mutations_json: Set(serde_json::to_value(
-                params.accepted_local_mutations,
-            )
-            .expect("accepted local mutations serialize")),
-            conflicts_json: Set(
-                serde_json::to_value(params.conflicts).expect("conflicts serialize")
-            ),
-            expires_at: Set(now() + Duration::minutes(10)),
-            ..Default::default()
-        }
-        .insert(txn)
-        .await
-        .map_err(|_| SyncError::DatabaseQuery {
-            action: "insert sync preview",
-        })
-    }
-
-    pub async fn find_preview_for_owner(
+    pub async fn list_sync_previews(
         txn: &DatabaseTransaction,
         owner_user_id: Uuid,
-        preview_id: Uuid,
-    ) -> SyncResult<sync_previews::Model> {
-        sync_previews::Entity::find_by_id(preview_id)
-            .filter(sync_previews::Column::UserId.eq(owner_user_id))
-            .one(txn)
-            .await
-            .map_err(|_| SyncError::DatabaseQuery {
-                action: "load sync preview",
-            })?
-            .ok_or(SyncError::PreviewNotFound)
-    }
-
-    pub async fn mark_preview_applied(
-        txn: &DatabaseTransaction,
-        preview: sync_previews::Model,
-        apply_result: &Value,
-    ) -> SyncResult<sync_previews::Model> {
-        let mut active = preview.into_active_model();
-        active.status = Set("applied".to_owned());
-        active.applied_at = Set(Some(now()));
-        let mut summary_json = active.summary_json.clone().unwrap();
-        if let Some(object) = summary_json.as_object_mut() {
-            object.insert("applyResult".to_owned(), apply_result.clone());
+        library_id: Option<Uuid>,
+        peer_id: Option<Uuid>,
+        binding_id: Option<Uuid>,
+        limit: u64,
+    ) -> SyncResult<Vec<PreviewHistoryRow>> {
+        let mut query = sync_merge_plans::Entity::find()
+            .join(
+                JoinType::InnerJoin,
+                sync_merge_plans::Entity::belongs_to(libraries::Entity)
+                    .from(sync_merge_plans::Column::LibraryId)
+                    .to(libraries::Column::Id)
+                    .into(),
+            )
+            .join(
+                JoinType::InnerJoin,
+                sync_merge_plans::Entity::belongs_to(sync_peers::Entity)
+                    .from(sync_merge_plans::Column::PeerId)
+                    .to(sync_peers::Column::Id)
+                    .into(),
+            )
+            .filter(sync_merge_plans::Column::OwnerUserId.eq(owner_user_id))
+            .filter(libraries::Column::OwnerUserId.eq(owner_user_id))
+            .filter(libraries::Column::Kind.eq(LibraryKind::Normal.as_str()))
+            .filter(sync_peers::Column::OwnerUserId.eq(owner_user_id));
+        if let Some(binding) = binding_id {
+            query = query.filter(sync_merge_plans::Column::BindingId.eq(binding));
         }
-        active.summary_json = Set(summary_json);
-        active
-            .update(txn)
+        if let Some(library_id) = library_id {
+            query = query.filter(sync_merge_plans::Column::LibraryId.eq(library_id));
+        }
+        if let Some(peer_id) = peer_id {
+            query = query.filter(sync_merge_plans::Column::PeerId.eq(peer_id));
+        }
+        query
+            .select_only()
+            .columns([
+                sync_merge_plans::Column::Id,
+                sync_merge_plans::Column::PeerId,
+                sync_merge_plans::Column::LibraryId,
+                sync_merge_plans::Column::BaseClock,
+                sync_merge_plans::Column::RemoteClock,
+                sync_merge_plans::Column::Status,
+                sync_merge_plans::Column::ExpiresAt,
+                sync_merge_plans::Column::CreatedAt,
+                sync_merge_plans::Column::AppliedAt,
+            ])
+            .column_as(
+                Expr::col((sync_merge_plans::Entity, sync_merge_plans::Column::PlanJson))
+                    .get_json_field("summary"),
+                "summary_json",
+            )
+            .column_as(libraries::Column::Name, "library_name")
+            .column_as(
+                sync_merge_plans::Column::BrowserFamilySnapshot,
+                "browser_family",
+            )
+            .column(sync_merge_plans::Column::ResolvedNameSnapshot)
+            .order_by_desc(sync_merge_plans::Column::CreatedAt)
+            .order_by_desc(sync_merge_plans::Column::Id)
+            .limit(limit)
+            .into_model::<PreviewHistoryRow>()
+            .all(txn)
             .await
             .map_err(|_| SyncError::DatabaseQuery {
-                action: "mark sync preview applied",
+                action: "list sync previews",
             })
     }
 
-    pub async fn mark_preview_expired(
+    pub async fn list_rebuild_mappings(
         txn: &DatabaseTransaction,
-        preview: sync_previews::Model,
-    ) -> SyncResult<sync_previews::Model> {
-        let mut active = preview.into_active_model();
-        active.status = Set("expired".to_owned());
-        active
-            .update(txn)
+        peer_id: Uuid,
+    ) -> SyncResult<Vec<RebuildMappingRow>> {
+        peer_node_mappings::Entity::find()
+            .join(
+                JoinType::InnerJoin,
+                peer_node_mappings::Entity::belongs_to(bookmark_nodes::Entity)
+                    .from(peer_node_mappings::Column::ServerNodeId)
+                    .to(bookmark_nodes::Column::Id)
+                    .into(),
+            )
+            .filter(peer_node_mappings::Column::PeerId.eq(peer_id))
+            .select_only()
+            .columns([
+                peer_node_mappings::Column::ServerNodeId,
+                peer_node_mappings::Column::ClientExternalId,
+            ])
+            .column(bookmark_nodes::Column::LibraryId)
+            .into_model::<RebuildMappingRow>()
+            .all(txn)
             .await
             .map_err(|_| SyncError::DatabaseQuery {
-                action: "mark sync preview expired",
+                action: "load peer mappings for rebuild",
             })
     }
 
-    pub async fn insert_mapping(
+    pub async fn reconcile_mappings(
         txn: &DatabaseTransaction,
-        browser_client_id: Uuid,
-        server_node_id: Uuid,
-        client_external_id: &str,
-    ) -> SyncResult<node_client_mappings::Model> {
-        if let Some(existing) = node_client_mappings::Entity::find()
-            .filter(node_client_mappings::Column::BrowserClientId.eq(browser_client_id))
-            .filter(node_client_mappings::Column::ClientExternalId.eq(client_external_id))
-            .one(txn)
+        peer_id: Uuid,
+        pruned: &[Uuid],
+        created: &[(Uuid, &str)],
+    ) -> SyncResult<()> {
+        for ids in pruned.chunks(1000) {
+            peer_node_mappings::Entity::delete_many()
+                .filter(peer_node_mappings::Column::PeerId.eq(peer_id))
+                .filter(peer_node_mappings::Column::ServerNodeId.is_in(ids.iter().copied()))
+                .exec(txn)
+                .await
+                .map_err(|_| SyncError::DatabaseQuery {
+                    action: "prune stale peer mappings",
+                })?;
+        }
+        for mappings in created.chunks(1000) {
+            peer_node_mappings::Entity::insert_many(mappings.iter().map(
+                |&(server_node_id, client_external_id)| peer_node_mappings::ActiveModel {
+                    peer_id: Set(peer_id),
+                    server_node_id: Set(server_node_id),
+                    client_external_id: Set(client_external_id.to_owned()),
+                    ..Default::default()
+                },
+            ))
+            .on_conflict(
+                OnConflict::columns([
+                    peer_node_mappings::Column::PeerId,
+                    peer_node_mappings::Column::ServerNodeId,
+                ])
+                .update_column(peer_node_mappings::Column::ClientExternalId)
+                .to_owned(),
+            )
+            .exec_without_returning(txn)
             .await
             .map_err(|_| SyncError::DatabaseQuery {
-                action: "load mapping before insert",
-            })?
-        {
-            if existing.server_node_id != server_node_id {
-                return Err(SyncError::InvalidRequest {
-                    code: "mapping_already_exists",
-                    message: "clientExternalId is already mapped for this browser client"
-                        .to_owned(),
-                });
-            }
-            return Ok(existing);
+                action: "upsert rebuilt peer mappings",
+            })?;
         }
-
-        node_client_mappings::ActiveModel {
-            browser_client_id: Set(browser_client_id),
-            server_node_id: Set(server_node_id),
-            client_external_id: Set(client_external_id.to_owned()),
-            ..Default::default()
-        }
-        .insert(txn)
-        .await
-        .map_err(|_| SyncError::DatabaseQuery {
-            action: "insert node client mapping",
-        })
+        Ok(())
     }
 
-    pub async fn insert_conflict(
+    pub async fn audit_mapping_rebuild(
         txn: &DatabaseTransaction,
-        browser_client_id: Uuid,
+        owner_user_id: Uuid,
+        peer: &sync_peers::Model,
         library_id: Uuid,
-        conflict: &SyncConflictView,
-    ) -> SyncResult<sync_conflicts::Model> {
-        sync_conflicts::ActiveModel {
+        response: &RebuildMappingsResponse,
+    ) -> SyncResult<()> {
+        Self::audit_peer_operation(
+            txn,
+            owner_user_id,
+            peer,
+            peer.spoke_id,
+            library_id,
+            "sync.mapping.rebuild",
+            json!({
+                "profileId": response.profile_id,
+                "currentClock": response.current_clock,
+                "summary": response.summary,
+            }),
+        )
+        .await
+    }
+
+    pub async fn peer_name(
+        txn: &DatabaseTransaction,
+        peer: &sync_peers::Model,
+    ) -> SyncResult<String> {
+        let spoke = Self::bound_spoke(txn, peer).await?;
+        Ok(peer.resolved_name(spoke.as_ref()).to_owned())
+    }
+
+    pub async fn bound_spoke(
+        txn: &DatabaseTransaction,
+        peer: &sync_peers::Model,
+    ) -> SyncResult<Option<spokes::Model>> {
+        Ok(match peer.spoke_id {
+            Some(id) => Some(Self::find_spoke_for_owner(txn, peer.owner_user_id, id).await?),
+            None => None,
+        })
+    }
+
+    pub async fn audit_peer_operation(
+        txn: &DatabaseTransaction,
+        owner_user_id: Uuid,
+        peer: &sync_peers::Model,
+        actor_spoke_id: Option<Uuid>,
+        library_id: Uuid,
+        event_type: &str,
+        payload: Value,
+    ) -> SyncResult<()> {
+        audit_events::ActiveModel {
             id: Set(Uuid::now_v7()),
-            browser_client_id: Set(browser_client_id),
-            library_id: Set(library_id),
-            conflict_type: Set(conflict.conflict_type.clone()),
-            state: Set("open".to_owned()),
-            summary: Set(conflict.summary.clone()),
-            details_json: Set(conflict.details.clone()),
+            user_id: Set(Some(owner_user_id)),
+            spoke_id: Set(actor_spoke_id),
+            browser_family_snapshot: Set(Some(peer.last_observed_browser_family.clone())),
+            resolved_name_snapshot: Set(Some(Self::peer_name(txn, peer).await?)),
+            peer_id: Set(Some(peer.id)),
+            library_id: Set(Some(library_id)),
+            event_type: Set(event_type.to_owned()),
+            payload_json: Set(payload),
             ..Default::default()
         }
         .insert(txn)
         .await
         .map_err(|_| SyncError::DatabaseQuery {
-            action: "insert sync conflict",
-        })
+            action: "audit browser operation",
+        })?;
+        Ok(())
+    }
+
+    pub async fn list_spokes(
+        txn: &DatabaseTransaction,
+        owner_user_id: Uuid,
+    ) -> SyncResult<Vec<spokes::Model>> {
+        spokes::Entity::find()
+            .filter(spokes::Column::UserId.eq(owner_user_id))
+            .order_by_with_nulls(spokes::Column::LastSeenAt, Order::Desc, NullOrdering::Last)
+            .order_by_desc(spokes::Column::CreatedAt)
+            .order_by_desc(spokes::Column::Id)
+            .all(txn)
+            .await
+            .map_err(|_| SyncError::DatabaseQuery {
+                action: "list spokes",
+            })
+    }
+
+    pub async fn list_sync_peers(
+        txn: &DatabaseTransaction,
+        owner_user_id: Uuid,
+    ) -> SyncResult<Vec<sync_peers::Model>> {
+        owned_sync_peers(owner_user_id)
+            .filter(sync_peers::Column::Transient.eq(false))
+            .order_by_with_nulls(
+                sync_peers::Column::LastSeenAt,
+                Order::Desc,
+                NullOrdering::Last,
+            )
+            .order_by_desc(sync_peers::Column::CreatedAt)
+            .order_by_desc(sync_peers::Column::Id)
+            .all(txn)
+            .await
+            .map_err(|_| SyncError::DatabaseQuery {
+                action: "list sync peers",
+            })
+    }
+
+    pub async fn list_cursors_for_owner(
+        txn: &DatabaseTransaction,
+        owner_user_id: Uuid,
+    ) -> SyncResult<Vec<sync_cursors::Model>> {
+        sync_cursors::Entity::find()
+            .filter(sync_cursors::Column::PeerId.in_subquery(owned_peer_ids(owner_user_id)))
+            .filter(sync_cursors::Column::LibraryId.in_subquery(owned_library_ids(owner_user_id)))
+            .order_by_asc(sync_cursors::Column::LibraryId)
+            .all(txn)
+            .await
+            .map_err(|_| SyncError::DatabaseQuery {
+                action: "list sync cursors",
+            })
+    }
+
+    pub async fn list_library_heads_for_owner(
+        txn: &DatabaseTransaction,
+        owner_user_id: Uuid,
+    ) -> SyncResult<HashMap<Uuid, i64>> {
+        let heads = library_heads::Entity::find()
+            .filter(library_heads::Column::LibraryId.in_subquery(owned_library_ids(owner_user_id)))
+            .select_only()
+            .columns([
+                library_heads::Column::LibraryId,
+                library_heads::Column::CurrentRevisionClock,
+            ])
+            .into_tuple::<(Uuid, i64)>()
+            .all(txn)
+            .await
+            .map_err(|_| SyncError::DatabaseQuery {
+                action: "list library heads",
+            })?;
+        Ok(HashMap::from_iter(heads))
+    }
+
+    pub async fn open_conflict_counts(
+        txn: &DatabaseTransaction,
+        owner_user_id: Uuid,
+    ) -> SyncResult<HashMap<Uuid, i64>> {
+        let counts = owned_sync_conflicts(owner_user_id)
+            .filter(sync_conflicts::Column::State.eq("open"))
+            .select_only()
+            .column(sync_conflicts::Column::PeerId)
+            .column_as(sync_conflicts::Column::Id.count(), "open_count")
+            .group_by(sync_conflicts::Column::PeerId)
+            .into_tuple::<(Uuid, i64)>()
+            .all(txn)
+            .await
+            .map_err(|_| SyncError::DatabaseQuery {
+                action: "count open sync conflicts",
+            })?;
+        Ok(HashMap::from_iter(counts))
+    }
+
+    pub async fn list_conflicts(
+        txn: &DatabaseTransaction,
+        owner_user_id: Uuid,
+        state: ConflictStateFilter,
+        library_id: Option<Uuid>,
+        peer_id: Option<Uuid>,
+    ) -> SyncResult<Vec<sync_conflicts::Model>> {
+        let mut query = owned_sync_conflicts(owner_user_id);
+        query = match state {
+            ConflictStateFilter::Open => query.filter(sync_conflicts::Column::State.eq("open")),
+            ConflictStateFilter::Resolved => {
+                query.filter(sync_conflicts::Column::State.eq("resolved"))
+            }
+            ConflictStateFilter::All => query,
+        };
+        if let Some(library_id) = library_id {
+            query = query.filter(sync_conflicts::Column::LibraryId.eq(library_id));
+        }
+        if let Some(peer_id) = peer_id {
+            query = query.filter(sync_conflicts::Column::PeerId.eq(peer_id));
+        }
+        query
+            .order_by_desc(sync_conflicts::Column::CreatedAt)
+            .order_by_desc(sync_conflicts::Column::Id)
+            .all(txn)
+            .await
+            .map_err(|_| SyncError::DatabaseQuery {
+                action: "list sync conflicts",
+            })
+    }
+
+    pub async fn lock_conflict(
+        txn: &DatabaseTransaction,
+        owner: Uuid,
+        conflict_id: Uuid,
+        library_lock: LockType,
+    ) -> SyncResult<(NormalLibrary, sync_conflicts::Model)> {
+        let query = owned_sync_conflicts(owner).filter(sync_conflicts::Column::Id.eq(conflict_id));
+        let library_id = query
+            .clone()
+            .select_only()
+            .column(sync_conflicts::Column::LibraryId)
+            .into_tuple::<Uuid>()
+            .one(txn)
+            .await
+            .map_err(|_| SyncError::DatabaseQuery {
+                action: "locate sync conflict library",
+            })?
+            .ok_or(SyncError::ConflictNotFound)?;
+        let library = normal_library_rows(owner)
+            .filter(libraries::Column::Id.eq(library_id))
+            .lock(library_lock)
+            .into_model::<NormalLibrary>()
+            .one(txn)
+            .await
+            .map_err(|_| SyncError::DatabaseQuery {
+                action: "lock conflict library",
+            })?
+            .ok_or(SyncError::ConflictNotFound)?;
+        let conflict = query
+            .lock_exclusive()
+            .one(txn)
+            .await
+            .map_err(|_| SyncError::DatabaseQuery {
+                action: "lock sync conflict",
+            })?
+            .ok_or(SyncError::ConflictNotFound)?;
+        Ok((library, conflict))
+    }
+
+    pub async fn resolve_conflict(
+        txn: &DatabaseTransaction,
+        conflict: sync_conflicts::Model,
+        owner_user_id: Uuid,
+        details: Value,
+    ) -> SyncResult<sync_conflicts::Model> {
+        let mut update = conflict.into_active_model();
+        update.state = Set("resolved".to_owned());
+        update.resolved_at = Set(Some(now()));
+        update.resolved_by = Set(Some(owner_user_id));
+        update.details_json = Set(details);
+        update
+            .update(txn)
+            .await
+            .map_err(|_| SyncError::DatabaseQuery {
+                action: "resolve sync conflict",
+            })
+    }
+
+    pub async fn audit_conflict_resolution(
+        txn: &DatabaseTransaction,
+        owner_user_id: Uuid,
+        peer: &sync_peers::Model,
+        conflict: &sync_conflicts::Model,
+        resolution: ConflictResolution,
+    ) -> SyncResult<()> {
+        let executed_action_kind = conflict.details_json["executedAction"]["kind"].as_str();
+        audit_events::ActiveModel {
+            id: Set(Uuid::now_v7()),
+            user_id: Set(Some(owner_user_id)),
+            spoke_id: Set(peer.spoke_id),
+            browser_family_snapshot: Set(Some(peer.last_observed_browser_family.clone())),
+            resolved_name_snapshot: Set(Some(Self::peer_name(txn, peer).await?)),
+            peer_id: Set(Some(conflict.peer_id)),
+            library_id: Set(Some(conflict.library_id)),
+            event_type: Set("sync.conflict.resolved".to_owned()),
+            payload_json: Set(json!({
+                "conflictId": conflict.id,
+                "resolution": resolution,
+                "executed": executed_action_kind.is_some(),
+                "executedActionKind": executed_action_kind,
+            })),
+            ..Default::default()
+        }
+        .insert(txn)
+        .await
+        .map_err(|_| SyncError::DatabaseQuery {
+            action: "audit sync conflict resolution",
+        })?;
+        Ok(())
     }
 }
 
-pub fn device_view(model: devices::Model) -> DeviceView {
-    DeviceView {
+fn owned_sync_peers(owner_user_id: Uuid) -> Select<sync_peers::Entity> {
+    sync_peers::Entity::find().filter(sync_peers::Column::OwnerUserId.eq(owner_user_id))
+}
+
+fn owned_peer_ids(owner_user_id: Uuid) -> SelectStatement {
+    owned_sync_peers(owner_user_id)
+        .select_only()
+        .column(sync_peers::Column::Id)
+        .into_query()
+}
+
+fn owned_library_ids(owner_user_id: Uuid) -> SelectStatement {
+    owned_normal_libraries(owner_user_id)
+        .select_only()
+        .column(libraries::Column::Id)
+        .into_query()
+}
+
+fn owned_sync_conflicts(owner_user_id: Uuid) -> Select<sync_conflicts::Entity> {
+    sync_conflicts::Entity::find()
+        .filter(sync_conflicts::Column::PeerId.in_subquery(owned_peer_ids(owner_user_id)))
+        .filter(sync_conflicts::Column::LibraryId.in_subquery(owned_library_ids(owner_user_id)))
+}
+
+pub fn spoke_view(model: spokes::Model) -> SpokeView {
+    SpokeView {
+        client_app: model.client_app,
         id: model.id.to_string(),
-        device_name: model.device_name,
-        device_type: model.device_type,
+        spoke_name: model.display_alias.unwrap_or(model.spoke_name),
+        spoke_type: model.spoke_type,
         platform: model.platform,
         trust_level: model.trust_level,
         last_seen_at: model.last_seen_at.map(|value| value.to_rfc3339()),
     }
 }
 
-pub fn browser_client_view(model: browser_clients::Model) -> BrowserClientView {
-    BrowserClientView {
+pub fn peer_view(model: sync_peers::Model) -> SyncPeerView {
+    SyncPeerView {
         id: model.id.to_string(),
-        device_id: model.device_id.to_string(),
-        browser_family: model.browser_family,
-        browser_profile_name: model.browser_profile_name,
-        extension_instance_id: model.extension_instance_id,
-        capabilities: model.capabilities_json,
+        spoke_id: model.spoke_id.map(|id| id.to_string()),
+        browser_family: model.last_observed_browser_family,
+        host_profile_name: model.last_observed_host_profile_name,
+        local_store_key: model.local_store_key,
+        metadata: crate::PeerMetadata {
+            declared_browser: model.declared_browser,
+            profile_label: model.profile_label,
+            device_label: model.device_label,
+            notes: model.notes,
+        },
+        capabilities: model.last_observed_capabilities_json,
         last_seen_at: model.last_seen_at.map(|value| value.to_rfc3339()),
     }
 }
@@ -887,6 +1463,7 @@ pub fn profile_view(
         id: model.id.to_string(),
         name: model.name,
         mode: model.mode,
+        schedule_interval_minutes: model.schedule_interval_minutes,
         default_direction: model.default_direction,
         conflict_policy: model.conflict_policy,
         enabled: model.enabled,
@@ -908,10 +1485,10 @@ pub fn target_view(model: sync_profile_targets::Model) -> SyncProfileTargetView 
     SyncProfileTargetView {
         id: model.id.to_string(),
         platform: model.platform,
-        device_type: model.device_type,
-        device_id: model.device_id.map(|value| value.to_string()),
+        spoke_type: model.spoke_type,
+        spoke_id: model.spoke_id.map(|value| value.to_string()),
         browser_family: model.browser_family,
-        browser_client_id: model.browser_client_id.map(|value| value.to_string()),
+        peer_id: model.peer_id.map(|value| value.to_string()),
     }
 }
 
@@ -924,6 +1501,7 @@ pub fn profile_detail_view(
         id: model.id.to_string(),
         name: model.name,
         mode: model.mode,
+        schedule_interval_minutes: model.schedule_interval_minutes,
         default_direction: model.default_direction,
         conflict_policy: model.conflict_policy,
         enabled: model.enabled,
@@ -944,51 +1522,31 @@ pub fn profile_detail_view(
 
 pub fn cursor_view(model: sync_cursors::Model) -> CursorSummaryView {
     CursorSummaryView {
-        browser_client_id: model.browser_client_id.to_string(),
+        peer_id: model.peer_id.to_string(),
         library_id: model.library_id.to_string(),
         last_applied_clock: model.last_applied_clock,
-        last_ack_rev_id: model.last_ack_rev_id.map(|value| value.to_string()),
         last_sync_at: model.last_sync_at.map(|value| value.to_rfc3339()),
     }
 }
 
-pub fn library_view(model: libraries::Model, current_revision_clock: i64) -> SyncLibraryView {
+pub fn library_view(
+    model: NormalLibrary,
+    current_revision_clock: i64,
+    projection: Projection,
+) -> SyncLibraryView {
     SyncLibraryView {
         id: model.id.to_string(),
         name: model.name,
-        projection: if model.kind == "vault" {
-            "excluded".to_owned()
-        } else {
-            "include".to_owned()
-        },
-        kind: model.kind,
+        projection: projection.library_label().to_owned(),
+        kind: LibraryKind::Normal.as_str().to_owned(),
         current_revision_clock,
-    }
-}
-
-pub fn server_op_view(model: node_revisions::Model) -> ServerOpView {
-    ServerOpView {
-        rev_id: model.rev_id.to_string(),
-        node_id: model.node_id.to_string(),
-        op_type: model.op_type,
-        logical_clock: model.logical_clock,
-        payload: model.payload_json,
-        created_at: model.created_at.to_rfc3339(),
-    }
-}
-
-pub fn mapping_view(model: node_client_mappings::Model) -> NodeClientMappingView {
-    NodeClientMappingView {
-        browser_client_id: model.browser_client_id.to_string(),
-        server_node_id: model.server_node_id.to_string(),
-        client_external_id: model.client_external_id,
     }
 }
 
 pub fn hash_json<T: Serialize>(value: &T) -> String {
     let mut hasher = Sha256::new();
     hasher.update(serde_json::to_vec(value).expect("value serializes"));
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 pub fn now() -> chrono::DateTime<chrono::FixedOffset> {
@@ -1000,25 +1558,4 @@ pub fn parse_uuid(value: &str, code: &'static str, field_name: &str) -> SyncResu
         code,
         message: format!("{field_name} must be a UUID"),
     })
-}
-
-pub fn validate_local_mutations(local_mutations: &[LocalMutationInput]) -> SyncResult<()> {
-    let mut seen = std::collections::BTreeSet::new();
-    for mutation in local_mutations {
-        if mutation.client_mutation_id.trim().is_empty() {
-            return Err(SyncError::InvalidRequest {
-                code: "client_mutation_id_required",
-                message: "localMutations[].clientMutationId must be non-empty".to_owned(),
-            });
-        }
-        if !seen.insert(mutation.client_mutation_id.clone()) {
-            return Err(SyncError::InvalidRequest {
-                code: "client_mutation_id_duplicate",
-                message: "localMutations[].clientMutationId must be unique within one preview"
-                    .to_owned(),
-            });
-        }
-    }
-
-    Ok(())
 }

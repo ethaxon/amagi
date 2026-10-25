@@ -1,0 +1,88 @@
+import type { enSettings } from "../en/settings";
+
+export const zhCnSettings = {
+	"settings.accessWasNotGranted": "未授予访问权限",
+	"settings.advancedSettings": "高级设置",
+	"settings.amagiNotAllowedReachOrigin":
+		"Amagi 未获准访问 {origin}。请在浏览器询问时允许访问，然后重试。",
+	"settings.anythingOtherThanLocalhostOr":
+		"除 localhost 或 127.0.0.1 外，都必须使用 HTTPS。",
+	"settings.apiBaseUrl": "API 基础地址",
+	"settings.apiBaseUrlIsRequired": "必须填写 API 基础地址",
+	"settings.applyEndpoint": "应用地址",
+	"settings.applying": "正在应用…",
+	"settings.atLeastOneAuthSource": "至少启用一个登录源",
+	"settings.authSourceManagement": "登录源管理",
+	"settings.basicConfiguration": "基本配置",
+	"settings.bookmarkAddress": "书签地址",
+	"settings.bookmarklet": "书签脚本",
+	"settings.checkAddressFirstUsedOnly": "先检查地址，应用后才会使用。",
+	"settings.checkConnection": "检查连接",
+	"settings.checkConnectionMustSucceedBefore":
+		"必须先通过连接检查，才能应用新的 API 基础地址。",
+	"settings.checkServerConnectionEnableSession":
+		"检查服务器连接后即可管理会话。",
+	"settings.checkServerConnectionManageAuth":
+		"检查服务器连接后即可管理登录源。",
+	"settings.checking": "正在检查…",
+	"settings.checkingConnection": "正在检查连接…",
+	"settings.checkingSession": "正在检查会话",
+	"settings.connectedCountAuthSourceAvailable":
+		"已连接，有 {count} 个可用的登录源。",
+	"settings.connectionCheckFailed": "连接检查失败",
+	"settings.connectionCheckFailedEndpoint": "此地址的连接检查失败。",
+	"settings.copiedTheBookmarklet": "已复制书签脚本。",
+	"settings.copyBookmarklet": "复制书签脚本",
+	"settings.extensionClient": "浏览器扩展",
+	"settings.dashboardClient": "Dashboard 网页",
+	"settings.currentSession": "当前会话",
+	"settings.debugTracePrintMuchMore":
+		"debug 和 trace 会在浏览器控制台输出更多内容。",
+	"settings.developerSettings": "开发者设置",
+	"settings.enableSource": "启用 {source}",
+	"settings.enabledAuthSources": "已启用的登录源",
+	"settings.failedToApplyApiEndpoint": "无法应用 API 地址",
+	"settings.inUse": "使用中",
+	"settings.keepAtLeastOneEnabled":
+		"至少保留一个启用的登录源。停用某个登录源并保存后，此客户端会退出该登录源。",
+	"settings.logLevel": "日志级别",
+	"settings.logLevelLevel": "日志级别：{level}",
+	"settings.logOut": "退出登录",
+	"settings.logOutOfThisSource": "退出此登录源？",
+	"settings.noCurrentSelectedSession": "当前没有选中的会话。",
+	"settings.noLongerOfferedServer": "服务器已不再提供",
+	"settings.noSourceEnabledYetEnable":
+		"尚未启用登录源。请在“登录源管理”中启用一个。",
+	"settings.notCheckedYet": "尚未检查。",
+	"settings.notConfigured": "未配置",
+	"settings.pressCopyOnKeyboardCopy": "请按键盘上的复制快捷键复制所选文字。",
+	"settings.quickCapture": "快速收集",
+	"settings.removeTheseThenSaveAuth": "请移除这些登录源，然后保存。",
+	"settings.resetAuthSources": "重置登录源",
+	"settings.resetDeveloperSettings": "重置开发者设置",
+	"settings.resetEndpointDraft": "重置地址草稿",
+	"settings.saveAddressBookmarkBrowserOn":
+		"将它保存为浏览器中某个书签的地址。在任意页面点击即可打开收集页并填入该页面，选中的文字会作为备注。",
+	"settings.saveAuthSources": "保存登录源",
+	"settings.saveDeveloperSettings": "保存开发者设置",
+	"settings.saveFromAnyPageBookmarklet": "用书签脚本从任意页面保存",
+	"settings.selectedSource": "所选登录源",
+	"settings.serverApiSettings": "服务器 API 设置",
+	"settings.serverApiSettingsApplied": "已应用服务器 API 设置",
+	"settings.serverNotListedAnySources": "服务器尚未列出任何登录源。",
+	"settings.serverReachable": "服务器可访问",
+	"settings.sessionError": "会话错误",
+	"settings.sessionManagement": "会话管理",
+	"settings.sessionSwitcher": "切换会话",
+	"settings.sessionUnknown": "会话状态未知",
+	"settings.signedOut": "已退出登录",
+	"settings.signingIn": "正在登录",
+	"settings.sourceSignedOutOnClient":
+		"{source} 将在此客户端退出登录。你的书签仍保留在服务器上。",
+	"settings.subjectSubject": "，主体 {subject}",
+	"settings.switchActiveSessionSignOr": "按登录源切换当前会话、登录或退出。",
+	"settings.urlStatusCountEnabledSource":
+		"{url}，{status}，已启用 {count} 个登录源",
+	"settings.useThisSession": "使用此会话",
+	"settings.usingUrl": "正在使用 {url}",
+} satisfies Record<keyof typeof enSettings, string>;

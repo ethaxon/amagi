@@ -28,8 +28,10 @@ Start with `docs/zh/000-OVERVIEW.md`, then read the topic documents relevant to 
 ## Project Rules
 
 - Treat docs as the authority for product and architecture decisions. If behavior changes, update the corresponding docs in the same change.
+- Unpublished alpha versions and in-repository demo implementations should fold database migrations, internal protocol versions, and documentation decisions into the latest state. Do not leave large amounts of obsolete, redundant intermediate history in the implementation. Full guidance: `docs/zh/009-REPOSITORY-AND-DELIVERY.md`.
 - README and AGENTS are entry points only. Keep durable design and engineering detail in `docs/`.
 - Historical changes belong in `CHANGELOG.md` or iteration/review files under `temp/`, not as stale narrative in `docs/`.
+- Tracked source, documentation, and comments must not point at temporary documents or untracked iteration plans. This includes file, module, and comment names that exist only to refer to one. State the current behavior directly. Full guidance: `docs/zh/009-REPOSITORY-AND-DELIVERY.md`.
 - Use mature, modern libraries for established problems instead of hand-rolling core infrastructure, unless docs or the user explicitly require a custom implementation.
 - Do not automatically create git commits. Stage or commit only when the user explicitly asks.
 
@@ -58,10 +60,13 @@ mise exec --command "pnpm lint"
 ## Code Standards
 
 - Comments explain why, not what.
+- Use SeaORM entities for ordinary CRUD and SeaQuery ASTs with entity columns or migration `DeriveIden` for queries, schema changes, and test fixtures. Bind runtime values. Reserve `execute_unprepared` for PostgreSQL DDL that the builders cannot express, and render identifiers, predicates, and required literals with the PostgreSQL builder. See [database conventions](docs/en/003-DATABASE.md#25-migration-implementation-conventions).
 - Keep boundaries clear: app crates/apps are thin composition layers; reusable logic belongs in `packages/*`.
 - TypeScript public APIs should follow the coding standards in `docs/zh/009-REPOSITORY-AND-DELIVERY.md`, including options-object-first public API shape.
 - For rich, stateful, lifecycleful TypeScript objects that are likely to keep a single implementation, prefer `class` over `interface` + object literal + `createXxx()` factory style. Reserve factory/object style for true adapters, pure composition, and multi-implementation seams. Full guidance: `docs/zh/009-REPOSITORY-AND-DELIVERY.md`.
 - Equality comparison rules: compare entities by stable ids, compare ordinary values with `isEqual` from `es-toolkit`, and keep named comparators only for genuinely special comparison semantics. Full guidance: `docs/zh/009-REPOSITORY-AND-DELIVERY.md`.
+- Schema validation rules: use `arktype` for internal schema definitions; if a public API accepts a validation schema, type it with Standard Schema (`StandardSchemaV1`) rather than a concrete validation library. Full guidance: `docs/zh/009-REPOSITORY-AND-DELIVERY.md`.
+- Prefer `Temporal` for instants, civil dates, and durations. Use `Date` only where an external library requires that type. Browser startup checks for `Temporal` and loads `@js-temporal/polyfill` only when it is missing, together with any other missing standard APIs. `Intl` stays the platform implementation. Full guidance: `docs/zh/009-REPOSITORY-AND-DELIVERY.md` and `docs/zh/007-WEB-UI.md`.
 - Frontend SolidJS 2.0 code must avoid single-use custom helper/primitive overdesign. Keep route-private form/controller logic with the owning component, do not destructure reactive props or read reactive values untracked at component top level, and only extract shared reactive helpers when the same Solid binding must be reused across multiple distinct components. Full guidance: `docs/zh/007-WEB-UI.md`.
 - In frontend TypeScript/Solid code, avoid extracting single-use helper functions, reducers, or type guards when the logic is simple and local. Prefer named inline functions at the call site unless reuse, complexity, or independent testing clearly justifies extraction.
 - Prefer pure functions, `createMemo` derived state, lifted/domain-owned state, and explicit data flow over effect-driven synchronization. Use Solid 2.0 two-argument `createEffect(compute, apply)` or `onSettled` strictly for external side effects and explicit synchronization boundaries. Full guidance: `docs/zh/007-WEB-UI.md`.

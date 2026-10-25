@@ -1,13 +1,18 @@
 use sea_orm_migration::{
     prelude::*,
-    sea_query::{Condition, Expr, IntoIden, PostgresQueryBuilder, Query},
+    sea_query::{Condition, Expr, IntoIden, PostgresQueryBuilder, Query, QueryBuilder},
 };
 
-use crate::defs::{
-    AuditEvents, BookmarkMeta, BookmarkNodes, BrowserClients, Devices, Libraries,
-    OidcAccountBindings, SyncProfiles,
+use crate::{
+    defs::{
+        AuditEvents, BookmarkMeta, BookmarkNodes, Libraries, OidcAccountBindings, Spokes,
+        SyncPeers, SyncProfiles,
+    },
+    schema::pg_identifier,
+    session::{self, current_setting, current_user_id_expr},
 };
 
+// SeaQuery builds the predicates but has no PostgreSQL policy DDL.
 pub async fn apply_rls_sql(
     manager: &SchemaManager<'_>,
     statements: Vec<String>,
@@ -24,24 +29,30 @@ pub async fn apply_rls_sql(
 
 pub fn owner_scoped_policy_sql<T: IntoIden>(
     table: T,
-    policy_name: &str,
+    policy_name: &'static str,
     predicate: Condition,
 ) -> String {
-    let table_name = quote_ident(table);
+    let table_name = pg_identifier(table);
+    let policy_name = pg_identifier(policy_name);
     let predicate_sql = render_condition(predicate);
 
     format!(
         "ALTER TABLE {table_name} ENABLE ROW LEVEL SECURITY; ALTER TABLE {table_name} FORCE ROW \
-         LEVEL SECURITY; CREATE POLICY \"{policy_name}\" ON {table_name} USING ({predicate_sql}) \
+         LEVEL SECURITY; CREATE POLICY {policy_name} ON {table_name} USING ({predicate_sql}) \
          WITH CHECK ({predicate_sql});"
     )
 }
 
-pub fn select_policy_sql<T: IntoIden>(table: T, policy_name: &str, predicate: Condition) -> String {
-    let table_name = quote_ident(table);
+pub fn select_policy_sql<T: IntoIden>(
+    table: T,
+    policy_name: &'static str,
+    predicate: Condition,
+) -> String {
+    let table_name = pg_identifier(table);
+    let policy_name = pg_identifier(policy_name);
     let predicate_sql = render_condition(predicate);
 
-    format!("CREATE POLICY \"{policy_name}\" ON {table_name} FOR SELECT USING ({predicate_sql});")
+    format!("CREATE POLICY {policy_name} ON {table_name} FOR SELECT USING ({predicate_sql});")
 }
 
 pub fn owner_match_condition<T: IntoIden + Copy, C: IntoIden + Copy>(
@@ -57,7 +68,7 @@ pub fn library_owner_exists_condition<T: IntoIden + Copy, C: IntoIden + Copy>(
 ) -> Condition {
     Condition::all().add(Expr::exists(
         Query::select()
-            .expr(Expr::cust("1"))
+            .expr(Expr::val(1))
             .from(Libraries::Table)
             .cond_where(
                 Condition::all()
@@ -74,36 +85,23 @@ pub fn library_owner_exists_condition<T: IntoIden + Copy, C: IntoIden + Copy>(
     ))
 }
 
-pub fn browser_client_owner_condition<T: IntoIden + Copy, C: IntoIden + Copy>(
+pub fn peer_owner_condition<T: IntoIden + Copy, C: IntoIden + Copy>(
     table: T,
-    browser_client_col: C,
+    peer_col: C,
 ) -> Condition {
     Condition::all().add(Expr::exists(
         Query::select()
-            .expr(Expr::cust("1"))
-            .from(BrowserClients::Table)
+            .expr(Expr::val(1))
+            .from(SyncPeers::Table)
             .cond_where(
                 Condition::all()
                     .add(
-                        Expr::col((BrowserClients::Table, BrowserClients::Id))
-                            .eq(Expr::col((table, browser_client_col))),
+                        Expr::col((SyncPeers::Table, SyncPeers::Id))
+                            .eq(Expr::col((table, peer_col))),
                     )
-                    .add(Expr::exists(
-                        Query::select()
-                            .expr(Expr::cust("1"))
-                            .from(Devices::Table)
-                            .cond_where(
-                                Condition::all()
-                                    .add(Expr::col((Devices::Table, Devices::Id)).eq(Expr::col((
-                                        BrowserClients::Table,
-                                        BrowserClients::DeviceId,
-                                    ))))
-                                    .add(
-                                        Expr::col((Devices::Table, Devices::UserId))
-                                            .eq(current_user_id_expr()),
-                                    ),
-                            )
-                            .take(),
+                    .add(owner_match_condition(
+                        SyncPeers::Table,
+                        SyncPeers::OwnerUserId,
                     )),
             )
             .take(),
@@ -116,7 +114,7 @@ pub fn bookmark_node_owner_condition<T: IntoIden + Copy, C: IntoIden + Copy>(
 ) -> Condition {
     Condition::all().add(Expr::exists(
         Query::select()
-            .expr(Expr::cust("1"))
+            .expr(Expr::val(1))
             .from(BookmarkNodes::Table)
             .cond_where(
                 Condition::all()
@@ -143,7 +141,7 @@ pub fn sync_profile_owner_condition<T: IntoIden + Copy, C: IntoIden + Copy>(
 ) -> Condition {
     Condition::all().add(Expr::exists(
         Query::select()
-            .expr(Expr::cust("1"))
+            .expr(Expr::val(1))
             .from(SyncProfiles::Table)
             .cond_where(
                 Condition::all()
@@ -160,6 +158,85 @@ pub fn sync_profile_owner_condition<T: IntoIden + Copy, C: IntoIden + Copy>(
     ))
 }
 
+pub fn sync_reconciliation_policies() -> Vec<String> {
+    use crate::defs::{
+        SyncBindingObservations as Base, SyncMergePlans as Plan, SyncPeerBindings as Binding,
+    };
+
+    let binding = owner_match_condition(Binding::Table, Binding::OwnerUserId)
+        .add(peer_owner_condition(Binding::Table, Binding::PeerId))
+        .add(library_owner_exists_condition(
+            Binding::Table,
+            Binding::LibraryId,
+        ))
+        .add(
+            Condition::any()
+                .add(Expr::col((Binding::Table, Binding::ProfileId)).is_null())
+                .add(sync_profile_owner_condition(
+                    Binding::Table,
+                    Binding::ProfileId,
+                )),
+        )
+        .add(Expr::exists(
+            Query::select()
+                .expr(Expr::val(1))
+                .from(BookmarkNodes::Table)
+                .and_where(
+                    Expr::col((BookmarkNodes::Table, BookmarkNodes::Id))
+                        .eq(Expr::col((Binding::Table, Binding::RemoteSubtreeRootId))),
+                )
+                .and_where(
+                    Expr::col((BookmarkNodes::Table, BookmarkNodes::LibraryId))
+                        .eq(Expr::col((Binding::Table, Binding::LibraryId))),
+                )
+                .take(),
+        ));
+    let binding_lookup = |condition| {
+        Expr::exists(
+            Query::select()
+                .expr(Expr::val(1))
+                .from(Binding::Table)
+                .cond_where(condition)
+                .take(),
+        )
+    };
+    let base = owner_match_condition(Base::Table, Base::OwnerUserId).add(binding_lookup(
+        Condition::all().add(
+            Expr::col((Binding::Table, Binding::Id)).eq(Expr::col((Base::Table, Base::BindingId))),
+        ),
+    ));
+    let plan = owner_match_condition(Plan::Table, Plan::OwnerUserId)
+        .add(sync_profile_owner_condition(Plan::Table, Plan::ProfileId))
+        .add(binding_lookup(
+            Condition::all()
+                .add(
+                    Expr::col((Binding::Table, Binding::Id))
+                        .eq(Expr::col((Plan::Table, Plan::BindingId))),
+                )
+                .add(
+                    Expr::col((Binding::Table, Binding::PeerId))
+                        .eq(Expr::col((Plan::Table, Plan::PeerId))),
+                )
+                .add(
+                    Expr::col((Binding::Table, Binding::LibraryId))
+                        .eq(Expr::col((Plan::Table, Plan::LibraryId))),
+                ),
+        ));
+    vec![
+        owner_scoped_policy_sql(
+            Binding::Table,
+            "sync_peer_bindings_owner_isolation",
+            binding,
+        ),
+        owner_scoped_policy_sql(
+            Base::Table,
+            "sync_binding_observations_owner_isolation",
+            base,
+        ),
+        owner_scoped_policy_sql(Plan::Table, "sync_merge_plans_owner_isolation", plan),
+    ]
+}
+
 pub fn audit_events_owner_condition() -> Condition {
     Condition::any()
         .add(owner_match_condition(
@@ -169,25 +246,25 @@ pub fn audit_events_owner_condition() -> Condition {
         .add(
             Condition::all().add(Expr::exists(
                 Query::select()
-                    .expr(Expr::cust("1"))
-                    .from(Devices::Table)
+                    .expr(Expr::val(1))
+                    .from(Spokes::Table)
                     .cond_where(
                         Condition::all()
                             .add(
-                                Expr::col((Devices::Table, Devices::Id))
-                                    .eq(Expr::col((AuditEvents::Table, AuditEvents::DeviceId))),
+                                Expr::col((Spokes::Table, Spokes::Id))
+                                    .eq(Expr::col((AuditEvents::Table, AuditEvents::SpokeId))),
                             )
                             .add(
-                                Expr::col((Devices::Table, Devices::UserId))
+                                Expr::col((Spokes::Table, Spokes::UserId))
                                     .eq(current_user_id_expr()),
                             ),
                     )
                     .take(),
             )),
         )
-        .add(browser_client_owner_condition(
+        .add(peer_owner_condition(
             AuditEvents::Table,
-            AuditEvents::BrowserClientId,
+            AuditEvents::PeerId,
         ))
         .add(library_owner_exists_condition(
             AuditEvents::Table,
@@ -199,7 +276,7 @@ pub fn oidc_account_binding_lookup_condition() -> Condition {
     Condition::all()
         .add(
             Expr::col((OidcAccountBindings::Table, OidcAccountBindings::OidcSource))
-                .eq(current_auth_oidc_source_expr()),
+                .eq(current_setting(session::OIDC_SOURCE)),
         )
         .add(
             Condition::any()
@@ -208,60 +285,19 @@ pub fn oidc_account_binding_lookup_condition() -> Condition {
                         OidcAccountBindings::Table,
                         OidcAccountBindings::OidcIdentityKey,
                     ))
-                    .eq(current_auth_oidc_identity_key_expr()),
+                    .eq(current_setting(session::OIDC_IDENTITY_KEY)),
                 )
                 .add(
                     Expr::col((OidcAccountBindings::Table, OidcAccountBindings::OidcSubject))
-                        .eq(current_auth_oidc_subject_expr()),
+                        .eq(current_setting(session::OIDC_SUBJECT)),
                 ),
         )
 }
 
-pub fn current_user_id_sql() -> &'static str {
-    "NULLIF(current_setting('amagi.current_user_id', true), '')::uuid"
-}
-
-pub fn current_auth_oidc_source_sql() -> &'static str {
-    "NULLIF(current_setting('amagi.auth_oidc_source', true), '')"
-}
-
-pub fn current_auth_oidc_subject_sql() -> &'static str {
-    "NULLIF(current_setting('amagi.auth_oidc_subject', true), '')"
-}
-
-pub fn current_auth_oidc_identity_key_sql() -> &'static str {
-    "NULLIF(current_setting('amagi.auth_oidc_identity_key', true), '')"
-}
-
-fn current_user_id_expr() -> Expr {
-    Expr::cust(current_user_id_sql())
-}
-
-fn current_auth_oidc_source_expr() -> Expr {
-    Expr::cust(current_auth_oidc_source_sql())
-}
-
-fn current_auth_oidc_subject_expr() -> Expr {
-    Expr::cust(current_auth_oidc_subject_sql())
-}
-
-fn current_auth_oidc_identity_key_expr() -> Expr {
-    Expr::cust(current_auth_oidc_identity_key_sql())
-}
-
 fn render_condition(condition: Condition) -> String {
-    let sql = Query::select()
-        .expr(Expr::cust("1"))
-        .cond_where(condition)
-        .to_string(PostgresQueryBuilder);
-
-    sql.split_once(" WHERE ")
-        .map(|(_, predicate)| predicate.to_owned())
-        .expect("condition SQL contains WHERE")
-}
-
-fn quote_ident<T: IntoIden>(iden: T) -> String {
-    format!("\"{}\"", iden.into_iden())
+    let mut sql = String::new();
+    PostgresQueryBuilder.prepare_expr(&condition.into(), &mut sql);
+    sql
 }
 
 #[cfg(test)]
@@ -270,33 +306,31 @@ mod tests {
     use crate::defs::{Libraries, SyncCursors};
 
     #[test]
-    fn policy_sql_wraps_seaquery_rendered_predicate() {
+    fn policy_ddl_quotes_the_policy_name_and_applies_the_owner_predicate() {
         let sql = owner_scoped_policy_sql(
             Libraries::Table,
-            "libraries_owner_isolation",
+            r#"libraries"owner"#,
             owner_match_condition(Libraries::Table, Libraries::OwnerUserId),
         );
 
         assert!(sql.contains("ENABLE ROW LEVEL SECURITY"));
         assert!(sql.contains("FORCE ROW LEVEL SECURITY"));
-        assert!(sql.contains("current_setting('amagi.current_user_id', true)"));
-        assert!(sql.contains("libraries_owner_isolation"));
+        assert!(sql.contains("amagi.current_user_id"));
+        assert!(sql.contains(r#"CREATE POLICY "libraries""owner" ON "libraries""#));
     }
 
     #[test]
-    fn browser_client_owner_predicate_renders_exists_subqueries() {
+    fn peer_owner_predicate_renders_exists_subqueries() {
         let sql = owner_scoped_policy_sql(
             SyncCursors::Table,
             "sync_cursors_owner_isolation",
-            browser_client_owner_condition(SyncCursors::Table, SyncCursors::BrowserClientId),
+            peer_owner_condition(SyncCursors::Table, SyncCursors::PeerId),
         );
 
-        assert!(sql.contains("\"browser_clients\""));
-        assert!(sql.contains("\"devices\""));
+        assert!(sql.contains("\"sync_peers\""));
+        assert!(sql.contains("\"owner_user_id\""));
         assert!(sql.to_ascii_lowercase().contains("exists"));
-        assert!(
-            sql.contains("\"browser_clients\".\"id\" = \"sync_cursors\".\"browser_client_id\"")
-        );
+        assert!(sql.contains("\"sync_peers\".\"id\" = \"sync_cursors\".\"peer_id\""));
     }
 }
 

@@ -1,0 +1,5 @@
+**
+!examples/nginx.conf
+!apps/dashboard-web/dist/**
+!target/release/amagi-api-server
+!target/release/amagi-db-migration

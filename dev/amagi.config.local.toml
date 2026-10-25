@@ -11,13 +11,36 @@ port = 7800
 url = "postgres://amagi:amagi@localhost:5432/amagi"
 auto_migrate = true
 
+[clients.local_web_app]
+type = "web_app"
+origins = [{ type = "local" }]
+
+[clients.dev_chrome_extension]
+type = "chrome_extension"
+id = { type = "any" }
+
+[clients.dev_firefox_extension]
+type = "moz_extension"
+webauthn_origin_hash = { type = "any" }
+internal_uuid = { type = "any" }
+
+[cors]
+allow_clients = ["local_web_app", "dev_chrome_extension", "dev_firefox_extension"]
+additional_origins = []
+
+[vault]
+unlock_ttl_seconds = 900
+
+[vault.webauthn]
+rp_id = "localhost"
+rp_origin = "http://localhost:4174"
+rp_name = "Amagi"
+allow_clients = ["local_web_app", "dev_chrome_extension", "dev_firefox_extension"]
+additional_origins = []
+
 [token_set]
 browser_client_binding_required = true
 cookie_session_dashboard_only = true
-
-[token_set.facade_paths]
-start = "/api/auth/token-set/oidc/source/{source}/start"
-callback = "/api/auth/token-set/oidc/source/{source}/callback"
 
 [token_set.storage_policy]
 pending_state_store = "server-moka"
@@ -28,7 +51,7 @@ issuer_url = "http://localhost:5556"
 well_known_url = "http://localhost:5556/.well-known/openid-configuration"
 client_id = "amagi"
 client_secret = "amagi"
-scopes = ["openid", "profile", "email"]
+scopes = ["openid", "profile", "email", "offline_access"]
 pkce_enabled = true
 
 [oidc_sources.default.backend_oidc.metadata_delivery]
@@ -56,6 +79,12 @@ type = "regex"
 
 [oidc_sources.default.backend_oidc.post_auth_redirect.allowed_redirect_targets.value]
 value = "^chrome-extension://[a-z]+/options\\.html$"
+
+[[oidc_sources.default.backend_oidc.post_auth_redirect.allowed_redirect_targets]]
+type = "regex"
+
+[oidc_sources.default.backend_oidc.post_auth_redirect.allowed_redirect_targets.value]
+value = "^moz-extension://[0-9a-f-]+/options\\.html$"
 
 [oidc_sources.default.access_token_substrate]
 audiences = ["amagi"]

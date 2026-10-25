@@ -13,9 +13,10 @@ import { Route as R404RouteImport } from './routes/404'
 import { Route as AppRouteRouteImport } from './routes/_app/route'
 import { Route as WelcomeRouteImport } from './routes/welcome'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
+import { Route as AppCaptureRouteImport } from './routes/_app/capture'
 import { Route as AppConflictsRouteImport } from './routes/_app/conflicts'
-import { Route as AppDevicesRouteImport } from './routes/_app/devices'
 import { Route as AppSearchRouteImport } from './routes/_app/search'
+import { Route as AppSpokesRouteImport } from './routes/_app/spokes'
 import { Route as AppSyncRouteImport } from './routes/_app/sync'
 import { Route as AppVaultRouteImport } from './routes/_app/vault'
 import { Route as ClientSettingsIndexRouteImport } from './routes/client-settings/index'
@@ -41,19 +42,24 @@ const AppIndexRoute = AppIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppRouteRoute,
 } as any)
+const AppCaptureRoute = AppCaptureRouteImport.update({
+  id: '/capture',
+  path: '/capture',
+  getParentRoute: () => AppRouteRoute,
+} as any)
 const AppConflictsRoute = AppConflictsRouteImport.update({
   id: '/conflicts',
   path: '/conflicts',
   getParentRoute: () => AppRouteRoute,
 } as any)
-const AppDevicesRoute = AppDevicesRouteImport.update({
-  id: '/devices',
-  path: '/devices',
-  getParentRoute: () => AppRouteRoute,
-} as any)
 const AppSearchRoute = AppSearchRouteImport.update({
   id: '/search',
   path: '/search',
+  getParentRoute: () => AppRouteRoute,
+} as any)
+const AppSpokesRoute = AppSpokesRouteImport.update({
+  id: '/spokes',
+  path: '/spokes',
   getParentRoute: () => AppRouteRoute,
 } as any)
 const AppSyncRoute = AppSyncRouteImport.update({
@@ -87,9 +93,10 @@ export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/404': typeof R404Route
   '/welcome': typeof WelcomeRoute
+  '/capture': typeof AppCaptureRoute
   '/conflicts': typeof AppConflictsRoute
-  '/devices': typeof AppDevicesRoute
   '/search': typeof AppSearchRoute
+  '/spokes': typeof AppSpokesRoute
   '/sync': typeof AppSyncRoute
   '/vault': typeof AppVaultRoute
   '/client-settings/': typeof ClientSettingsIndexRoute
@@ -99,9 +106,10 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/404': typeof R404Route
   '/welcome': typeof WelcomeRoute
+  '/capture': typeof AppCaptureRoute
   '/conflicts': typeof AppConflictsRoute
-  '/devices': typeof AppDevicesRoute
   '/search': typeof AppSearchRoute
+  '/spokes': typeof AppSpokesRoute
   '/sync': typeof AppSyncRoute
   '/vault': typeof AppVaultRoute
   '/': typeof AppIndexRoute
@@ -114,9 +122,10 @@ export interface FileRoutesById {
   '/_app': typeof AppRouteRouteWithChildren
   '/404': typeof R404Route
   '/welcome': typeof WelcomeRoute
+  '/_app/capture': typeof AppCaptureRoute
   '/_app/conflicts': typeof AppConflictsRoute
-  '/_app/devices': typeof AppDevicesRoute
   '/_app/search': typeof AppSearchRoute
+  '/_app/spokes': typeof AppSpokesRoute
   '/_app/sync': typeof AppSyncRoute
   '/_app/vault': typeof AppVaultRoute
   '/_app/': typeof AppIndexRoute
@@ -130,9 +139,10 @@ export interface FileRouteTypes {
     | '/'
     | '/404'
     | '/welcome'
+    | '/capture'
     | '/conflicts'
-    | '/devices'
     | '/search'
+    | '/spokes'
     | '/sync'
     | '/vault'
     | '/client-settings/'
@@ -142,9 +152,10 @@ export interface FileRouteTypes {
   to:
     | '/404'
     | '/welcome'
+    | '/capture'
     | '/conflicts'
-    | '/devices'
     | '/search'
+    | '/spokes'
     | '/sync'
     | '/vault'
     | '/'
@@ -156,9 +167,10 @@ export interface FileRouteTypes {
     | '/_app'
     | '/404'
     | '/welcome'
+    | '/_app/capture'
     | '/_app/conflicts'
-    | '/_app/devices'
     | '/_app/search'
+    | '/_app/spokes'
     | '/_app/sync'
     | '/_app/vault'
     | '/_app/'
@@ -205,6 +217,13 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof AppIndexRouteImport
       parentRoute: typeof AppRouteRoute
     }
+    '/_app/capture': {
+      id: '/_app/capture'
+      path: '/capture'
+      fullPath: '/capture'
+      preLoaderRoute: typeof AppCaptureRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
     '/_app/conflicts': {
       id: '/_app/conflicts'
       path: '/conflicts'
@@ -212,18 +231,18 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof AppConflictsRouteImport
       parentRoute: typeof AppRouteRoute
     }
-    '/_app/devices': {
-      id: '/_app/devices'
-      path: '/devices'
-      fullPath: '/devices'
-      preLoaderRoute: typeof AppDevicesRouteImport
-      parentRoute: typeof AppRouteRoute
-    }
     '/_app/search': {
       id: '/_app/search'
       path: '/search'
       fullPath: '/search'
       preLoaderRoute: typeof AppSearchRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
+    '/_app/spokes': {
+      id: '/_app/spokes'
+      path: '/spokes'
+      fullPath: '/spokes'
+      preLoaderRoute: typeof AppSpokesRouteImport
       parentRoute: typeof AppRouteRoute
     }
     '/_app/sync': {
@@ -265,9 +284,10 @@ declare module '@tanstack/solid-router' {
 }
 
 interface AppRouteRouteChildren {
+  AppCaptureRoute: typeof AppCaptureRoute
   AppConflictsRoute: typeof AppConflictsRoute
-  AppDevicesRoute: typeof AppDevicesRoute
   AppSearchRoute: typeof AppSearchRoute
+  AppSpokesRoute: typeof AppSpokesRoute
   AppSyncRoute: typeof AppSyncRoute
   AppVaultRoute: typeof AppVaultRoute
   AppIndexRoute: typeof AppIndexRoute
@@ -275,9 +295,10 @@ interface AppRouteRouteChildren {
 }
 
 const AppRouteRouteChildren: AppRouteRouteChildren = {
+  AppCaptureRoute: AppCaptureRoute,
   AppConflictsRoute: AppConflictsRoute,
-  AppDevicesRoute: AppDevicesRoute,
   AppSearchRoute: AppSearchRoute,
+  AppSpokesRoute: AppSpokesRoute,
   AppSyncRoute: AppSyncRoute,
   AppVaultRoute: AppVaultRoute,
   AppIndexRoute: AppIndexRoute,

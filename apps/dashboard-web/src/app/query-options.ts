@@ -1,16 +1,14 @@
+import type {
+	AppCoreApi,
+	AppCoreLibraryTreeView,
+	AppCoreLibraryView,
+	SyncProfileDetailView,
+} from "@ethaxon/amagi-app-core/api-client";
 import type { QueryOptions } from "@tanstack/solid-query";
 
-import type {
-	createDashboardApiClient,
-	LibraryTreeView,
-	LibraryView,
-	SyncProfileDetailView,
-} from "../api";
-
-type DashboardApiClient = ReturnType<typeof createDashboardApiClient>;
-type LibrariesClient = Pick<DashboardApiClient, "listLibraries">;
-type LibraryTreeClient = Pick<DashboardApiClient, "getLibraryTree">;
-type SyncProfilesClient = Pick<DashboardApiClient, "listSyncProfiles">;
+type LibrariesClient = Pick<AppCoreApi, "listLibraries">;
+type LibraryTreeClient = Pick<AppCoreApi, "getLibraryTree">;
+type SyncProfilesClient = Pick<AppCoreApi, "listSyncProfiles">;
 
 export const dashboardQueryKeys = {
 	libraries: ["dashboard", "libraries"] as const,
@@ -22,9 +20,9 @@ export const dashboardQueryKeys = {
 export function dashboardLibrariesQueryOptions(
 	client: LibrariesClient,
 ): QueryOptions<
-	LibraryView[],
+	AppCoreLibraryView[],
 	Error,
-	LibraryView[],
+	AppCoreLibraryView[],
 	typeof dashboardQueryKeys.libraries
 > {
 	return {
@@ -37,9 +35,9 @@ export function dashboardLibraryTreeQueryOptions(
 	client: LibraryTreeClient,
 	libraryId: string,
 ): QueryOptions<
-	LibraryTreeView,
+	AppCoreLibraryTreeView,
 	Error,
-	LibraryTreeView,
+	AppCoreLibraryTreeView,
 	ReturnType<typeof dashboardQueryKeys.libraryTree>
 > {
 	return {

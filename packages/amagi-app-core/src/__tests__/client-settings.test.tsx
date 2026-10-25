@@ -11,13 +11,13 @@ import type { JSX } from "@solidjs/web";
 import { filter, firstValueFrom, take } from "rxjs";
 import { Loading, omit } from "solid-js";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { AppServicesProvider, createAppContainer } from "../infra/app";
-import { ConnectionStatus } from "../infra/endpoints";
-import type { EndpointsService } from "../infra/endpoints/service";
-import { defaultClientSettings } from "../infra/settings";
-import type { SettingsService } from "../infra/settings/service";
-import { ClientSettingsRouteComponent } from "../routes/client-settings";
-import { createTestSnapshot, testHostOptions } from "./host-fixtures";
+import { AppServicesProvider, createAppContainer } from "../app";
+import { ClientSettingsRouteComponent } from "../routes/client-settings/-client-settings-route";
+import { ConnectionStatus } from "../server-connection";
+import type { ServerConnectionService } from "../server-connection/service";
+import { defaultClientSettings } from "../settings";
+import type { SettingsService } from "../settings/service";
+import { createTestSnapshot, testHostLayer } from "../testing/host.fixture";
 
 const { toastMock } = vi.hoisted(() => ({
 	toastMock: {
@@ -55,11 +55,12 @@ afterEach(() => {
 
 async function renderMarkup(
 	snap: ReturnType<typeof createTestSnapshot>,
+	hostConfig?: { captureUrl: string },
 ): Promise<string> {
-	const appContainer = createAppContainer({
-		...testHostOptions({ snapshot: snap }),
-	});
-	onTestFinished(() => appContainer.dispose());
+	const appContainer = createAppContainer(
+		testHostLayer({ snapshot: snap, hostConfig }),
+	);
+	onTestFinished(() => appContainer[Symbol.asyncDispose]());
 	const services = await appContainer.ready;
 	await services.auth.whenAuthenticatedReady();
 	const { container } = render(() => (
@@ -73,17 +74,19 @@ async function renderMarkup(
 async function renderRoute(options: {
 	snapshot: ReturnType<typeof createTestSnapshot>;
 	fetchImpl?: typeof fetch;
+	requestOriginPermission?: (origin: string) => Promise<boolean>;
 }): Promise<{
-	endpointsService: EndpointsService;
+	serverConnectionService: ServerConnectionService;
 	settingsService: SettingsService;
 }> {
-	const appContainer = createAppContainer({
-		...testHostOptions({
+	const appContainer = createAppContainer(
+		testHostLayer({
 			snapshot: options.snapshot,
 			fetchImpl: options.fetchImpl,
+			requestOriginPermission: options.requestOriginPermission,
 		}),
-	});
-	onTestFinished(() => appContainer.dispose());
+	);
+	onTestFinished(() => appContainer[Symbol.asyncDispose]());
 	const services = await appContainer.ready;
 	await services.auth.whenAuthenticatedReady();
 	render(() => (
@@ -94,7 +97,7 @@ async function renderRoute(options: {
 		</Loading>
 	));
 	return {
-		endpointsService: services.endpoints,
+		serverConnectionService: services.serverConnection,
 		settingsService: services.settings,
 	};
 }
@@ -109,8 +112,8 @@ function createMetaFetchResponse(service = "amagi-api-server"): Response {
 					source: "default",
 					displayName: "Default",
 					type: "oidc-token-set",
-					loginPath: "/api/auth/start/default",
-					configProjectionPath: "/api/auth/projection/default",
+					loginPath: "/api/v1/auth/start/default",
+					configProjectionPath: "/api/v1/auth/projection/default",
 				},
 			],
 		}),
@@ -119,6 +122,43 @@ function createMetaFetchResponse(service = "amagi-api-server"): Response {
 }
 
 describe("ClientSettingsRouteComponent", () => {
+	it("offers a bookmarklet only where the host has a web address", async () => {
+		const snapshot = createTestSnapshot();
+		expect(await renderMarkup(snapshot)).not.toContain("Bookmarklet");
+		cleanup();
+		const markup = await renderMarkup(snapshot, {
+			captureUrl: "https://amagi.example/capture",
+		});
+		expect(markup).toContain("Copy bookmarklet");
+		const field =
+			screen.getByLabelText<HTMLTextAreaElement>("Bookmark address");
+		expect(field.value).toMatch(/^javascript:/);
+		const script = decodeURIComponent(field.value.slice("javascript:".length));
+		const open = vi.fn();
+		new Function("open", "location", "document", "getSelection", `${script}`)(
+			open,
+			{ href: "https://a.example/?q=1&r=2" },
+			{ title: "A & B" },
+			() => "chosen words",
+		);
+		const [opened] = open.mock.calls[0] as [string];
+		const url = new URL(opened);
+		expect(url.origin + url.pathname).toBe("https://amagi.example/capture");
+		expect(Object.fromEntries(url.searchParams)).toEqual({
+			url: "https://a.example/?q=1&r=2",
+			title: "A & B",
+			text: "chosen words",
+		});
+		const writeText = vi.fn(async () => {});
+		vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+		onTestFinished(() => {
+			vi.unstubAllGlobals();
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Copy bookmarklet" }));
+		await waitFor(() => expect(toastMock.success).toHaveBeenCalled());
+		expect(writeText).toHaveBeenCalledWith(field.value);
+	});
+
 	it("renders four named sections", async () => {
 		const markup = await renderMarkup(
 			createTestSnapshot({
@@ -136,12 +176,11 @@ describe("ClientSettingsRouteComponent", () => {
 		const markup = await renderMarkup(
 			createTestSnapshot({ connectionStatus: ConnectionStatus.Unreachable }),
 		);
-		expect(markup).toContain(
-			'<fieldset aria-label="Session switcher" class="space-y-2" disabled="">',
-		);
-		expect(markup).toContain(
-			'<fieldset aria-label="Enabled auth sources" class="space-y-2" disabled="">',
-		);
+		for (const name of ["Session switcher", "Enabled auth sources"]) {
+			expect(
+				(screen.getByRole("group", { name }) as HTMLFieldSetElement).disabled,
+			).toBe(true);
+		}
 		expect(markup).toContain(
 			"Check the server connection to enable session controls",
 		);
@@ -171,8 +210,8 @@ describe("ClientSettingsRouteComponent", () => {
 							source: "default",
 							displayName: "Default",
 							type: "oidc-token-set",
-							loginPath: "/api/auth/start/default",
-							configProjectionPath: "/api/auth/projection/default",
+							loginPath: "/api/v1/auth/start/default",
+							configProjectionPath: "/api/v1/auth/projection/default",
 						},
 					],
 				},
@@ -220,8 +259,8 @@ describe("ClientSettingsRouteComponent", () => {
 							source: "default",
 							displayName: "Default",
 							type: "oidc-token-set",
-							loginPath: "/api/auth/start/default",
-							configProjectionPath: "/api/auth/projection/default",
+							loginPath: "/api/v1/auth/start/default",
+							configProjectionPath: "/api/v1/auth/projection/default",
 						},
 					],
 				},
@@ -248,15 +287,15 @@ describe("ClientSettingsRouteComponent", () => {
 								source: "default",
 								displayName: "Default",
 								type: "oidc-token-set",
-								loginPath: "/api/auth/start/default",
-								configProjectionPath: "/api/auth/projection/default",
+								loginPath: "/api/v1/auth/start/default",
+								configProjectionPath: "/api/v1/auth/projection/default",
 							},
 							{
 								source: "secondary",
 								displayName: "Secondary",
 								type: "oidc-token-set",
-								loginPath: "/api/auth/start/secondary",
-								configProjectionPath: "/api/auth/projection/secondary",
+								loginPath: "/api/v1/auth/start/secondary",
+								configProjectionPath: "/api/v1/auth/projection/secondary",
 							},
 						],
 					}),
@@ -274,15 +313,15 @@ describe("ClientSettingsRouteComponent", () => {
 							source: "default",
 							displayName: "Default",
 							type: "oidc-token-set",
-							loginPath: "/api/auth/start/default",
-							configProjectionPath: "/api/auth/projection/default",
+							loginPath: "/api/v1/auth/start/default",
+							configProjectionPath: "/api/v1/auth/projection/default",
 						},
 						{
 							source: "secondary",
 							displayName: "Secondary",
 							type: "oidc-token-set",
-							loginPath: "/api/auth/start/secondary",
-							configProjectionPath: "/api/auth/projection/secondary",
+							loginPath: "/api/v1/auth/start/secondary",
+							configProjectionPath: "/api/v1/auth/projection/secondary",
 						},
 					],
 				},
@@ -335,7 +374,7 @@ describe("ClientSettingsRouteComponent", () => {
 				"Connection check failed",
 				expect.objectContaining({
 					description: expect.stringContaining(
-						"Unable to reach http://127.0.0.1:7999/api/client/meta: network error",
+						"Unable to reach http://127.0.0.1:7999/api/v1/client/meta: network error",
 					),
 				}),
 			);
@@ -356,7 +395,7 @@ describe("ClientSettingsRouteComponent", () => {
 	it("commits a successfully probed endpoint and shows a success toast", async () => {
 		const fetchImpl = vi.fn((async () =>
 			createMetaFetchResponse()) as typeof fetch);
-		const { endpointsService, settingsService } = await renderRoute({
+		const { serverConnectionService, settingsService } = await renderRoute({
 			snapshot: createTestSnapshot(),
 			fetchImpl,
 		});
@@ -399,7 +438,7 @@ describe("ClientSettingsRouteComponent", () => {
 		});
 		expect(
 			await firstValueFrom(
-				endpointsService.snapshot$.pipe(
+				serverConnectionService.snapshot$.pipe(
 					filter(
 						(snapshot) => snapshot.apiBaseUrl === "http://127.0.0.1:7999/",
 					),
@@ -409,5 +448,92 @@ describe("ClientSettingsRouteComponent", () => {
 		).toMatchObject({
 			connectionStatus: ConnectionStatus.Reachable,
 		});
+	});
+
+	it("asks for a self-hosted origin before checking and before applying it", async () => {
+		const requestOriginPermission = vi.fn(async () => true);
+		const fetchImpl = vi.fn((async () =>
+			createMetaFetchResponse()) as typeof fetch);
+		await renderRoute({
+			snapshot: createTestSnapshot(),
+			fetchImpl,
+			requestOriginPermission,
+		});
+		const input = await screen.findByLabelText("API base URL");
+		for (const local of ["http://127.0.0.1:7999", "https://localhost:7999"]) {
+			fireEvent.input(input, { target: { value: local } });
+			fetchImpl.mockClear();
+			fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+			await waitFor(() => expect(fetchImpl).toHaveBeenCalled());
+			await screen.findByRole("button", { name: "Check connection" });
+		}
+		expect(requestOriginPermission).not.toHaveBeenCalled();
+
+		fetchImpl.mockClear();
+		fireEvent.input(input, {
+			target: { value: "https://amagi.example:8443/base" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+		// Synchronous: browsers only prompt from within the click itself.
+		expect(requestOriginPermission.mock.calls).toEqual([
+			["https://amagi.example:8443"],
+		]);
+		await waitFor(() => expect(fetchImpl).toHaveBeenCalled());
+		await waitFor(() =>
+			expect(
+				screen
+					.getByRole("button", { name: "Apply endpoint" })
+					.hasAttribute("disabled"),
+			).toBe(false),
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Apply endpoint" }));
+		expect(requestOriginPermission).toHaveBeenCalledTimes(2);
+		await waitFor(() => expect(toastMock.success).toHaveBeenCalled());
+	});
+
+	it("neither checks nor applies an origin that was refused", async () => {
+		const requestOriginPermission = vi
+			.fn<(origin: string) => Promise<boolean>>()
+			.mockResolvedValueOnce(false)
+			.mockResolvedValueOnce(true)
+			.mockRejectedValueOnce(new Error("not from a click"));
+		const fetchImpl = vi.fn((async () =>
+			createMetaFetchResponse()) as typeof fetch);
+		const { settingsService } = await renderRoute({
+			snapshot: createTestSnapshot(),
+			fetchImpl,
+			requestOriginPermission,
+		});
+		const input = await screen.findByLabelText("API base URL");
+		fetchImpl.mockClear();
+		fireEvent.input(input, { target: { value: "https://amagi.example" } });
+		fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+		expect(
+			await screen.findByText(
+				/Amagi is not allowed to reach https:\/\/amagi\.example/,
+			),
+		).toBeTruthy();
+		expect(toastMock.error).toHaveBeenCalledWith(
+			"Access was not granted",
+			expect.anything(),
+		);
+		expect(fetchImpl).not.toHaveBeenCalled();
+
+		fireEvent.click(
+			await screen.findByRole("button", { name: "Check connection" }),
+		);
+		await waitFor(() =>
+			expect(
+				screen
+					.getByRole("button", { name: "Apply endpoint" })
+					.hasAttribute("disabled"),
+			).toBe(false),
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Apply endpoint" }));
+		expect(await screen.findByText(/not from a click/)).toBeTruthy();
+		expect(toastMock.success).not.toHaveBeenCalled();
+		expect(
+			await firstValueFrom(settingsService.settings$.pipe(take(1))),
+		).toMatchObject({ apiBaseUrl: "http://127.0.0.1:7800/" });
 	});
 });

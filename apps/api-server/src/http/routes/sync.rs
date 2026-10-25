@@ -1,15 +1,18 @@
+use super::paths;
 use amagi_auth::AuthError;
 use amagi_sync::{
-    CursorAckRequest, CursorAckResponse, FeedRequest, FeedResponse, RegisterClientRequest,
-    RegisterClientResponse, SyncApplyRequest, SyncApplyResponse, SyncError, SyncPreviewRequest,
-    SyncPreviewResponse, SyncSessionStartRequest, SyncSessionStartResponse,
+    DeleteSyncBindingResponse, PutSyncBindingRequest, RebuildMappingsRequest,
+    RebuildMappingsResponse, RegisterPeerRequest, RegisterPeerResponse, SyncAckPlanRequest,
+    SyncAckPlanResponse, SyncApplyRequest, SyncApplyResponse, SyncBindingsQuery,
+    SyncBindingsResponse, SyncError, SyncMergePlanResponse, SyncPeerBindingView,
+    SyncPreviewRequest, SyncResolvePlanRequest, SyncSessionStartRequest, SyncSessionStartResponse,
 };
 use axum::{
     Json, Router,
-    extract::{Query, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode, header::AUTHORIZATION},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use serde::Serialize;
 use uuid::Uuid;
@@ -20,23 +23,96 @@ const SOURCE_HEADER: &str = "x-amagi-oidc-source";
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/v1/sync/clients/register", post(register_client))
-        .route("/api/v1/sync/session/start", post(start_session))
-        .route("/api/v1/sync/feed", get(feed))
-        .route("/api/v1/sync/preview", post(preview))
-        .route("/api/v1/sync/apply", post(apply))
-        .route("/api/v1/sync/cursors/ack", post(ack_cursor))
+        .route(paths::SYNC_PEERS_REGISTER, post(register_peer))
+        .route(paths::SYNC_SESSION_START, post(start_session))
+        .route(paths::SYNC_MAPPINGS_REBUILD, post(rebuild_mappings))
+        .route(paths::SYNC_BINDINGS, get(list_bindings).put(put_binding))
+        .route(paths::SYNC_BINDINGS_BINDING_ID, delete(delete_binding))
+        .route(paths::SYNC_PREVIEW, post(preview))
+        .route(paths::SYNC_PREVIEW_SUMMARY, post(preview_summary))
+        .route(paths::SYNC_PLANS_PLAN_ID, get(get_plan))
+        .route(paths::SYNC_PLANS_PLAN_ID_RESOLVE, post(resolve_plan))
+        .route(paths::SYNC_PLANS_PLAN_ID_APPLY, post(apply_plan))
+        .route(paths::SYNC_PLAN_PEER_TREE, get(peer_tree_output))
+        .route(paths::SYNC_PLANS_PLAN_ID_ACK, post(ack_plan))
 }
 
-async fn register_client(
+#[derive(serde::Deserialize, rovo::schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RegisterSyncPeerRequest {
+    spoke: SpokeRegistration,
+    peer: PeerRegistration,
+}
+
+#[derive(serde::Deserialize, rovo::schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct SpokeRegistration {
+    installation_id: Uuid,
+    spoke_id: Option<String>,
+    spoke_name: Option<String>,
+}
+
+#[derive(serde::Deserialize, rovo::schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct PeerRegistration {
+    existing_peer_id: Option<Uuid>,
+    local_store_key: String,
+    host_profile_name: Option<String>,
+    capabilities: serde_json::Value,
+}
+
+impl RegisterSyncPeerRequest {
+    fn resolve(self, headers: &HeaderMap) -> RegisterPeerRequest {
+        let (platform, browser) = super::spoke_environment::from_headers(headers);
+        let spoke_name = self
+            .spoke
+            .spoke_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                format!(
+                    "{} · Extension",
+                    super::spoke_environment::suggested_spoke_name(
+                        platform.as_deref(),
+                        browser.as_deref()
+                    )
+                )
+            });
+        let spoke_type = match platform.as_deref() {
+            Some("ios" | "android") => "mobile",
+            Some("windows" | "linux" | "macos" | "chromeos") => "desktop",
+            _ => "unknown",
+        };
+        RegisterPeerRequest {
+            spoke: amagi_sync::SpokeRegistrationRequest {
+                installation_id: self.spoke.installation_id,
+                spoke_id: self.spoke.spoke_id,
+                spoke_name,
+                spoke_type: spoke_type.into(),
+                platform: platform.unwrap_or_else(|| "unknown".into()),
+            },
+            peer: amagi_sync::SyncPeerRegistrationRequest {
+                existing_peer_id: self.peer.existing_peer_id,
+                local_store_key: self.peer.local_store_key,
+                host_profile_name: self.peer.host_profile_name,
+                capabilities: self.peer.capabilities,
+                browser_family: browser.unwrap_or_else(|| "unknown".into()),
+            },
+        }
+    }
+}
+
+async fn register_peer(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(payload): Json<RegisterClientRequest>,
-) -> Result<(StatusCode, Json<RegisterClientResponse>), SyncApiError> {
+    Json(payload): Json<RegisterSyncPeerRequest>,
+) -> Result<(StatusCode, Json<RegisterPeerResponse>), SyncApiError> {
     let user_id = resolve_sync_user_id(&state, &headers).await?;
     state
         .sync
-        .register_client(user_id, &payload)
+        .register_peer(user_id, &payload.resolve(&headers))
         .await
         .map(|view| (StatusCode::CREATED, Json(view)))
         .map_err(SyncApiError::from)
@@ -56,60 +132,111 @@ async fn start_session(
         .map_err(SyncApiError::from)
 }
 
-async fn feed(
+async fn rebuild_mappings(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(query): Query<FeedRequest>,
-) -> Result<Json<FeedResponse>, SyncApiError> {
+    Json(payload): Json<RebuildMappingsRequest>,
+) -> Result<Json<RebuildMappingsResponse>, SyncApiError> {
     let user_id = resolve_sync_user_id(&state, &headers).await?;
-    state
-        .sync
-        .feed(user_id, &query)
-        .await
-        .map(Json)
-        .map_err(SyncApiError::from)
+    Ok(Json(state.sync.rebuild_mappings(user_id, &payload).await?))
+}
+
+async fn list_bindings(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(request): Query<SyncBindingsQuery>,
+) -> Result<Json<SyncBindingsResponse>, SyncApiError> {
+    let user_id = resolve_sync_user_id(&state, &headers).await?;
+    Ok(Json(state.sync.list_bindings(user_id, &request).await?))
+}
+
+async fn put_binding(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<PutSyncBindingRequest>,
+) -> Result<Json<SyncPeerBindingView>, SyncApiError> {
+    let user_id = resolve_sync_user_id(&state, &headers).await?;
+    Ok(Json(state.sync.put_binding(user_id, &request).await?))
+}
+
+async fn delete_binding(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<DeleteSyncBindingResponse>, SyncApiError> {
+    let user_id = resolve_sync_user_id(&state, &headers).await?;
+    Ok(Json(state.sync.delete_binding(user_id, &id).await?))
 }
 
 async fn preview(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(payload): Json<SyncPreviewRequest>,
-) -> Result<Json<SyncPreviewResponse>, SyncApiError> {
+    Json(request): Json<SyncPreviewRequest>,
+) -> Result<Json<SyncMergePlanResponse>, SyncApiError> {
     let user_id = resolve_sync_user_id(&state, &headers).await?;
-    state
-        .sync
-        .preview(user_id, &payload)
-        .await
-        .map(Json)
-        .map_err(SyncApiError::from)
+    Ok(Json(state.sync.preview(user_id, &request).await?))
 }
 
-async fn apply(
+async fn preview_summary(
+    Query(query): Query<amagi_sync::PreviewSummaryQuery>,
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(payload): Json<SyncApplyRequest>,
+    Json(request): Json<SyncPreviewRequest>,
+) -> Result<Json<amagi_sync::PreviewCounts>, SyncApiError> {
+    let user_id = resolve_sync_user_id(&state, &headers).await?;
+    Ok(Json(
+        state
+            .sync
+            .preview_summary(user_id, &request, &query)
+            .await?,
+    ))
+}
+
+async fn get_plan(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<SyncMergePlanResponse>, SyncApiError> {
+    let user_id = resolve_sync_user_id(&state, &headers).await?;
+    Ok(Json(state.sync.get_plan(user_id, &id).await?))
+}
+
+async fn resolve_plan(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(request): Json<SyncResolvePlanRequest>,
+) -> Result<Json<SyncMergePlanResponse>, SyncApiError> {
+    let user_id = resolve_sync_user_id(&state, &headers).await?;
+    Ok(Json(state.sync.resolve_plan(user_id, &id, &request).await?))
+}
+
+async fn apply_plan(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(request): Json<SyncApplyRequest>,
 ) -> Result<Json<SyncApplyResponse>, SyncApiError> {
     let user_id = resolve_sync_user_id(&state, &headers).await?;
-    state
-        .sync
-        .apply(user_id, &payload)
-        .await
-        .map(Json)
-        .map_err(SyncApiError::from)
+    Ok(Json(state.sync.apply_plan(user_id, &id, &request).await?))
 }
 
-async fn ack_cursor(
+async fn peer_tree_output(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(payload): Json<CursorAckRequest>,
-) -> Result<Json<CursorAckResponse>, SyncApiError> {
+    Path(id): Path<String>,
+) -> Result<Json<amagi_sync::PeerTreeOutput>, SyncApiError> {
+    let owner = resolve_sync_user_id(&state, &headers).await?;
+    Ok(Json(state.sync.peer_tree_output(owner, &id).await?))
+}
+async fn ack_plan(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(request): Json<SyncAckPlanRequest>,
+) -> Result<Json<SyncAckPlanResponse>, SyncApiError> {
     let user_id = resolve_sync_user_id(&state, &headers).await?;
-    state
-        .sync
-        .ack_cursor(user_id, &payload)
-        .await
-        .map(Json)
-        .map_err(SyncApiError::from)
+    Ok(Json(state.sync.ack_plan(user_id, &id, &request).await?))
 }
 
 async fn resolve_sync_user_id(state: &AppState, headers: &HeaderMap) -> Result<Uuid, SyncApiError> {
@@ -124,17 +251,17 @@ async fn resolve_sync_user_id(state: &AppState, headers: &HeaderMap) -> Result<U
     let source = sync_source(state, headers)?;
 
     #[cfg(test)]
-    if let Some(override_result) = state.dashboard_principal_override {
+    if let Some(override_result) = state.bearer_principal_override {
         return match override_result {
-            crate::app::DashboardPrincipalOverride::Bound { user_id } => Ok(user_id),
-            crate::app::DashboardPrincipalOverride::Unbound => Err(SyncApiError::Unauthenticated {
+            crate::app::BearerPrincipalOverride::Bound { user_id } => Ok(user_id),
+            crate::app::BearerPrincipalOverride::Unbound => Err(SyncApiError::Unauthenticated {
                 message: "bearer token is valid but no amagi account binding exists".to_owned(),
             }),
         };
     }
 
     let resolution = state
-        .auth_facade
+        .oidc_auth
         .authenticate_bearer_principal(&source, Some(authorization_header))
         .await
         .map_err(SyncApiError::from)?;
@@ -228,333 +355,5 @@ impl IntoResponse for SyncApiError {
             }),
         )
             .into_response()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use amagi_bookmarks::{CreateLibraryRequest, LibraryKind};
-    use amagi_config::ApiServerConfig;
-    use amagi_db::{CurrentUserId, entities::users, set_current_user_id};
-    use amagi_sync::{
-        BrowserClientRegistrationRequest, DeviceRegistrationRequest, RegisterClientRequest,
-    };
-    use amagi_test_utils::postgres::start_amagi_postgres;
-    use axum::{
-        body::{Body, to_bytes},
-        http::Request,
-    };
-    use sea_orm::{ActiveModelTrait, Set, TransactionTrait};
-    use serde_json::{Value, json};
-    use tower::ServiceExt;
-
-    use super::*;
-    use crate::app::{DashboardPrincipalOverride, build_app, build_state};
-
-    #[tokio::test]
-    async fn sync_routes_require_bearer_token() {
-        let app = build_app(build_state(sample_config(None)).await);
-
-        let response = app
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/api/v1/sync/clients/register")
-                    .header("content-type", "application/json")
-                    .body(Body::from(
-                        r#"{"device":{"deviceId":null,"deviceName":"My Mac","deviceType":"desktop","platform":"macos"},"browserClient":{"browserFamily":"chrome","browserProfileName":"Default","extensionInstanceId":"ext-1","capabilities":{}}}"#,
-                    ))
-                    .expect("request builds"),
-            )
-            .await
-            .expect("router responds");
-
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-        let payload = response_json(response).await;
-        assert_eq!(payload["code"], "unauthenticated");
-    }
-
-    #[tokio::test]
-    async fn sync_routes_return_unauthorized_when_bearer_has_no_binding() {
-        let mut state = build_state(sample_config(None)).await;
-        state.dashboard_principal_override = Some(DashboardPrincipalOverride::Unbound);
-        let app = build_app(state);
-
-        let response = app
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/api/v1/sync/session/start")
-                    .header("authorization", "Bearer test-token")
-                    .header("content-type", "application/json")
-                    .body(Body::from(
-                        r#"{"browserClientId":"00000000-0000-0000-0000-000000000000","preferredProfileId":null,"localCapabilitySummary":{}}"#,
-                    ))
-                    .expect("request builds"),
-            )
-            .await
-            .expect("router responds");
-
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-        let payload = response_json(response).await;
-        assert_eq!(payload["code"], "unauthenticated");
-    }
-
-    #[tokio::test]
-    async fn sync_routes_hide_foreign_browser_client_ids() {
-        let postgres = start_amagi_postgres().await;
-        let user_a = Uuid::now_v7();
-        let user_b = Uuid::now_v7();
-        let mut state = build_state(sample_config(Some(postgres.database_url()))).await;
-        insert_user(&state, user_a).await;
-        insert_user(&state, user_b).await;
-
-        let registered = state
-            .sync
-            .register_client(
-                user_a,
-                &RegisterClientRequest {
-                    device: DeviceRegistrationRequest {
-                        device_id: None,
-                        device_name: "Mac".to_owned(),
-                        device_type: "desktop".to_owned(),
-                        platform: "macos".to_owned(),
-                    },
-                    browser_client: BrowserClientRegistrationRequest {
-                        browser_family: "chrome".to_owned(),
-                        browser_profile_name: Some("Default".to_owned()),
-                        extension_instance_id: "ext-a".to_owned(),
-                        capabilities: json!({ "can_read_bookmarks": true }),
-                    },
-                },
-            )
-            .await
-            .expect("registration succeeds");
-
-        state.dashboard_principal_override =
-            Some(DashboardPrincipalOverride::Bound { user_id: user_b });
-        let app = build_app(state);
-
-        let response = app
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/api/v1/sync/session/start")
-                    .header("authorization", "Bearer test-token")
-                    .header("content-type", "application/json")
-                    .body(Body::from(
-                        serde_json::to_vec(&json!({
-                            "browserClientId": registered.browser_client.id,
-                            "preferredProfileId": null,
-                            "localCapabilitySummary": {},
-                        }))
-                        .expect("request serializes"),
-                    ))
-                    .expect("request builds"),
-            )
-            .await
-            .expect("router responds");
-
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
-        let payload = response_json(response).await;
-        assert_eq!(payload["code"], "browser_client_not_found");
-    }
-
-    #[tokio::test]
-    async fn sync_routes_support_register_session_preview_and_apply() {
-        let postgres = start_amagi_postgres().await;
-        let user_id = Uuid::now_v7();
-        let mut state = build_state(sample_config(Some(postgres.database_url()))).await;
-        insert_user(&state, user_id).await;
-        state.dashboard_principal_override = Some(DashboardPrincipalOverride::Bound { user_id });
-
-        let library = state
-            .bookmarks
-            .create_library(
-                user_id,
-                &CreateLibraryRequest {
-                    name: "Default".to_owned(),
-                    kind: LibraryKind::Normal,
-                },
-            )
-            .await
-            .expect("library creates");
-        let library_id = library.library.id.clone();
-        let root_id = library.nodes[0].id.clone();
-
-        let app = build_app(state);
-        let register_response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/api/v1/sync/clients/register")
-                    .header("authorization", "Bearer test-token")
-                    .header("content-type", "application/json")
-                    .body(Body::from(
-                        serde_json::to_vec(&json!({
-                            "device": {
-                                "deviceId": null,
-                                "deviceName": "My Mac",
-                                "deviceType": "desktop",
-                                "platform": "macos"
-                            },
-                            "browserClient": {
-                                "browserFamily": "chrome",
-                                "browserProfileName": "Default",
-                                "extensionInstanceId": "ext-123",
-                                "capabilities": {
-                                    "canReadBookmarks": true,
-                                    "canWriteBookmarks": true
-                                }
-                            }
-                        }))
-                        .expect("request serializes"),
-                    ))
-                    .expect("request builds"),
-            )
-            .await
-            .expect("router responds");
-        assert_eq!(register_response.status(), StatusCode::CREATED);
-        let register_payload = response_json(register_response).await;
-
-        let session_response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/api/v1/sync/session/start")
-                    .header("authorization", "Bearer test-token")
-                    .header("content-type", "application/json")
-                    .body(Body::from(
-                        serde_json::to_vec(&json!({
-                            "browserClientId": register_payload["browserClient"]["id"],
-                            "preferredProfileId": null,
-                            "localCapabilitySummary": {}
-                        }))
-                        .expect("request serializes"),
-                    ))
-                    .expect("request builds"),
-            )
-            .await
-            .expect("router responds");
-        assert_eq!(session_response.status(), StatusCode::OK);
-        let session_payload = response_json(session_response).await;
-        assert_eq!(session_payload["libraries"][0]["id"], library_id);
-
-        let preview_response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/api/v1/sync/preview")
-                    .header("authorization", "Bearer test-token")
-                    .header("content-type", "application/json")
-                    .body(Body::from(
-                        serde_json::to_vec(&json!({
-                            "browserClientId": register_payload["browserClient"]["id"],
-                            "profileId": register_payload["defaultProfile"]["id"],
-                            "libraryId": library_id,
-                            "baseClock": 1,
-                            "localSnapshotSummary": { "rootHash": "current" },
-                            "localMutations": [
-                                {
-                                    "clientMutationId": "mutation-create",
-                                    "op": "create",
-                                    "serverNodeId": null,
-                                    "clientExternalId": "local-1",
-                                    "parentServerNodeId": root_id,
-                                    "parentClientExternalId": null,
-                                    "nodeType": "bookmark",
-                                    "title": "Example",
-                                    "url": "https://example.com",
-                                    "sortKey": null
-                                }
-                            ]
-                        }))
-                        .expect("request serializes"),
-                    ))
-                    .expect("request builds"),
-            )
-            .await
-            .expect("router responds");
-        assert_eq!(preview_response.status(), StatusCode::OK);
-        let preview_payload = response_json(preview_response).await;
-        assert_eq!(preview_payload["summary"]["localToServerAccepted"], 1);
-
-        let apply_response = app
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/api/v1/sync/apply")
-                    .header("authorization", "Bearer test-token")
-                    .header("content-type", "application/json")
-                    .body(Body::from(
-                        serde_json::to_vec(&json!({
-                            "previewId": preview_payload["previewId"],
-                            "confirm": true
-                        }))
-                        .expect("request serializes"),
-                    ))
-                    .expect("request builds"),
-            )
-            .await
-            .expect("router responds");
-        assert_eq!(apply_response.status(), StatusCode::OK);
-        let apply_payload = response_json(apply_response).await;
-        assert_eq!(apply_payload["applied"], true);
-        assert_eq!(apply_payload["newClock"], 2);
-        assert_eq!(
-            apply_payload["createdMappings"]
-                .as_array()
-                .expect("array")
-                .len(),
-            1
-        );
-    }
-
-    fn sample_config(database_url: Option<&str>) -> ApiServerConfig {
-        let mut config = ApiServerConfig {
-            default_oidc_source: Some("primary".to_owned()),
-            ..ApiServerConfig::default()
-        };
-        if let Some(database_url) = database_url {
-            config.database = serde_json::from_value(json!({
-                "url": database_url,
-                "auto_migrate": true,
-            }))
-            .expect("database config parses");
-        }
-        config
-    }
-
-    async fn insert_user(state: &AppState, user_id: Uuid) {
-        let txn = state
-            .database
-            .handle()
-            .expect("database handle is available")
-            .connection()
-            .begin()
-            .await
-            .expect("transaction starts");
-        set_current_user_id(&txn, CurrentUserId::new(user_id))
-            .await
-            .expect("current user sets");
-        users::ActiveModel {
-            id: Set(user_id),
-            status: Set("active".to_owned()),
-            ..Default::default()
-        }
-        .insert(&txn)
-        .await
-        .expect("user inserts");
-        txn.commit().await.expect("transaction commits");
-    }
-
-    async fn response_json(response: Response) -> Value {
-        let body = to_bytes(response.into_body(), usize::MAX)
-            .await
-            .expect("body reads");
-        serde_json::from_slice(&body).expect("response body is json")
     }
 }

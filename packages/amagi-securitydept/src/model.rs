@@ -37,26 +37,9 @@ pub(crate) type SecurityDeptResolvedFrontendOidcConfig = ResolvedFrontendOidcMod
 pub(crate) type SecurityDeptResolvedAccessTokenSubstrateConfig = ResolvedAccessTokenSubstrateConfig;
 
 #[derive(Debug, Clone)]
-pub struct AuthGateway {
-    pub securitydept: SecurityDeptAuthState,
-}
-
-#[derive(Debug, Clone)]
-pub struct SecurityDeptAuthState {
-    pub token_set: TokenSetAuthConfig,
-}
-
-#[derive(Debug, Clone)]
-pub struct TokenSetAuthConfig {
+pub struct SecurityDeptOidcGateway {
     pub default_oidc_source: Option<String>,
     pub oidc_sources: BTreeMap<String, SecurityDeptOidcSourceEntry>,
-    pub facade_paths: BackendOidcFacadePaths,
-    pub securitydept_backend_oidc_surface: &'static str,
-    pub securitydept_frontend_oidc_surface: &'static str,
-    pub securitydept_access_token_substrate_surface: &'static str,
-    pub storage_policy: TokenSetStoragePolicy,
-    pub extension_session_binding_required: bool,
-    pub cookie_session_dashboard_only: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -74,18 +57,6 @@ pub struct SecurityDeptOidcSourceHostConfig {
     pub backend_callback_path: String,
     pub frontend_callback_path: String,
     pub frontend_config_projection_path: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TokenSetStoragePolicy {
-    pub pending_state_store: String,
-    pub refresh_token_material: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BackendOidcFacadePaths {
-    pub start: String,
-    pub callback: String,
 }
 
 #[derive(Debug, Clone)]

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use amagi_config::{ApiServerConfig, TokenSetConfig};
+use amagi_config::ApiServerConfig;
 use securitydept_core::{
     oidc::{MokaPendingOauthStore, OidcCodeCallbackSearchParams},
     token_set_context::{
@@ -24,10 +24,9 @@ use url::Url;
 use crate::{
     SecurityDeptError,
     model::{
-        AuthGateway, BackendOidcFacadePaths, ResolvedSecurityDeptSourceConfig,
-        SecurityDeptAuthState, SecurityDeptHttpResponse, SecurityDeptOidcSourceEntry,
-        SecurityDeptOidcSourceHostConfig, SecurityDeptSourceClients, TokenSetAuthConfig,
-        TokenSetStoragePolicy, VerifiedBearerPrincipalFacts, VerifiedOidcUserInfo,
+        ResolvedSecurityDeptSourceConfig, SecurityDeptHttpResponse, SecurityDeptOidcGateway,
+        SecurityDeptOidcSourceEntry, SecurityDeptOidcSourceHostConfig, SecurityDeptSourceClients,
+        VerifiedBearerPrincipalFacts, VerifiedOidcUserInfo,
     },
     paths::{
         backend_oidc_redirect_path, frontend_oidc_config_projection_path,
@@ -36,12 +35,40 @@ use crate::{
     resolver::build_securitydept_source_config,
 };
 
-impl AuthGateway {
+impl SecurityDeptOidcGateway {
     pub fn from_api_config(config: &ApiServerConfig) -> Self {
+        let oidc_sources = config
+            .oidc_sources
+            .iter()
+            .map(|(source_key, source_config)| {
+                let resolved = build_securitydept_source_config(config, source_key, source_config);
+                let (resolved, source_resolution_error) = match resolved {
+                    Ok(resolved) => (Some(Arc::new(resolved)), None),
+                    Err(error) => (None, Some(error)),
+                };
+
+                (
+                    source_key.clone(),
+                    SecurityDeptOidcSourceEntry {
+                        host: SecurityDeptOidcSourceHostConfig {
+                            source_key: source_key.clone(),
+                            backend_callback_path: backend_oidc_redirect_path(source_key),
+                            frontend_callback_path: frontend_oidc_redirect_path(source_key),
+                            frontend_config_projection_path: frontend_oidc_config_projection_path(
+                                source_key,
+                            ),
+                        },
+                        resolved,
+                        source_resolution_error,
+                        clients: Arc::new(tokio::sync::OnceCell::new()),
+                    },
+                )
+            })
+            .collect();
+
         Self {
-            securitydept: SecurityDeptAuthState {
-                token_set: TokenSetAuthConfig::from_api_config(config),
-            },
+            default_oidc_source: config.default_oidc_source.clone(),
+            oidc_sources,
         }
     }
 
@@ -200,9 +227,7 @@ impl AuthGateway {
         &self,
         source: &str,
     ) -> Result<&SecurityDeptOidcSourceEntry, SecurityDeptError> {
-        self.securitydept
-            .token_set
-            .oidc_sources
+        self.oidc_sources
             .get(source)
             .ok_or_else(|| SecurityDeptError::unknown_source(source))
     }
@@ -233,55 +258,6 @@ impl AuthGateway {
     }
 }
 
-impl TokenSetAuthConfig {
-    pub fn from_api_config(config: &ApiServerConfig) -> Self {
-        let oidc_sources = config
-            .oidc_sources
-            .iter()
-            .map(|(source_key, source_config)| {
-                let resolved = build_securitydept_source_config(config, source_key, source_config);
-                let (resolved, source_resolution_error) = match resolved {
-                    Ok(resolved) => (Some(Arc::new(resolved)), None),
-                    Err(error) => (None, Some(error)),
-                };
-
-                (
-                    source_key.clone(),
-                    SecurityDeptOidcSourceEntry {
-                        host: SecurityDeptOidcSourceHostConfig {
-                            source_key: source_key.clone(),
-                            backend_callback_path: backend_oidc_redirect_path(source_key),
-                            frontend_callback_path: frontend_oidc_redirect_path(source_key),
-                            frontend_config_projection_path: frontend_oidc_config_projection_path(
-                                source_key,
-                            ),
-                        },
-                        resolved,
-                        source_resolution_error,
-                        clients: Arc::new(tokio::sync::OnceCell::new()),
-                    },
-                )
-            })
-            .collect();
-
-        Self {
-            default_oidc_source: config.default_oidc_source.clone(),
-            oidc_sources,
-            facade_paths: BackendOidcFacadePaths {
-                start: config.token_set.facade_paths.start.clone(),
-                callback: config.token_set.facade_paths.callback.clone(),
-            },
-            securitydept_backend_oidc_surface: securitydept_backend_oidc_surface(),
-            securitydept_frontend_oidc_surface: securitydept_frontend_oidc_surface(),
-            securitydept_access_token_substrate_surface:
-                securitydept_access_token_substrate_surface(),
-            storage_policy: TokenSetStoragePolicy::from_config(&config.token_set),
-            extension_session_binding_required: config.token_set.browser_client_binding_required,
-            cookie_session_dashboard_only: config.token_set.cookie_session_dashboard_only,
-        }
-    }
-}
-
 impl SecurityDeptOidcSourceEntry {
     fn config_error(&self, source: &str) -> SecurityDeptError {
         self.source_resolution_error.clone().unwrap_or_else(|| {
@@ -293,27 +269,6 @@ impl SecurityDeptOidcSourceEntry {
                 ),
             )
         })
-    }
-}
-
-fn securitydept_backend_oidc_surface() -> &'static str {
-    std::any::type_name::<crate::SecurityDeptBackendOidcConfig>()
-}
-
-fn securitydept_frontend_oidc_surface() -> &'static str {
-    std::any::type_name::<crate::SecurityDeptFrontendOidcConfig>()
-}
-
-fn securitydept_access_token_substrate_surface() -> &'static str {
-    std::any::type_name::<crate::SecurityDeptAccessTokenSubstrateConfig>()
-}
-
-impl TokenSetStoragePolicy {
-    fn from_config(config: &TokenSetConfig) -> Self {
-        Self {
-            pending_state_store: config.storage_policy.pending_state_store.clone(),
-            refresh_token_material: config.storage_policy.refresh_token_material.clone(),
-        }
     }
 }
 
@@ -369,16 +324,16 @@ fn backend_auth_service<'a>(
     >,
     SecurityDeptError,
 > {
-    let callback_path = source_entry
+    let callback_url = source_entry
         .resolved
         .as_ref()
-        .map(|_| source_entry.host.backend_callback_path.as_str())
+        .map(|resolved| resolved.backend_oidc.oidc_client.redirect_url.as_str())
         .ok_or_else(|| source_entry.config_error(&source_entry.host.source_key))?;
 
     Ok(BackendOidcModeAuthService::new(
         clients.oidc_client.as_ref(),
         &clients.backend_oidc,
-        callback_path,
+        callback_url,
     ))
 }
 

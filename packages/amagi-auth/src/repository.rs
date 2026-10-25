@@ -1,11 +1,14 @@
+use std::time::Duration;
+
 use amagi_db::{
     AuthLookupIdentity, CurrentUserId, DatabaseService,
     entities::{auth_users, oidc_account_bindings, users},
     set_auth_lookup_identity, set_current_user_id,
 };
+use moka::future::Cache;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, Set,
-    TransactionTrait, sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, FromQueryResult, QueryFilter,
+    QuerySelect, Set, TransactionTrait, sea_query::Expr,
 };
 use uuid::Uuid;
 
@@ -17,19 +20,29 @@ use crate::{
 
 const USER_STATUS_ACTIVE: &str = "active";
 const AUTH_USER_STATUS_ACTIVE: &str = "active";
+const SUBJECT_CACHE_MAX_CAPACITY: u64 = 10_000;
+const SUBJECT_CACHE_TTL: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone)]
 pub struct AccountBindingRepository {
     database: DatabaseService,
+    subject_cache: Cache<(String, String), AccountBindingRecord>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, FromQueryResult)]
 pub struct AccountBindingRecord {
     auth_user_id: Uuid,
     user_id: Uuid,
     oidc_source: String,
     oidc_subject: String,
     oidc_identity_key: String,
+}
+
+#[derive(Debug)]
+enum SubjectLookupError {
+    NotFound,
+    DatabaseUnavailable,
+    DatabaseQuery { action: &'static str },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,19 +53,30 @@ pub enum AccountBindingResolution {
 
 impl AccountBindingRepository {
     pub fn new(database: DatabaseService) -> Self {
-        Self { database }
+        Self {
+            database,
+            subject_cache: Cache::builder()
+                .max_capacity(SUBJECT_CACHE_MAX_CAPACITY)
+                .time_to_live(SUBJECT_CACHE_TTL)
+                .build(),
+        }
+    }
+
+    pub async fn invalidate_oidc_subject_cache(&self, source_key: &str, oidc_subject: &str) {
+        self.subject_cache
+            .invalidate(&(source_key.to_owned(), oidc_subject.to_owned()))
+            .await;
     }
 
     pub async fn lookup_by_external_identity(
         &self,
         identity: &ExternalOidcIdentity,
     ) -> AuthResult<Option<AccountBindingRecord>> {
-        let handle = self
+        let connection = self
             .database
-            .handle()
-            .ok_or(AuthError::DatabaseUnavailable)?;
-        let txn = handle
             .connection()
+            .ok_or(AuthError::DatabaseUnavailable)?;
+        let txn = connection
             .begin()
             .await
             .map_err(|_| AuthError::DatabaseQuery {
@@ -86,12 +110,11 @@ impl AccountBindingRepository {
         identity: &ExternalOidcIdentity,
         audit_writer: &AuthAuditWriter,
     ) -> AuthResult<AccountBindingResolution> {
-        let handle = self
+        let connection = self
             .database
-            .handle()
-            .ok_or(AuthError::DatabaseUnavailable)?;
-        let txn = handle
             .connection()
+            .ok_or(AuthError::DatabaseUnavailable)?;
+        let txn = connection
             .begin()
             .await
             .map_err(|_| AuthError::DatabaseQuery {
@@ -111,7 +134,13 @@ impl AccountBindingRepository {
             action: "set account binding lookup identity",
         })?;
 
+        let mut stale_subject_key = None;
         let resolution = if let Some(record) = self.lookup_in_txn(&txn, identity).await? {
+            if record.oidc_source != identity.source_key()
+                || record.oidc_subject != identity.oidc_subject()
+            {
+                stale_subject_key = Some((record.oidc_source.clone(), record.oidc_subject.clone()));
+            }
             set_current_user_id(&txn, CurrentUserId::new(record.user_id))
                 .await
                 .map_err(|_| AuthError::DatabaseQuery {
@@ -145,6 +174,20 @@ impl AccountBindingRepository {
             action: "commit account binding transaction",
         })?;
 
+        if let Some(old_key) = stale_subject_key {
+            self.subject_cache.invalidate(&old_key).await;
+        }
+        let updated_record = AccountBindingRecord::from_principal(resolution.principal());
+        self.subject_cache
+            .insert(
+                (
+                    updated_record.oidc_source.clone(),
+                    updated_record.oidc_subject.clone(),
+                ),
+                updated_record,
+            )
+            .await;
+
         Ok(resolution)
     }
 
@@ -153,12 +196,50 @@ impl AccountBindingRepository {
         source_key: &str,
         oidc_subject: &str,
     ) -> AuthResult<Option<AccountBindingRecord>> {
-        let handle = self
+        let key = (source_key.to_owned(), oidc_subject.to_owned());
+        match self
+            .subject_cache
+            .try_get_with(key, async {
+                match self
+                    .lookup_by_oidc_subject_from_db(source_key, oidc_subject)
+                    .await
+                {
+                    Ok(Some(record)) => Ok(record),
+                    Ok(None) => Err(SubjectLookupError::NotFound),
+                    Err(AuthError::DatabaseUnavailable) => {
+                        Err(SubjectLookupError::DatabaseUnavailable)
+                    }
+                    Err(AuthError::DatabaseQuery { action }) => {
+                        Err(SubjectLookupError::DatabaseQuery { action })
+                    }
+                    Err(_) => Err(SubjectLookupError::DatabaseQuery {
+                        action: "lookup oidc account binding by subject",
+                    }),
+                }
+            })
+            .await
+        {
+            Ok(record) => Ok(Some(record)),
+            Err(error) => match error.as_ref() {
+                SubjectLookupError::NotFound => Ok(None),
+                SubjectLookupError::DatabaseUnavailable => Err(AuthError::DatabaseUnavailable),
+                SubjectLookupError::DatabaseQuery { action } => {
+                    Err(AuthError::DatabaseQuery { action })
+                }
+            },
+        }
+    }
+
+    async fn lookup_by_oidc_subject_from_db(
+        &self,
+        source_key: &str,
+        oidc_subject: &str,
+    ) -> AuthResult<Option<AccountBindingRecord>> {
+        let connection = self
             .database
-            .handle()
-            .ok_or(AuthError::DatabaseUnavailable)?;
-        let txn = handle
             .connection()
+            .ok_or(AuthError::DatabaseUnavailable)?;
+        let txn = connection
             .begin()
             .await
             .map_err(|_| AuthError::DatabaseQuery {
@@ -174,9 +255,18 @@ impl AccountBindingRepository {
             action: "set oidc subject lookup identity",
         })?;
 
-        let model = oidc_account_bindings::Entity::find()
+        let record = oidc_account_bindings::Entity::find()
+            .select_only()
+            .columns([
+                oidc_account_bindings::Column::AuthUserId,
+                oidc_account_bindings::Column::UserId,
+                oidc_account_bindings::Column::OidcSource,
+                oidc_account_bindings::Column::OidcSubject,
+                oidc_account_bindings::Column::OidcIdentityKey,
+            ])
             .filter(oidc_account_bindings::Column::OidcSource.eq(source_key))
             .filter(oidc_account_bindings::Column::OidcSubject.eq(oidc_subject))
+            .into_model::<AccountBindingRecord>()
             .one(&txn)
             .await
             .map_err(|_| AuthError::DatabaseQuery {
@@ -187,7 +277,7 @@ impl AccountBindingRepository {
             action: "rollback oidc subject lookup transaction",
         })?;
 
-        Ok(model.map(AccountBindingRecord::from))
+        Ok(record)
     }
 
     async fn lookup_in_txn(
@@ -195,16 +285,23 @@ impl AccountBindingRepository {
         txn: &DatabaseTransaction,
         identity: &ExternalOidcIdentity,
     ) -> AuthResult<Option<AccountBindingRecord>> {
-        let model = oidc_account_bindings::Entity::find()
+        oidc_account_bindings::Entity::find()
+            .select_only()
+            .columns([
+                oidc_account_bindings::Column::AuthUserId,
+                oidc_account_bindings::Column::UserId,
+                oidc_account_bindings::Column::OidcSource,
+                oidc_account_bindings::Column::OidcSubject,
+                oidc_account_bindings::Column::OidcIdentityKey,
+            ])
             .filter(oidc_account_bindings::Column::OidcSource.eq(identity.source_key()))
             .filter(oidc_account_bindings::Column::OidcIdentityKey.eq(identity.oidc_identity_key()))
+            .into_model::<AccountBindingRecord>()
             .one(txn)
             .await
             .map_err(|_| AuthError::DatabaseQuery {
                 action: "lookup oidc account binding",
-            })?;
-
-        Ok(model.map(AccountBindingRecord::from))
+            })
     }
 
     async fn insert_new_binding(
@@ -282,11 +379,11 @@ impl AccountBindingRepository {
             )
             .col_expr(
                 oidc_account_bindings::Column::LastSeenAt,
-                Expr::cust("CURRENT_TIMESTAMP"),
+                Expr::current_timestamp(),
             )
             .col_expr(
                 oidc_account_bindings::Column::UpdatedAt,
-                Expr::cust("CURRENT_TIMESTAMP"),
+                Expr::current_timestamp(),
             )
             .filter(oidc_account_bindings::Column::OidcSource.eq(identity.source_key()))
             .filter(oidc_account_bindings::Column::OidcIdentityKey.eq(identity.oidc_identity_key()))
@@ -317,20 +414,19 @@ impl AccountBindingRecord {
         &self.oidc_subject
     }
 
+    fn from_principal(principal: &AmagiPrincipal) -> Self {
+        let external = principal.external_identity();
+        Self {
+            auth_user_id: principal.auth_user_id(),
+            user_id: principal.user_id(),
+            oidc_source: external.source_key().to_owned(),
+            oidc_subject: external.oidc_subject().to_owned(),
+            oidc_identity_key: external.oidc_identity_key().to_owned(),
+        }
+    }
+
     fn into_principal(self, external_identity: ExternalOidcIdentity) -> AmagiPrincipal {
         AmagiPrincipal::new(self.auth_user_id, self.user_id, external_identity)
-    }
-}
-
-impl From<oidc_account_bindings::Model> for AccountBindingRecord {
-    fn from(value: oidc_account_bindings::Model) -> Self {
-        Self {
-            auth_user_id: value.auth_user_id,
-            user_id: value.user_id,
-            oidc_source: value.oidc_source,
-            oidc_subject: value.oidc_subject,
-            oidc_identity_key: value.oidc_identity_key,
-        }
     }
 }
 
@@ -339,5 +435,62 @@ impl AccountBindingResolution {
         match self {
             Self::Created(principal) | Self::Reused(principal) => principal,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn subject_cache_serves_hits_and_clears_on_invalidation() {
+        let repository = AccountBindingRepository::new(DatabaseService::default());
+        let record = AccountBindingRecord {
+            auth_user_id: Uuid::now_v7(),
+            user_id: Uuid::now_v7(),
+            oidc_source: "primary".to_owned(),
+            oidc_subject: "sub-123".to_owned(),
+            oidc_identity_key: "sub-123".to_owned(),
+        };
+
+        // Without a DB connection, a cold lookup attempts DB access and does not cache the error.
+        assert!(matches!(
+            repository
+                .lookup_by_oidc_subject("primary", "sub-123")
+                .await,
+            Err(AuthError::DatabaseUnavailable)
+        ));
+
+        // Once populated in cache, lookup succeeds without hitting the DB.
+        repository
+            .subject_cache
+            .insert(("primary".to_owned(), "sub-123".to_owned()), record.clone())
+            .await;
+        let cached = repository
+            .lookup_by_oidc_subject("primary", "sub-123")
+            .await
+            .expect("cache hit avoids database")
+            .expect("cached record is present");
+        assert_eq!(cached, record);
+
+        // Cloned repositories share the same cache state.
+        let cloned = repository.clone();
+        let cached_from_clone = cloned
+            .lookup_by_oidc_subject("primary", "sub-123")
+            .await
+            .expect("cloned repository shares cache")
+            .expect("cached record is present");
+        assert_eq!(cached_from_clone, record);
+
+        // Invalidating evicts the entry so the next lookup falls back to the DB.
+        repository
+            .invalidate_oidc_subject_cache("primary", "sub-123")
+            .await;
+        assert!(matches!(
+            repository
+                .lookup_by_oidc_subject("primary", "sub-123")
+                .await,
+            Err(AuthError::DatabaseUnavailable)
+        ));
     }
 }

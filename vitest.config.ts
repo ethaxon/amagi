@@ -19,7 +19,8 @@ export default defineConfig({
 			"**/node_modules/**",
 			"**/dist/**",
 			"**/dist-tsc/**",
-			"packages/amagi-app-core/src/__tests__/host-fixtures.ts",
+			// Fixture modules share the __tests__ tree but are not tests.
+			"**/*.fixture.{ts,tsx}",
 		],
 		testTimeout: isCi ? ciTestTimeoutMs : undefined,
 	},

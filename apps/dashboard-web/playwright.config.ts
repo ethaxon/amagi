@@ -1,4 +1,3 @@
-import { fileURLToPath } from "node:url";
 import { defineConfig } from "@playwright/test";
 
 import { getConfiguredProjects } from "./e2e/support/browser-harness.js";
@@ -9,7 +8,6 @@ import {
 	dexIssuerUrl,
 } from "./e2e/support/constants.js";
 
-const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 const dashboardRoot = import.meta.dirname;
 const requestedBrowserNames = (
 	process.env.AMAGI_DASHBOARD_E2E_BROWSERS ?? "chromium"
@@ -33,6 +31,7 @@ if (configuredProjects.length === 0) {
 
 export default defineConfig({
 	testDir: "./e2e",
+	globalTeardown: "./e2e/support/global-teardown.ts",
 	fullyParallel: false,
 	workers: 1,
 	timeout: 120_000,
@@ -58,7 +57,7 @@ export default defineConfig({
 	),
 	webServer: [
 		{
-			command: "node ./e2e/support/start-devdeps.mjs",
+			command: "node ./e2e/support/start-devdeps.ts",
 			cwd: dashboardRoot,
 			name: "Amagi Dev Dependencies",
 			url: `${dexIssuerUrl}/.well-known/openid-configuration`,
@@ -69,12 +68,11 @@ export default defineConfig({
 			gracefulShutdown: { signal: "SIGTERM", timeout: 10_000 },
 		},
 		{
-			command:
-				"cargo run --manifest-path apps/api-server/Cargo.toml -- --config dev/amagi.config.local.toml",
-			cwd: repositoryRoot,
-			name: "Amagi API",
-			url: `${apiBaseUrl}/readyz`,
-			reuseExistingServer: !process.env.CI,
+			command: "node ./e2e/support/start-e2e-api.ts",
+			cwd: dashboardRoot,
+			name: "Amagi E2E API",
+			url: `${apiBaseUrl}/api/readyz`,
+			reuseExistingServer: false,
 			timeout: 180_000,
 			stdout: "pipe",
 			stderr: "pipe",
@@ -83,9 +81,9 @@ export default defineConfig({
 		{
 			command: `pnpm exec vite dev --host 127.0.0.1 --port ${dashboardPort} --strictPort`,
 			cwd: dashboardRoot,
-			name: "Dashboard Web",
+			name: "Dashboard E2E Web",
 			url: dashboardBaseUrl,
-			reuseExistingServer: !process.env.CI,
+			reuseExistingServer: false,
 			timeout: 120_000,
 			stdout: "pipe",
 			stderr: "pipe",

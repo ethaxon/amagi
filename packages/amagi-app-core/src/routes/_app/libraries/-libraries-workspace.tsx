@@ -1,0 +1,402 @@
+import ChevronLeft from "@lucide/solid/icons/chevron-left";
+import ChevronRight from "@lucide/solid/icons/chevron-right";
+import FolderOpen from "@lucide/solid/icons/folder-open";
+import PanelRight from "@lucide/solid/icons/panel-right";
+import Plus from "@lucide/solid/icons/plus";
+import Star from "@lucide/solid/icons/star";
+import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import type {
+	AppCoreBatchNodesAction,
+	AppCoreBookmarkNodeType,
+	AppCoreCreateNodeInput,
+	AppCoreEnrichNodeInput,
+	AppCoreEnrichNodeResponse,
+	AppCoreMoveNodeInput,
+} from "../../../api-client";
+import { EmptyState } from "../../../components/ui/empty-state";
+import { StarToggle } from "../../../components/ui/star-toggle";
+import { useI18n } from "../../../i18n";
+import { BatchBar, SelectAllCheckbox } from "./-batch-bar";
+import { FolderTree } from "./-folder-tree";
+import { NodeComposer } from "./-node-composer";
+import { NodeInspector, type NodeSaveInput } from "./-node-inspector";
+import { NodeList } from "./-node-list";
+import { type BookmarkTree, displayTitle } from "./-tree-model";
+
+export interface LibrariesWorkspaceProps {
+	tree: BookmarkTree;
+	inVault: boolean;
+	enrichingNodeId: string | null;
+	folderId: string;
+	selectedNodeId: string | null;
+	showDeleted: boolean;
+	starredOnly: boolean;
+	busy: boolean;
+	onOpenFolder: (folderId: string) => void;
+	onSelectNode: (nodeId: string | null) => void;
+	onShowDeletedChange: (showDeleted: boolean) => void;
+	onStarredOnlyChange: (starredOnly: boolean) => void;
+	/** Resolves to whether the node was created. */
+	onCreateNode: (input: AppCoreCreateNodeInput) => Promise<boolean>;
+	onSaveNode: (nodeId: string, input: NodeSaveInput) => void;
+	onMoveNode: (nodeId: string, input: AppCoreMoveNodeInput) => void;
+	onDeleteNode: (nodeId: string, recursive: boolean) => void;
+	onRestoreNode: (nodeId: string, recursive: boolean) => void;
+	/** Rejects with what to show. */
+	onEnrichNode: (
+		nodeId: string,
+		input: AppCoreEnrichNodeInput,
+	) => Promise<AppCoreEnrichNodeResponse>;
+	/** Rejects with what to show. */
+	onBatch: (
+		nodeIds: string[],
+		action: AppCoreBatchNodesAction,
+	) => Promise<void>;
+}
+
+export function LibrariesWorkspace(props: LibrariesWorkspaceProps) {
+	const { t } = useI18n();
+	const [composing, setComposing] =
+		createSignal<AppCoreBookmarkNodeType | null>(null);
+	const [draggingId, setDraggingId] = createSignal<string | null>(null);
+
+	const path = createMemo(() => props.tree.pathTo(props.folderId));
+	const folderName = createMemo(() => {
+		const folder = path().at(-1);
+		return folder ? displayTitle(folder, t) : t("libraries.thisFolder");
+	});
+	const children = createMemo(() => props.tree.childrenOf(props.folderId));
+	const deletedCount = createMemo(
+		() => children().filter((node) => node.isDeleted).length,
+	);
+	const visibleNodes = createMemo(() =>
+		children().filter(
+			(node) =>
+				(props.showDeleted || !node.isDeleted) &&
+				(!props.starredOnly || node.meta?.starred === true),
+		),
+	);
+	const selectedNode = createMemo(() => props.tree.get(props.selectedNodeId));
+
+	const place = createMemo(
+		() => `${props.tree.root?.libraryId}/${props.folderId}`,
+	);
+	const nothingChecked = () => ({
+		ids: new Set<string>() as ReadonlySet<string>,
+		anchorId: null as string | null,
+	});
+	// Starts over in every folder, so nothing out of sight can be acted on.
+	const [selection, setSelection] = createSignal(() => {
+		place();
+		return nothingChecked();
+	});
+	const checkedNodes = createMemo(() =>
+		visibleNodes().filter((node) => selection().ids.has(node.id)),
+	);
+	const clearSelection = () => setSelection(nothingChecked());
+	const toggleChecked = (nodeId: string, range: boolean) => {
+		const order = visibleNodes().map((node) => node.id);
+		setSelection((current) => {
+			const checked = !current.ids.has(nodeId);
+			const to = order.indexOf(nodeId);
+			const from =
+				range && current.anchorId ? order.indexOf(current.anchorId) : -1;
+			const ids = new Set(current.ids);
+			for (const id of from < 0
+				? [nodeId]
+				: order.slice(Math.min(from, to), Math.max(from, to) + 1)) {
+				if (checked) {
+					ids.add(id);
+				} else {
+					ids.delete(id);
+				}
+			}
+			return { ids, anchorId: nodeId };
+		});
+	};
+
+	const dropInto = (parentId: string) => {
+		const nodeId = draggingId();
+		setDraggingId(null);
+		if (nodeId && nodeId !== parentId) {
+			props.onMoveNode(nodeId, { parentId });
+		}
+	};
+
+	let workspace!: HTMLDivElement;
+	onSettled(() => {
+		const document = workspace.ownerDocument;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (
+				document.querySelector("dialog[open]") ||
+				(event.target instanceof HTMLElement &&
+					event.target.closest(
+						"input:not([type=checkbox]), textarea, select, [contenteditable]",
+					))
+			) {
+				return;
+			}
+			if (event.key === "Escape" && checkedNodes().length > 0) {
+				clearSelection();
+			} else if (event.key === "Escape" && props.selectedNodeId) {
+				props.onSelectNode(null);
+			} else if (
+				event.key === "n" &&
+				!event.metaKey &&
+				!event.ctrlKey &&
+				!event.altKey
+			) {
+				event.preventDefault();
+				setComposing("bookmark");
+			}
+		};
+		document.addEventListener("keydown", onKeyDown);
+		return () => {
+			document.removeEventListener("keydown", onKeyDown);
+		};
+	});
+
+	return (
+		<div ref={workspace} class="flex h-full min-h-0">
+			<div class="side-pane">
+				<FolderTree
+					currentFolderId={props.folderId}
+					draggingId={draggingId()}
+					onDropInto={dropInto}
+					onOpen={(folderId) => props.onOpenFolder(folderId)}
+					tree={props.tree}
+				/>
+			</div>
+			<div class="workspace-sheet relative flex flex-1">
+				<div class="@container/list flex min-w-0 flex-1 flex-col">
+					<div class="flex min-h-12 flex-none items-center gap-2 border-hairline border-b px-4 py-2">
+						<Show when={visibleNodes().length > 0}>
+							<SelectAllCheckbox
+								checkedCount={checkedNodes().length}
+								onChange={(checked) =>
+									checked
+										? setSelection({
+												ids: new Set(visibleNodes().map((node) => node.id)),
+												anchorId: null,
+											})
+										: clearSelection()
+								}
+								totalCount={visibleNodes().length}
+							/>
+						</Show>
+						<Show
+							fallback={
+								<BatchBar
+									busy={props.busy}
+									nodes={checkedNodes()}
+									onBatch={async (action) => {
+										await props.onBatch(
+											checkedNodes().map((node) => node.id),
+											action,
+										);
+										clearSelection();
+									}}
+									onClear={clearSelection}
+									tree={props.tree}
+								/>
+							}
+							when={checkedNodes().length === 0}
+						>
+							<nav aria-label={t("common.folderPath")} class="min-w-0 flex-1">
+								<ol class="flex items-center overflow-hidden">
+									<For each={path()} keyed={(node) => node.id}>
+										{(node, index) => (
+											<li
+												class={[
+													"min-w-6 items-center",
+													// Narrow lists keep the current folder and a way back to its parent.
+													index() < path().length - 2
+														? "hidden @min-[30rem]/list:flex"
+														: "flex",
+													{
+														"min-w-0 flex-initial":
+															index() === path().length - 1,
+													},
+												]}
+											>
+												<Show when={index() > 0}>
+													<ChevronRight
+														aria-hidden="true"
+														class="mx-0.5 hidden size-3.5 flex-none opacity-50 @min-[30rem]/list:block"
+													/>
+												</Show>
+												<Show
+													fallback={
+														<h2
+															aria-current="page"
+															class="truncate font-semibold"
+														>
+															{displayTitle(node(), t)}
+														</h2>
+													}
+													when={index() < path().length - 1}
+												>
+													<button
+														class="muted truncate rounded-field px-1 py-1 hover:text-ink hover:underline"
+														onClick={() => props.onOpenFolder(node().id)}
+														type="button"
+													>
+														<ChevronLeft
+															aria-hidden="true"
+															class="size-4 @min-[30rem]/list:hidden"
+														/>
+														<span class="sr-only @min-[30rem]/list:not-sr-only">
+															{displayTitle(node(), t)}
+														</span>
+													</button>
+												</Show>
+											</li>
+										)}
+									</For>
+								</ol>
+							</nav>
+							<Show when={deletedCount() > 0}>
+								<label class="flex flex-none items-center gap-1.5 text-[0.8125rem]">
+									<input
+										checked={props.showDeleted}
+										class="checkbox checkbox-xs"
+										onChange={(event) =>
+											props.onShowDeletedChange(event.currentTarget.checked)
+										}
+										type="checkbox"
+									/>
+									{t("libraries.countDeleted", { count: deletedCount() })}
+								</label>
+							</Show>
+							<StarToggle
+								iconOnly
+								label={t("libraries.starredOnly")}
+								onChange={(starredOnly) =>
+									props.onStarredOnlyChange(starredOnly)
+								}
+								pressed={props.starredOnly}
+							/>
+							<button
+								aria-label={t("common.folderDetails")}
+								class="btn btn-ghost btn-square btn-sm"
+								onClick={() => props.onSelectNode(props.folderId)}
+								title={t("common.folderDetails")}
+								type="button"
+							>
+								<PanelRight aria-hidden="true" class="size-4" />
+							</button>
+							<button
+								class="btn btn-tint btn-sm"
+								onClick={() => setComposing("bookmark")}
+								title={t("libraries.addABookmarkN")}
+								type="button"
+							>
+								<Plus aria-hidden="true" class="size-4" />
+								{t("libraries.add")}
+							</button>
+						</Show>
+					</div>
+					<Show when={composing()}>
+						{(type) => (
+							<NodeComposer
+								busy={props.busy}
+								folderName={folderName()}
+								initialType={type()}
+								onClose={() => setComposing(null)}
+								onCreate={(input) => props.onCreateNode(input)}
+								parentId={props.folderId}
+							/>
+						)}
+					</Show>
+					<div class="min-h-0 flex-1 overflow-y-auto">
+						<Show
+							fallback={
+								<Show
+									fallback={
+										<EmptyState
+											actions={
+												<button
+													class="btn btn-sm"
+													onClick={() => props.onStarredOnlyChange(false)}
+													type="button"
+												>
+													{t("libraries.showEverything")}
+												</button>
+											}
+											icon={<Star />}
+											title={t("libraries.nothingStarredHere")}
+										>
+											{t("libraries.starItemDetailsListHere")}
+										</EmptyState>
+									}
+									when={!props.starredOnly}
+								>
+									<EmptyState
+										actions={
+											<Show when={composing() === null}>
+												<button
+													class="btn btn-sm"
+													onClick={() => setComposing("bookmark")}
+													type="button"
+												>
+													{t("libraries.addABookmark")}
+												</button>
+												<button
+													class="btn btn-ghost btn-sm"
+													onClick={() => setComposing("folder")}
+													type="button"
+												>
+													{t("libraries.addAFolder")}
+												</button>
+											</Show>
+										}
+										icon={<FolderOpen />}
+										title={t("libraries.thisFolderIsEmpty")}
+									>
+										{t("libraries.addSomethingHereOrMove")}
+									</EmptyState>
+								</Show>
+							}
+							when={visibleNodes().length > 0}
+						>
+							<NodeList
+								checkedIds={selection().ids}
+								draggingId={draggingId()}
+								nodes={visibleNodes()}
+								onDragChange={setDraggingId}
+								onDropInto={dropInto}
+								onOpenFolder={(folderId) => props.onOpenFolder(folderId)}
+								onSelect={(nodeId) => props.onSelectNode(nodeId)}
+								onToggleChecked={toggleChecked}
+								selectedNodeId={props.selectedNodeId}
+								tree={props.tree}
+							/>
+						</Show>
+					</div>
+				</div>
+				<Show when={selectedNode()}>
+					{(node) => (
+						<div class="absolute inset-0 z-10 border-hairline bg-surface @min-[40rem]/page:left-auto @min-[40rem]/page:w-84 @min-[40rem]/page:border-l @min-[40rem]/page:shadow-popover @min-[64rem]/page:static @min-[64rem]/page:flex-none @min-[64rem]/page:shadow-none">
+							<NodeInspector
+								busy={props.busy}
+								enrichingNodeId={props.enrichingNodeId}
+								inVault={props.inVault}
+								node={node()}
+								onClose={() => props.onSelectNode(null)}
+								onDelete={(nodeId, recursive) =>
+									props.onDeleteNode(nodeId, recursive)
+								}
+								onEnrich={(nodeId, input) => props.onEnrichNode(nodeId, input)}
+								onRestore={(nodeId, recursive) =>
+									props.onRestoreNode(nodeId, recursive)
+								}
+								onSave={(nodeId, input) => props.onSaveNode(nodeId, input)}
+								tree={props.tree}
+							/>
+						</div>
+					)}
+				</Show>
+			</div>
+		</div>
+	);
+}

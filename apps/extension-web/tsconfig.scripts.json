@@ -3,7 +3,13 @@
 	"compilerOptions": {
 		"outDir": "./dist-tsc/scripts"
 	},
-	"include": ["playwright.config.ts", "vitest.config.ts", "wxt.config.ts"],
+	"include": [
+		"playwright.config.ts",
+		"vitest.config.ts",
+		"wxt.config.ts",
+		"scripts/**/*.ts"
+	],
+	"exclude": ["dist-tsc", "node_modules"],
 	"references": [
 		{
 			"path": "./tsconfig.app.json"

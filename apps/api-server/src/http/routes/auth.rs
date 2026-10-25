@@ -1,5 +1,4 @@
-use std::collections::BTreeMap;
-
+use super::paths;
 use amagi_auth::AuthError;
 use amagi_securitydept::{
     BackendOidcModeAuthorizeQuery, BackendOidcModeMetadataRedemptionRequest,
@@ -20,34 +19,15 @@ use crate::app::AppState;
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route(paths::OIDC_START, get(oidc_start))
+        .route(paths::OIDC_CONFIG, get(frontend_config_projection))
         .route(
-            "/api/auth/token-set/oidc/source/{source}/start",
-            get(oidc_start),
-        )
-        .route(
-            "/api/auth/token-set/oidc/source/{source}/config",
-            get(frontend_config_projection),
-        )
-        .route(
-            "/api/auth/token-set/oidc/source/{source}/callback",
+            paths::OIDC_CALLBACK,
             get(backend_callback_fragment).post(backend_callback_body),
         )
-        .route(
-            "/api/auth/token-set/oidc/source/{source}/refresh",
-            post(oidc_refresh),
-        )
-        .route(
-            "/api/auth/token-set/oidc/source/{source}/metadata/redeem",
-            post(oidc_metadata_redeem),
-        )
-        .route(
-            "/api/auth/token-set/oidc/source/{source}/user-info",
-            post(oidc_user_info),
-        )
-        .route(
-            "/auth/token-set/oidc/source/{source}/callback",
-            get(frontend_callback_shell),
-        )
+        .route(paths::OIDC_REFRESH, post(oidc_refresh))
+        .route(paths::OIDC_METADATA_REDEEM, post(oidc_metadata_redeem))
+        .route(paths::OIDC_USER_INFO, post(oidc_user_info))
 }
 
 async fn frontend_config_projection(
@@ -55,7 +35,7 @@ async fn frontend_config_projection(
     State(state): State<AppState>,
 ) -> Result<Json<amagi_auth::FrontendOidcConfigProjection>, AuthApiError> {
     state
-        .auth_facade
+        .oidc_auth
         .frontend_config_projection(&source)
         .await
         .map(Json)
@@ -68,7 +48,7 @@ async fn oidc_start(
     State(state): State<AppState>,
 ) -> Result<Response, AuthApiError> {
     let response = state
-        .auth_facade
+        .oidc_auth
         .oidc_start(&source, &query)
         .await
         .map_err(AuthApiError)?;
@@ -81,7 +61,7 @@ async fn backend_callback_fragment(
     State(state): State<AppState>,
 ) -> Result<Response, AuthApiError> {
     let response = state
-        .auth_facade
+        .oidc_auth
         .oidc_callback_fragment_return(&source, &query)
         .await
         .map_err(AuthApiError)?;
@@ -94,7 +74,7 @@ async fn backend_callback_body(
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>, AuthApiError> {
     state
-        .auth_facade
+        .oidc_auth
         .oidc_callback_body_return(&source, &query)
         .await
         .map(Json)
@@ -107,7 +87,7 @@ async fn oidc_refresh(
     Json(payload): Json<BackendOidcModeRefreshPayload>,
 ) -> Result<Json<serde_json::Value>, AuthApiError> {
     state
-        .auth_facade
+        .oidc_auth
         .oidc_refresh_body_return(&source, &payload)
         .await
         .map(Json)
@@ -120,37 +100,68 @@ async fn oidc_metadata_redeem(
     Json(payload): Json<BackendOidcModeMetadataRedemptionRequest>,
 ) -> Result<Json<BackendOidcModeMetadataRedemptionResponse>, AuthApiError> {
     state
-        .auth_facade
+        .oidc_auth
         .oidc_metadata_redeem(&source, &payload)
         .await
         .map(Json)
         .map_err(AuthApiError)
 }
 
+#[derive(serde::Deserialize)]
+struct UserInfoRequest {
+    #[serde(flatten)]
+    oidc: BackendOidcModeUserInfoRequest,
+    spoke: Option<SpokeClient>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SpokeClient {
+    client_app: amagi_db::spoke_registry::ClientApp,
+    installation_id: uuid::Uuid,
+    display_alias: Option<String>,
+}
+
 async fn oidc_user_info(
     Path(source): Path<String>,
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(payload): Json<BackendOidcModeUserInfoRequest>,
+    Json(payload): Json<UserInfoRequest>,
 ) -> Result<Json<amagi_auth::AuthenticatedOidcUserInfoResponse>, AuthApiError> {
-    state
-        .auth_facade
-        .oidc_user_info(&source, &payload, extract_bearer_token(&headers))
+    let response = state
+        .oidc_auth
+        .oidc_user_info(&source, &payload.oidc, extract_bearer_token(&headers))
         .await
-        .map(Json)
-        .map_err(AuthApiError)
-}
-
-async fn frontend_callback_shell(
-    Path(source): Path<String>,
-    Query(query): Query<BTreeMap<String, String>>,
-    State(state): State<AppState>,
-) -> Result<Json<amagi_auth::FrontendCallbackShellResponse>, AuthApiError> {
-    state
-        .auth_facade
-        .frontend_callback_shell(&source, &query)
-        .map(Json)
-        .map_err(AuthApiError)
+        .map_err(AuthApiError)?;
+    if let (Some(spoke), amagi_auth::PrincipalResolutionResult::Resolved { principal }) =
+        (payload.spoke, &response.principal_resolution)
+    {
+        let owner = principal.user_id.parse().map_err(|_| {
+            AuthApiError(AuthError::DatabaseQuery {
+                action: "read bound principal",
+            })
+        })?;
+        let (platform, browser) = super::spoke_environment::from_headers(&headers);
+        amagi_db::spoke_registry::observe_authenticated(
+            &state.database,
+            owner,
+            spoke.client_app,
+            spoke.installation_id,
+            platform,
+            browser,
+            spoke
+                .display_alias
+                .map(|s| s.trim().chars().take(80).collect::<String>())
+                .filter(|s| !s.is_empty()),
+        )
+        .await
+        .map_err(|_| {
+            AuthApiError(AuthError::DatabaseQuery {
+                action: "record authenticated spoke",
+            })
+        })?;
+    }
+    Ok(Json(response))
 }
 
 fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
@@ -237,12 +248,12 @@ mod tests {
 
     #[tokio::test]
     async fn frontend_config_projection_hides_client_secret() {
-        let app = build_app(build_state(sample_config()).await);
+        let app = build_app(build_state(sample_config()).await.unwrap());
 
         let response = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/auth/token-set/oidc/source/primary/config")
+                    .uri("/api/v1/auth/token-set/oidc/source/primary/config")
                     .body(Body::empty())
                     .expect("request builds"),
             )
@@ -259,7 +270,7 @@ mod tests {
         assert_eq!(payload["source"], "primary");
         assert_eq!(
             payload["configProjectionPath"],
-            "/api/auth/token-set/oidc/source/primary/config"
+            "/api/v1/auth/token-set/oidc/source/primary/config"
         );
         assert_eq!(payload["clientId"], "interactive-client");
         assert_eq!(
@@ -271,46 +282,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn frontend_callback_shell_sanitizes_query_values() {
-        let app = build_app(build_state(sample_config()).await);
-
-        let response = app
-            .oneshot(
-                Request::builder()
-                    .uri(
-                        "/auth/token-set/oidc/source/primary/callback?code=secret-code&\
-                         state=opaque-state&refresh_token=must-not-appear",
-                    )
-                    .body(Body::empty())
-                    .expect("request builds"),
-            )
-            .await
-            .expect("router responds");
-
-        assert_eq!(response.status(), StatusCode::OK);
-
-        let body = to_bytes(response.into_body(), usize::MAX)
-            .await
-            .expect("body is readable");
-        let body_text = String::from_utf8(body.to_vec()).expect("body is UTF-8");
-        let payload: Value = serde_json::from_str(&body_text).expect("response is JSON");
-
-        assert_eq!(payload["source"], "primary");
-        assert_eq!(payload["query"]["code_present"], true);
-        assert_eq!(payload["query"]["state_present"], true);
-        assert!(!body_text.contains("secret-code"));
-        assert!(!body_text.contains("opaque-state"));
-        assert!(!body_text.contains("must-not-appear"));
-    }
-
-    #[tokio::test]
     async fn unknown_oidc_source_returns_structured_not_found() {
-        let app = build_app(build_state(sample_config()).await);
+        let app = build_app(build_state(sample_config()).await.unwrap());
 
         let response = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/auth/token-set/oidc/source/missing/start")
+                    .uri("/api/v1/auth/token-set/oidc/source/missing/start")
                     .body(Body::empty())
                     .expect("request builds"),
             )
@@ -330,13 +308,13 @@ mod tests {
 
     #[tokio::test]
     async fn user_info_requires_bearer_token_before_gateway_call() {
-        let app = build_app(build_state(sample_config()).await);
+        let app = build_app(build_state(sample_config()).await.unwrap());
 
         let response = app
             .oneshot(
                 Request::builder()
                     .method("POST")
-                    .uri("/api/auth/token-set/oidc/source/primary/user-info")
+                    .uri("/api/v1/auth/token-set/oidc/source/primary/user-info")
                     .header("content-type", "application/json")
                     .body(Body::from(r#"{"id_token":"opaque-id-token"}"#))
                     .expect("request builds"),

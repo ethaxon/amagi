@@ -44,51 +44,45 @@ API 见 `004-API.md`。
 同步、搜索、路径匹配、目标匹配都会依赖索引。
 不要等性能出问题再补索引策略。
 
-### 2.5 当前迁移实现状态
+### 2.5 迁移实现约定
 
-迁移实现基线：
+1. 常规 CRUD 使用 SeaORM Entity 和 ActiveModel。联表查询、带 `RETURNING` 的原子更新和测试数据准备使用实体列或共享的 `DeriveIden` 定义，运行时值通过参数绑定。
+2. 迁移通过 `SchemaManager` 执行 SeaQuery 的表、外键和索引定义。默认值、检查约束、GIN 索引表达式和 RLS 谓词也用 AST 构造。PostgreSQL 函数和运算符可以作为表达式节点。
+3. 仅在构造器难以表达的 PostgreSQL 命令中使用 `execute_unprepared`，例如角色授权、RLS 策略 DDL 和 PL/pgSQL 触发器。动态标识符由 `PostgresQueryBuilder::prepare_iden` 转义，谓词由 `prepare_expr` 渲染。命令语法要求字面量时使用 PostgreSQL 的值渲染器。依赖 PostgreSQL 专有语法的复杂递归查询可局部保留 SQL，注明原因并绑定输入参数。
 
-- 使用 SeaORM / `sea-orm-migration` 2.0.0-rc.x 系列。
-- 优先使用 `sea-orm-migration` 高阶 migration API。
-- SeaQuery 作为 migration API 下的表达层和 predicate / expression builder；不要绕过 migration API 直接堆裸 SeaQuery 或 raw SQL 作为主实现。
-- PostgreSQL 专属且 SeaQuery / sea-orm-migration 无法直接表达的 DDL 可以使用 raw SQL，但必须收敛到小 helper 中，并用 `DeriveIden` / SeaQuery 渲染出的 identifier 或 predicate 作为输入。
-- 表名、列名、索引、foreign key 和测试应复用共享的 `#[derive(DeriveIden)]` 定义，例如 `defs.rs`。
-- UUIDv7 PK、JSONB 默认值、数组默认值、索引构造、RLS policy 生成等跨 migration 复用逻辑应放入共享 helper 模块，例如 `schema.rs`、`helpers.rs`、`rls.rs`，不要留在单个 migration 文件里复制。
-- migration crate 应保持 lib + bin 双用途：外部 CLI 可执行 `up` / `down`，`packages/amagi-db` 通过配置消费 `Migrator` 实现受控 `auto_migrate`；`apps/api-server` 不直接依赖 migration crate。
+`amagi-db-migration` 提供迁移库 API 和 `up` / `down` 命令。Compose 和开发环境由 API 启动时调用同一套迁移。首条迁移在配置了受管应用账号密码时创建受限登录并授权，RLS 集成测试走同一路径。
 
-当前实现中，`schema.rs` 负责 UUIDv7 PK、JSONB / array default、索引 helper；`rls.rs` 负责 owner predicate 的 SeaQuery builder、predicate 渲染和 PostgreSQL RLS DDL 外壳。首条 migration 只保留核心表结构和 policy 组合，不再内嵌通用 helper。
+`schema.rs` 提供 UUIDv7 主键、JSONB 与数组默认值、索引的辅助函数。`rls.rs` 使用 SeaQuery 构造所有者谓词并生成 PostgreSQL RLS 策略。
 
-首条迁移 `m20260504_000001_create_core_tables` 的目标覆盖本文第 3-8 节核心表，包括 `users`、`auth_users`、`oidc_account_bindings`、`devices`、`browser_clients`、`libraries`、`bookmark_nodes`、`bookmark_meta`、`library_heads`、`node_revisions`、`sync_cursors`、`node_client_mappings`、`sync_previews`、`html_import_previews`、`sync_conflicts`、`sync_profiles`、`sync_profile_targets`、`sync_profile_rules`、`vault_unlock_sessions`、`audit_events`。
+初始迁移 `m20261201_000001_initial_schema` 创建第 3–8 节描述的数据库结构，包括 favicon 资源、Passkey 凭据、Vault TOTP 凭据和恢复码。
 
 独立的扩展设计，不是核心迁移的前置条件：
 
-- `webauthn_credentials`
 - `vault_keys`
 - closure table / materialized path 加速结构
 - archive assets / `node_assets`
-- FTS generated columns 与 FTS GIN index
 - team sharing / ACL 表
 
 当前数据库连接与生命周期行为：
 
 - API server 启动时通过 `amagi_db::DatabaseService::initialize()` 读取 typed `DatabaseConfig`。
-- `database.url` 未配置时，服务以 no-db mode 启动；`/healthz` 返回 `database.state=not_configured`，`/readyz` 返回 `503`。
-- `database.url` 已配置时，启动阶段建立 SeaORM `DatabaseConnection`。
-- `database.auto_migrate=true` 时，`amagi-db` 通过 migration crate library `Migrator` 执行 `up`，不 shell out 到外部 bin。
+- `database.url` 未配置时，服务以 no-db mode 启动；`/api/healthz` 返回 `database.state=not_configured`，`/api/readyz` 返回 `503`。
+- `database.url` 指定应用连接，可以通过 `database.password` 单独提供密码。连接池参数可通过 `database.max_connections`（默认 `20`）、`database.min_connections`（默认 `2`）、`database.acquire_timeout_seconds`（默认 `10`）、`database.idle_timeout_seconds`（默认 `300`）与 `database.max_lifetime_seconds`（默认 `1800`）配置；应用连接默认关闭 `sqlx_logging`，避免在 `INFO` 级别逐条输出 SQL 日志。
+- `database.auto_migrate=true` 时，`amagi-db` 调用 `amagi-db-migration` 应用待迁移项。若配置了 `database.migration_url`，启动时先用该地址和可选的 `database.migration_password` 迁移，再建立应用连接。Compose 在此模式下使用 `amagi` 登录，并将 `database.password` 交给首条迁移。只配置 `database.url` 的开发环境，直接使用该连接迁移。
 - auto-migrate 或连接失败不会把 database URL 放进错误消息；API server 只暴露脱敏状态，例如 `connection_failed`、`migration_failed`。
-- readiness 检查会执行 ping，并检查 `public.users` 是否存在，以证明首条 core migration 已应用。
+- Readiness 检查会 ping PostgreSQL，并确认 `public.users` 和 `public.webauthn_credentials` 存在。
 
 配置加载、环境变量映射和 bool-like 解析规则以 `009-REPOSITORY-AND-DELIVERY.md` 为准。database URL 与 OIDC client secret 一样属于 secret，不能通过 `Debug`、诊断日志或错误消息明文输出。
 
 ### 2.6 ID 生成策略
 
-PostgreSQL 18 提供原生 `uuidv7()`。服务端生成的稳定实体 ID 应使用 `uuid primary key default uuidv7()`，避免后续大规模主键默认值迁移，并改善 btree index locality。
+PostgreSQL 19 提供原生 `uuidv7()`。服务端生成的稳定实体 ID 应使用 `uuid primary key default uuidv7()`，避免后续大规模主键默认值迁移，并改善 btree index locality。
 
 以下字段不生成新 ID，因此不应加 `uuidv7()` 默认值：
 
 - 共享主键 / 外键镜像，例如 `bookmark_meta.node_id`、`library_heads.library_id`
-- composite primary key 成员，例如 `sync_cursors.browser_client_id`、`sync_cursors.library_id`
-- 纯引用字段，例如 `device_id`、`library_id`、`user_id`
+- composite primary key 成员，例如 `sync_cursors.peer_id`、`sync_cursors.library_id`
+- 纯引用字段，例如 `spoke_id`、`library_id`、`user_id`
 
 ### 2.7 Row-level Security 基线
 
@@ -107,12 +101,10 @@ owner-scoped 表必须从初始迁移开始启用 PostgreSQL RLS。应用查询�
 - `CurrentUserId` 使用 typed `Uuid`，不接受空字符串或非 UUID。
 - `set_current_user_id()` 在 `DatabaseTransaction` 内调用 `set_config('amagi.current_user_id', ..., true)`，使用 transaction-local 语义。
 - `AuthLookupIdentity` / `set_auth_lookup_identity()` 在 principal 解析前设置 `amagi.auth_oidc_source`、`amagi.auth_oidc_subject` 与可选的 `amagi.auth_oidc_identity_key`，供 `oidc_account_bindings` 的 select-only lookup policy 使用。
-- auth binding repository 的普通 CRUD 通过 SeaORM Entity / ActiveModel 执行；raw SQL 只保留在 `set_config/current_setting` helper、`SELECT 1` ping、`to_regclass(...)` readiness check 与 migration / policy DDL 这些 ORM 无法直接承载的边界。
+- 应用查询和迁移中的策略复用 `amagi-db-migration/src/session.rs` 定义的配置键和 SeaQuery 表达式。
 - helper 只是数据库侧隔离契约；repository/query 仍必须显式附带 owner filter。
 
-RLS 至少覆盖 owner-scoped 核心表：`users`、`auth_users`、`oidc_account_bindings`、`devices`、`browser_clients`、`libraries`、`bookmark_nodes`、`bookmark_meta`、`library_heads`、`node_revisions`、`sync_cursors`、`node_client_mappings`、`sync_previews`、`html_import_previews`、`sync_conflicts`、`sync_profiles`、`sync_profile_targets`、`sync_profile_rules`、`vault_unlock_sessions`、`audit_events`。
-
-RLS policy predicate 应尽量用 SeaQuery query / expression builder 生成，例如 owner column comparison、`EXISTS` 子查询和 join owner 推导。`ALTER TABLE ... ENABLE ROW LEVEL SECURITY`、`FORCE ROW LEVEL SECURITY`、`CREATE POLICY` 这类 PostgreSQL policy DDL 若必须使用 raw SQL，应只保留最小 DDL 外壳，避免把 predicate 本身写成脆弱的字符串拼接。
+RLS 至少覆盖 owner-scoped 核心表：`users`、`auth_users`、`oidc_account_bindings`、`spokes`、`sync_peers`、`libraries`、`bookmark_nodes`、`bookmark_meta`、`library_heads`、`node_revisions`、`sync_cursors`、`peer_node_mappings`、`sync_peer_bindings`、`sync_binding_observations`、`sync_merge_plans`、`sync_conflicts`、`sync_profiles`、`sync_profile_targets`、`sync_profile_rules`、`vault_unlock_sessions`、`webauthn_credentials`、`vault_totp_credentials`、`vault_recovery_codes`、`audit_events`、`favicon_assets`。
 
 owner 比较和嵌套 `EXISTS` 由 SeaQuery 表达，`rls.rs` 负责 PostgreSQL policy DDL。对每一张 owner-scoped 表，在真实 PostgreSQL 上检查策略存在，且 `relrowsecurity` 和 `relforcerowsecurity` 均已启用。新增表也必须满足此条件，不能只检查 policy 总数。
 
@@ -192,46 +184,13 @@ owner 比较和嵌套 `EXISTS` 由 SeaQuery 表达，`rls.rs` 负责 PostgreSQL 
 - repository lookup 路径当前按 `(oidc_source, oidc_identity_key)` 命中唯一 binding；同时保留按 `(oidc_source, oidc_subject)` 的结构化 lookup 能力，供后续 OAuth resource server principal resolution 使用
 - 初次 lookup 使用独立 auth lookup session contract，binding 落地后恢复 owner-scoped `amagi.current_user_id`
 
-### 3.4 `devices`
+### 3.4 `spokes`
 
-建议字段：
+每个安装在 `(user_id, client_app, installation_id)` 下唯一。接入端保存环境、展示名、可选昵称和最近活动时间。
 
-- `id uuid primary key default uuidv7()`
-- `user_id uuid not null references users(id)`
-- `device_name text not null`
-- `device_type text not null`
-- `platform text not null`
-- `trust_level text not null`
-- `last_seen_at timestamptz null`
-- `created_at timestamptz not null`
-- `updated_at timestamptz not null`
+### 3.5 `sync_peers`
 
-索引建议：
-
-- index on `(user_id, platform)`
-- index on `(user_id, device_type)`
-
-### 3.5 `browser_clients`
-
-建议字段：
-
-- `id uuid primary key default uuidv7()`
-- `device_id uuid not null references devices(id)`
-- `browser_family text not null`
-- `browser_profile_name text null`
-- `extension_instance_id text not null`
-- `capabilities_json jsonb not null default '{}'::jsonb`
-- `last_seen_at timestamptz null`
-- `created_at timestamptz not null`
-- `updated_at timestamptz not null`
-
-约束建议：
-
-- unique `(device_id, extension_instance_id)`
-
-索引建议：
-
-- index on `(device_id, browser_family)`
+每个对端有独立主键和 `owner_user_id`。可空的 `spoke_id` 与 `local_store_key` 在绑定期间唯一确定本地树。浏览器家族、宿主 Profile 和能力保存登记时最近一次观察值；历史计划和审计在写入时冻结浏览器家族。仅使用文件的对端，其接入端和存储键均为空。声明的浏览器、Profile 标签、设备标签和备注独立于登记观察值。`custom_name` 保存可选覆写，`last_known_name` 在解绑时冻结。RLS 直接检查对端所有者。预览与审计在写事务中保存 `resolved_name_snapshot`。
 
 ---
 
@@ -311,6 +270,16 @@ owner 比较和嵌套 `EXISTS` 由 SeaQuery 表达，`rls.rs` 负责 PostgreSQL 
 - gin index on `tags`
 - index on `starred`
 
+元数据 patch 只更新提供的字段，缺少元数据行时创建一行。同一事务刷新节点时间戳、推进 library head，并写入 `node.meta.update` revision 和 `bookmark.meta.update` 审计事件。
+
+### 4.4 `favicon_assets`
+
+PostgreSQL 缓存通过校验的光栅图标。字段包括 `id uuid primary key default uuidv7()`、`owner_user_id uuid not null references users(id) on delete cascade`、`sha256 text`（64 位小写十六进制）、`content_type text`、`byte_size integer`、`bytes bytea`，以及默认取当前时间的 `created_at` 和 `updated_at`（均为 `timestamptz`）。字节数必须和实际载荷一致，范围为 1–262,144。允许的 MIME 为 `image/png`、`image/x-icon`、`image/vnd.microsoft.icon`、`image/webp`、`image/gif` 和 `image/jpeg`。
+
+唯一索引 `uq_favicon_assets_owner_sha256` 对同一所有者的相同字节去重。`favicon_assets_owner_isolation` 按事务中的所有者隔离，同时启用并强制执行 RLS。可空的 `bookmark_meta.favicon_asset_id` 由应用维护引用关系。同一所有者的多个库可以共用资产，删除库后资产仍可复用。
+
+补全成功时，资产、元数据、`node.meta.update` revision、library head 和 `bookmark.meta.enriched` 审计事件在同一事务提交。服务先完成外部请求，再开启写事务重新校验存活节点和 URL。
+
 ---
 
 ## 5. 版本与同步
@@ -341,20 +310,6 @@ owner 比较和嵌套 `EXISTS` 由 SeaQuery 表达，`rls.rs` 负责 PostgreSQL 
 
 - unique `(library_id, logical_clock)`
 
-### 5.3 持久化契约
-
-`packages/amagi-db/src/entities/` 当前已为内容与 revision 表补齐 SeaORM entity / ActiveModel：
-
-- `libraries`
-- `bookmark_nodes`
-- `bookmark_meta`
-- `library_heads`
-- `node_revisions`
-
-`packages/amagi-bookmarks` 的普通 CRUD 使用这些 Entity / ActiveModel / query builder 完成。当前唯一的 bookmark 领域 raw SQL 边界是 repository 内部 `next_library_clock(...)`，用于在单 transaction 内原子执行 `UPDATE library_heads ... RETURNING current_revision_clock`；该 helper 不扩散到 service 或 API route。
-
-每个 owner-scoped bookmark service 方法都会在 transaction 内调用 `set_current_user_id(...)` 设置 `amagi.current_user_id`。service 层仍显式按 owner / library 校验可见性，PostgreSQL RLS policy 作为数据库兜底边界。
-
 索引建议：
 
 - index on `(library_id, logical_clock)`
@@ -364,28 +319,31 @@ owner 比较和嵌套 `EXISTS` 由 SeaQuery 表达，`rls.rs` 负责 PostgreSQL 
 说明：
 
 - `payload_json` 用来表达 update/move/delete 等增量信息
-- 可在后续引入 outbox 表，但首阶段可直接使用 `node_revisions` 作为 feed 来源
+- 库修订查询直接读取 `node_revisions`。同步预览以当前子树为输入。
+
+持久化契约：
+
+`packages/amagi-db/src/entities/` 为内容与 revision 表（`libraries`、`bookmark_nodes`、`bookmark_meta`、`favicon_assets`、`library_heads`、`node_revisions`）提供 SeaORM Entity / ActiveModel。书签仓储用一条 SeaQuery `UPDATE … RETURNING` 原子推进 revision clock。每个 owner-scoped bookmark service 方法均在事务内调用 `set_current_user_id(...)`，并以 PostgreSQL RLS 作为数据库兜底边界。
 
 ### 5.3 `sync_cursors`
 
 建议字段：
 
-- `browser_client_id uuid not null references browser_clients(id)`
+- `peer_id uuid not null references sync_peers(id)`
 - `library_id uuid not null references libraries(id)`
 - `last_applied_clock bigint not null`
-- `last_ack_rev_id uuid null`
 - `last_sync_at timestamptz null`
 - `updated_at timestamptz not null`
 
 主键建议：
 
-- primary key `(browser_client_id, library_id)`
+- primary key `(peer_id, library_id)`
 
-### 5.4 `node_client_mappings`
+### 5.4 `peer_node_mappings`
 
 建议字段：
 
-- `browser_client_id uuid not null references browser_clients(id)`
+- `peer_id uuid not null references sync_peers(id)`
 - `server_node_id uuid not null references bookmark_nodes(id)`
 - `client_external_id text not null`
 - `last_seen_hash text null`
@@ -393,89 +351,27 @@ owner 比较和嵌套 `EXISTS` 由 SeaQuery 表达，`rls.rs` 负责 PostgreSQL 
 
 主键建议：
 
-- primary key `(browser_client_id, server_node_id)`
+- primary key `(peer_id, server_node_id)`
 
 额外唯一约束建议：
 
-- unique `(browser_client_id, client_external_id)`
+- unique `(peer_id, client_external_id)`
 
 说明：
 
 - 本表非常关键
 - 不允许直接拿本地 node id 代替服务端 node id
 
-### 5.5 `sync_previews`
+### 5.5 对端树输出
 
+一次性对端具有 `transient` 标记，仅持久对端出现在可复用列表。所有格式通过 `sync_merge_plans` 保存预览、裁决及应用后的输出。
 
-
-字段：
-
-- `id uuid primary key default uuidv7()`
-- `user_id uuid not null references users(id)`
-- `browser_client_id uuid not null references browser_clients(id)`
-- `library_id uuid not null references libraries(id)`
-- `base_clock bigint not null`
-- `to_clock bigint not null`
-- `status text not null`
-- `request_hash text not null`
-- `summary_json jsonb not null default '{}'::jsonb`
-- `server_ops_json jsonb not null default '[]'::jsonb`
-- `accepted_local_mutations_json jsonb not null default '[]'::jsonb`
-- `conflicts_json jsonb not null default '[]'::jsonb`
-- `expires_at timestamptz not null`
-- `created_at timestamptz not null`
-- `updated_at timestamptz not null`
-- `applied_at timestamptz null`
-
-约束与索引：
-
-- `status in ('pending', 'applied', 'expired', 'conflicted')`
-- index on `(user_id, created_at desc)`
-- index on `(browser_client_id, library_id, status)`
-- owner-scoped RLS：`user_id = current_user_id`
-- `updated_at` 由共享 PostgreSQL auto-update trigger 维护
-
-说明：
-
-- preview record 是 apply 的唯一输入来源。
-- `summary_json` 还会在 apply 成功后嵌入幂等回放所需的 `applyResult`。
-- 预览默认有效期 10 分钟；过期后 apply 返回 `preview_expired`。
-
-### 5.6 `html_import_previews`
-
-HTML bookmark import 的两阶段状态表。preview 只解析 Netscape HTML 并持久化计划；apply 必须消费该 preview，校验 owner、library、base head clock、expiry 与 `confirm=true` 后才写 `bookmark_nodes` / `node_revisions`。
-
-字段：
-
-- `id uuid primary key default uuidv7()`
-- `owner_user_id uuid not null references users(id)`
-- `library_id uuid not null references libraries(id)`
-- `target_parent_id uuid not null references bookmark_nodes(id)`
-- `mode text not null`
-- `status text not null`
-- `base_head_clock bigint not null`
-- `summary_json jsonb not null default '{}'::jsonb`
-- `payload_json jsonb not null default '{}'::jsonb`
-- `expires_at timestamptz not null`
-- `created_at timestamptz not null`
-- `updated_at timestamptz not null`
-- `applied_at timestamptz null`
-
-约束与索引：
-
-- `mode in ('merge_import', 'overwrite_import')`
-- `status in ('pending', 'applied', 'expired')`
-- index on `(owner_user_id, created_at desc)`
-- index on `(library_id, status, expires_at)`
-- owner-scoped RLS：`owner_user_id = current_user_id`
-- `updated_at` 由共享 PostgreSQL auto-update trigger 维护
-
-### 5.7 `sync_conflicts`
+### 5.6 `sync_conflicts`
 
 建议字段：
 
 - `id uuid primary key default uuidv7()`
-- `browser_client_id uuid not null references browser_clients(id)`
+- `peer_id uuid not null references sync_peers(id)`
 - `library_id uuid not null references libraries(id)`
 - `conflict_type text not null`
 - `state text not null`
@@ -487,8 +383,26 @@ HTML bookmark import 的两阶段状态表。preview 只解析 Netscape HTML 并
 
 索引建议：
 
-- index on `(browser_client_id, state)`
+- index on `(peer_id, state)`
 - index on `(library_id, state)`
+
+请求执行冲突动作时，同一事务保存动作的副作用、解决结果、`details_json.executedAction` 及 `sync.conflict.resolved` 审计事件。
+
+### 5.7 `sync_peer_bindings`
+
+保存 owner、浏览器客户端、库、可选 profile、云端子树根、本地锚点 ID、类型与标题、方向、启用状态及时间戳。`(peer_id, local_anchor_external_id)` 唯一索引支持绑定 upsert。`(owner_user_id, peer_id, library_id)` 索引用于按 owner 查找绑定。删除 profile 后清空该可选引用。
+
+### 5.8 `sync_binding_observations`
+
+主键 `binding_id` 同时是绑定外键。该行保存 `owner_user_id`、`base_clock`、`nodes_json` 中的配对节点状态和 `updated_at`。Ack 在协调映射和推进 cursor 的同一事务中替换此快照。
+
+### 5.9 `sync_merge_plans`
+
+记录 owner、绑定、客户端、库、profile、方向、基线与云端时钟、状态、过期时间及时间戳。`inputs_json`、`resolutions_json` 和 `plan_json` 分别保存输入树、裁决和计算结果。`apply_result_json` 缓存 apply 与 ack 的结果。首次成功应用时设置可空的 `applied_at`。删除绑定会级联删除其计划和基线快照。
+
+计划查询与同步预览历史使用 `(owner_user_id, binding_id, created_at DESC)`、`(owner_user_id, status, expires_at)` 和 `(owner_user_id, created_at DESC)` 索引。
+
+初始迁移为绑定、快照和计划创建 `updated_at` 触发器并强制执行 owner RLS。策略核验事务内当前 owner 和关联资源的归属，绑定策略额外限制云端根节点必须属于选定的库。
 
 ---
 
@@ -502,6 +416,7 @@ HTML bookmark import 的两阶段状态表。preview 只解析 Netscape HTML 并
 - `user_id uuid not null references users(id)`
 - `name text not null`
 - `mode text not null`
+- `schedule_interval_minutes integer null`
 - `default_direction text not null`
 - `conflict_policy text not null`
 - `enabled boolean not null default true`
@@ -511,6 +426,7 @@ HTML bookmark import 的两阶段状态表。preview 只解析 Netscape HTML 并
 约束建议：
 
 - `mode in ('manual', 'scheduled', 'auto')`
+- `ck_sync_profiles_schedule_interval` 允许 `NULL` 或 5 到 1440 分钟。API 为 manual profile 保存 `NULL`，新 scheduled profile 默认 30 分钟。应用迁移后，已有记录的间隔初始为 `NULL`。
 
 ### 6.2 `sync_profile_targets`
 
@@ -519,10 +435,10 @@ HTML bookmark import 的两阶段状态表。preview 只解析 Netscape HTML 并
 - `id uuid primary key default uuidv7()`
 - `profile_id uuid not null references sync_profiles(id)`
 - `platform text null`
-- `device_type text null`
-- `device_id uuid null references devices(id)`
+- `spoke_type text null`
+- `spoke_id uuid null references spokes(id)`
 - `browser_family text null`
-- `browser_client_id uuid null references browser_clients(id)`
+- `peer_id uuid null references sync_peers(id)`
 - `created_at timestamptz not null`
 
 说明：
@@ -558,39 +474,45 @@ HTML bookmark import 的两阶段状态表。preview 只解析 Netscape HTML 并
 
 ### 7.1 `vault_unlock_sessions`
 
-建议字段：
+会话关联 `user_id` 和 `library_id`，由 `vault_unlock_sessions_owner_isolation` 同时约束用户和库的归属。仅 `revoked_at IS NULL AND expires_at > statement_timestamp()` 的会话允许访问。索引使用 `(user_id, library_id, expires_at)`。
 
-- `id uuid primary key default uuidv7()`
-- `user_id uuid not null references users(id)`
-- `library_id uuid not null references libraries(id)`
-- `auth_context_json jsonb not null`
-- `acr text null`
-- `amr text[] not null default '{}'`
-- `expires_at timestamptz not null`
-- `created_at timestamptz not null`
-- `revoked_at timestamptz null`
-
-索引建议：
-
-- index on `(user_id, library_id, expires_at)`
-- partial index on active sessions if needed
+WebAuthn 解锁记录 `auth_context_json.authMethod = "webauthn"`、`acr = "phr"`、`amr = ["hwk", "user"]`；TOTP 解锁记录 `authMethod = "totp"`、`acr = "aal2"`、`amr = ["otp"]`；恢复码解锁记录 `authMethod = "recovery_code"`、`acr = "aal2"`、`amr = ["recovery"]`，均记录创建与过期时间。主动锁定为当前用户在该库的全部有效会话写入 `revoked_at`。
 
 ### 7.2 `webauthn_credentials`
 
-若首阶段直接接入 WebAuthn，可建：
+- `id uuid primary key default uuidv7()`，`user_id uuid not null references users(id) on delete cascade`
+- `credential_id bytea not null unique`，全局唯一；`public_key bytea not null`，保存 DER 公钥
+- `passkey_json jsonb not null`，保存验证断言所需的序列化 Passkey；`sign_count bigint not null default 0`
+- `transports text[] not null default '{}'`，`aaguid uuid null`，`nickname text null`
+- `rp_id text null` 和 `origin text null` 记录凭据注册时绑定的 RP ID 与 origin。读取到 `NULL` 时使用配置中的 `vault.webauthn.rp_id` 与 `vault.webauthn.rp_origin`。
+- `created_at timestamptz not null`，`updated_at timestamptz not null`，更新触发器自动刷新 `updated_at`
 
-- `id uuid primary key default uuidv7()`
-- `user_id uuid not null references users(id)`
-- `credential_id bytea not null unique`
-- `public_key bytea not null`
-- `sign_count bigint not null`
-- `transports text[] not null default '{}'`
-- `aaguid uuid null`
-- `nickname text null`
-- `created_at timestamptz not null`
-- `updated_at timestamptz not null`
+`webauthn_credentials_owner_isolation` 强制按 `user_id` 执行 RLS，`(user_id, created_at)` 索引支持按用户列出凭据，`(user_id, rp_id)` 索引支持按当前 RP ID 筛选可用凭据。
 
-### 7.3 可选 `vault_keys`
+### 7.3 `vault_totp_credentials`
+
+每个用户最多一条激活的 RFC 6238 TOTP 凭据：
+
+- `user_id uuid primary key references users(id) on delete cascade`
+- `secret_bytes bytea not null`，保存 20 字节随机密钥
+- `algorithm text not null default 'SHA1'`，`digits smallint not null default 6`，`period_seconds smallint not null default 30`
+- `last_used_step bigint null`，记录最近一次成功验证的时间步长，用于同窗口防重放
+- `failed_attempts smallint not null default 0`，`locked_until timestamptz null`，用于连续失败后的限流锁定
+- `created_at timestamptz not null`，`updated_at timestamptz not null`，`last_used_at timestamptz null`
+
+`vault_totp_credentials_owner_isolation` 强制按 `user_id` 执行 RLS，更新触发器自动刷新 `updated_at`。
+
+### 7.4 `vault_recovery_codes`
+
+保存与用户 TOTP 配套的一次性恢复码哈希：
+
+- `id uuid primary key default uuidv7()`，`user_id uuid not null references users(id) on delete cascade`
+- `code_salt bytea not null`（每条独立的 16 字节随机盐），`code_hash bytea not null`（`SHA-256(salt || normalized_code)`，绝不明文存储恢复码）
+- `used_at timestamptz null`，单次使用后标记时间；`created_at timestamptz not null`
+
+`vault_recovery_codes_owner_isolation` 强制按 `user_id` 执行 RLS，`(user_id, used_at)` 索引支持查询剩余未使用恢复码。
+
+### 7.5 可选 `vault_keys`
 
 只有当进入内容加密阶段才需要：
 
@@ -612,8 +534,8 @@ HTML bookmark import 的两阶段状态表。preview 只解析 Netscape HTML 并
 
 - `id uuid primary key default uuidv7()`
 - `user_id uuid null references users(id)`
-- `device_id uuid null references devices(id)`
-- `browser_client_id uuid null references browser_clients(id)`
+- `spoke_id uuid null references spokes(id)`
+- `peer_id uuid null references sync_peers(id)`
 - `library_id uuid null references libraries(id)`
 - `event_type text not null`
 - `payload_json jsonb not null`
@@ -625,18 +547,20 @@ HTML bookmark import 的两阶段状态表。preview 只解析 Netscape HTML 并
 - index on `(library_id, created_at desc)`
 - index on `(event_type, created_at desc)`
 
+审计查询在 owner RLS 下按 `user_id` 读取审计事件，并按 `created_at DESC, id DESC` 排序。事件 payload 按需保存操作 ID 和计数。令牌、密钥、数据库 URL 和私密书签内容一律省略。
+
 ---
 
 ## 9. 搜索与归档（首阶段最小化）
 
 ### 9.1 PostgreSQL FTS
 
-首阶段可在 `bookmark_nodes.title`、`bookmark_meta.description`、`bookmark_meta.page_title` 上建立全文搜索支持。
+初始迁移创建两个 PostgreSQL GIN 表达式索引；回滚删除书签表时，索引一并删除。
 
-可选做法：
+- `idx_bookmark_nodes_title_fts` 对应 `to_tsvector('simple', coalesce(title, ''))`
+- `idx_bookmark_meta_text_fts` 对应 `to_tsvector('simple', coalesce(description, '') || ' ' || coalesce(page_title, ''))`
 
-- 生成 `tsvector` 列
-- GIN index
+书签搜索结合 `simple` 全文匹配与不区分大小写的子串匹配。路径从当前用户普通库的根节点出发，只沿存活文件夹遍历，从而排除已删除文件夹的后代。
 
 ### 9.2 archive assets
 
@@ -649,41 +573,18 @@ HTML bookmark import 的两阶段状态表。preview 只解析 Netscape HTML 并
 
 ---
 
-## 10. 迁移策略建议
+## 10. 数据库迁移
 
-### 10.1 先建核心表
+### 10.1 初始结构
 
-第一批迁移建议顺序：
+`m20261201_000001_initial_schema` 创建当前数据库结构，包括约束、索引、时间戳触发器和 RLS 策略。`down` 按依赖反序删除表。
 
-1. users
-2. auth_users
-3. oidc_account_bindings
-4. devices
-5. browser_clients
-6. libraries
-7. bookmark_nodes
-8. bookmark_meta
-9. library_heads
-10. node_revisions
-11. sync_cursors
-12. node_client_mappings
-13. sync_previews
-14. html_import_previews
-15. sync_conflicts
-16. sync_profiles
-17. sync_profile_targets
-18. sync_profile_rules
-19. vault_unlock_sessions
-20. audit_events
-
-目标实现中，以上表由 `packages/amagi-db-migration/src/m20260504_000001_create_core_tables.rs` 的 `up` 创建，并由 `down` 按依赖反序回滚。执行方式：
+将 `DATABASE_URL` 指向可丢弃的 PostgreSQL 19 数据库后，可用迁移 CLI 验证正向迁移与回滚。
 
 ```sh
-DATABASE_URL=postgres://amagi:<redacted>@localhost:5432/amagi cargo run -p amagi-db-migration -- up
-DATABASE_URL=postgres://amagi:<redacted>@localhost:5432/amagi cargo run -p amagi-db-migration -- down
+cargo run -p amagi-db-migration -- up
+cargo run -p amagi-db-migration -- down
 ```
-
-本地验证必须使用 `just dev-deps` 提供的 PostgreSQL 18-alpine 开发数据库真实执行 `up` / `down`，并检查关键约束、`uuidv7()` default 与 RLS policy 状态。
 
 ### 10.2 保守扩展
 

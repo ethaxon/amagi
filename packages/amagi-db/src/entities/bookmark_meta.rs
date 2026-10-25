@@ -17,6 +17,19 @@ pub struct Model {
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
-pub enum Relation {}
+pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::bookmark_nodes::Entity",
+        from = "Column::NodeId",
+        to = "super::bookmark_nodes::Column::Id"
+    )]
+    BookmarkNode,
+}
+
+impl Related<super::bookmark_nodes::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::BookmarkNode.def()
+    }
+}
 
 impl ActiveModelBehavior for ActiveModel {}

@@ -1,0 +1,79 @@
+#:schema ../amagi.config.schema.json
+
+default_oidc_source = "default"
+external_base_url = "http://127.0.0.1:7802"
+
+[server]
+host = "127.0.0.1"
+port = 7802
+
+[database]
+url = "postgres://amagi:amagi@localhost:5432/amagi_e2e"
+auto_migrate = true
+
+[clients.e2e_web_app]
+type = "web_app"
+origins = [{ type = "exact_array", value = ["http://localhost:4175", "http://127.0.0.1:4175"] }]
+
+[clients.e2e_chrome_extension]
+type = "chrome_extension"
+id = { type = "any" }
+
+[clients.e2e_firefox_extension]
+type = "moz_extension"
+webauthn_origin_hash = { type = "any" }
+internal_uuid = { type = "any" }
+
+[cors]
+allow_clients = ["e2e_web_app", "e2e_chrome_extension", "e2e_firefox_extension"]
+additional_origins = []
+
+[vault]
+unlock_ttl_seconds = 900
+
+[vault.webauthn]
+rp_id = "localhost"
+rp_origin = "http://localhost:4175"
+rp_name = "Amagi E2E"
+allow_clients = ["e2e_web_app", "e2e_chrome_extension", "e2e_firefox_extension"]
+additional_origins = []
+
+[token_set]
+browser_client_binding_required = true
+cookie_session_dashboard_only = true
+
+[token_set.storage_policy]
+pending_state_store = "server-moka"
+refresh_token_material = "sealed"
+
+[oidc_sources.default.oidc]
+issuer_url = "http://localhost:5556"
+well_known_url = "http://localhost:5556/.well-known/openid-configuration"
+client_id = "amagi"
+client_secret = "amagi"
+scopes = ["openid", "profile", "email", "offline_access"]
+pkce_enabled = true
+
+[oidc_sources.default.backend_oidc.metadata_delivery]
+kind = "redemption"
+
+[oidc_sources.default.backend_oidc.post_auth_redirect]
+kind = "resolved"
+default_redirect_target = "http://127.0.0.1:4175/auth/token-set/oidc/source/default/callback"
+dynamic_redirect_target_enabled = true
+
+[[oidc_sources.default.backend_oidc.post_auth_redirect.allowed_redirect_targets]]
+type = "strict"
+
+[oidc_sources.default.backend_oidc.post_auth_redirect.allowed_redirect_targets.value]
+value = "http://127.0.0.1:4175/auth/token-set/oidc/source/default/callback"
+
+[[oidc_sources.default.backend_oidc.post_auth_redirect.allowed_redirect_targets]]
+type = "strict"
+
+[oidc_sources.default.backend_oidc.post_auth_redirect.allowed_redirect_targets.value]
+value = "http://localhost:4175/auth/token-set/oidc/source/default/callback"
+
+[oidc_sources.default.access_token_substrate]
+audiences = ["amagi"]
+required_scopes = []

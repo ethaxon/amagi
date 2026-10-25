@@ -4,20 +4,23 @@ import {
 	RouterProvider,
 } from "@tanstack/solid-router";
 import { Loading, untrack } from "solid-js";
+import type { AppServices } from "./app";
+import { AppServicesProvider } from "./app";
 import { AppNotFoundComponent } from "./components/layout/app-not-found";
-import type { AppServices } from "./infra/app";
-import { AppServicesProvider } from "./infra/app";
+import { BootScreen } from "./components/layout/boot-screen";
 import { routeTree } from "./routeTree.gen";
 
 type AppCoreRouterHistory = RouterHistory;
 
 export interface CreateAppCoreRouterOptions {
 	services: AppServices;
-	history?: AppCoreRouterHistory;
+	history: AppCoreRouterHistory;
+	scrollRestoration?: boolean;
 }
 
 function createAppCoreRouter({
 	history,
+	scrollRestoration,
 	services,
 }: CreateAppCoreRouterOptions) {
 	return createRouter({
@@ -25,7 +28,12 @@ function createAppCoreRouter({
 		history,
 		defaultPreload: "intent",
 		defaultStaleTime: 5000,
-		scrollRestoration: true,
+		defaultPendingMs: 0,
+		defaultPendingMinMs: 0,
+		defaultPendingComponent: () => <BootScreen title="Opening Amagi" />,
+		// Memory history surfaces (extension popup/sidepanel) lock scrolling to
+		// internal panes; calling window.scrollTo shifts the fixed shell.
+		scrollRestoration: scrollRestoration ?? false,
 		defaultNotFoundComponent: AppNotFoundComponent,
 		notFoundMode: "root",
 		context: {
@@ -43,41 +51,24 @@ declare module "@tanstack/solid-router" {
 
 export interface AppCoreOptions {
 	services: AppServices;
-	history?: AppCoreRouterHistory;
+	history: AppCoreRouterHistory;
+	scrollRestoration?: boolean;
 }
 
 export function AppCore(props: AppCoreOptions) {
 	const router = untrack(() =>
 		createAppCoreRouter({
 			history: props.history,
+			scrollRestoration: props.scrollRestoration,
 			services: props.services,
 		}),
 	);
 
 	return (
 		<AppServicesProvider services={props.services}>
-			<Loading fallback={<AppCoreLoadingFallback />}>
+			<Loading fallback={<BootScreen title="Opening Amagi" />}>
 				<RouterProvider router={router} />
 			</Loading>
 		</AppServicesProvider>
-	);
-}
-
-function AppCoreLoadingFallback() {
-	return (
-		<div class="min-h-dvh bg-base-200 px-4 py-6 text-base-content sm:px-6 lg:px-8">
-			<div class="card mx-auto w-full max-w-4xl border border-base-300 bg-base-100 shadow-sm">
-				<div class="card-body gap-3">
-					<p class="font-medium text-[0.72rem] tracking-[0.24em] text-primary uppercase">
-						Amagi
-					</p>
-					<h1 class="card-title text-xl tracking-tight">Loading workspace</h1>
-					<p class="text-base-content/70 text-sm">
-						Waiting for client settings, endpoint state, and auth session to
-						settle.
-					</p>
-				</div>
-			</div>
-		</div>
 	);
 }

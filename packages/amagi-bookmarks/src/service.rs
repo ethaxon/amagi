@@ -1,18 +1,26 @@
+use std::sync::Arc;
+
 use amagi_db::{CurrentUserId, DatabaseService, set_current_user_id};
 use sea_orm::{DatabaseTransaction, TransactionTrait};
 use uuid::Uuid;
 
 use crate::{
+    BatchCreateNodesRequest, BatchCreateNodesResponse, BatchNodesRequest, BatchNodesResponse,
     BookmarkError, BookmarkNodeDetailView, BookmarkNodeView, BookmarkResult, CreateLibraryRequest,
-    CreateNodeRequest, DeleteNodeRequest, HtmlExportRequest, HtmlExportView,
-    HtmlImportApplyRequest, HtmlImportApplyView, HtmlImportPreviewRequest, HtmlImportPreviewView,
-    LibraryTreeView, LibraryView, MoveNodeRequest, RestoreNodeRequest, RevisionFeedView,
-    UpdateNodeRequest, repository::BookmarkRepository,
+    CreateNodeRequest, CreateNodeWithMetaRequest, DeleteLibraryResponse, DeleteNodeRequest,
+    EnrichNodeRequest, EnrichNodeResponse, EnrichmentError, EnrichmentResult, FaviconAsset,
+    LibraryDuplicatesResponse, LibraryTreeView, LibraryView, LockedLibraryOp,
+    MergeDuplicatesRequest, MergeDuplicatesResponse, MoveNodeRequest, RestoreNodeRequest,
+    RevisionFeedView, UpdateLibraryRequest, UpdateNodeMetaRequest, UpdateNodeRequest,
+    VaultLibrarySummaryView,
+    enrichment::{EnrichmentFetchError, EnrichmentFetcher, ReqwestEnrichmentFetcher, fetch_page},
+    repository::BookmarkRepository,
 };
 
 #[derive(Debug, Clone)]
 pub struct BookmarkService {
     database: DatabaseService,
+    enrichment_fetcher: Arc<dyn EnrichmentFetcher>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -23,7 +31,47 @@ pub struct BookmarkTxn<'a> {
 
 impl BookmarkService {
     pub fn new(database: DatabaseService) -> Self {
-        Self { database }
+        Self {
+            database,
+            enrichment_fetcher: Arc::new(ReqwestEnrichmentFetcher),
+        }
+    }
+
+    pub fn with_enrichment_fetcher(mut self, fetcher: impl EnrichmentFetcher + 'static) -> Self {
+        self.enrichment_fetcher = Arc::new(fetcher);
+        self
+    }
+
+    pub async fn enrich_node(
+        &self,
+        user_id: Uuid,
+        node_id: Uuid,
+        request: &EnrichNodeRequest,
+    ) -> EnrichmentResult<EnrichNodeResponse> {
+        let txn = self.begin_owner_txn(user_id).await?;
+        let result = BookmarkRepository::enrichment_target(&txn, user_id, node_id, false).await;
+        let node = finish_read_txn(txn, result).await?;
+        let url = node.url.as_deref().ok_or(EnrichmentError::UrlBlocked)?;
+        let fetched = fetch_page(self.enrichment_fetcher.as_ref(), url, request.fetch_favicon)
+            .await
+            .map_err(|error| match error {
+                EnrichmentFetchError::UrlBlocked => EnrichmentError::UrlBlocked,
+                _ => EnrichmentError::FetchFailed,
+            })?;
+        let txn = self.begin_owner_txn(user_id).await?;
+        let result =
+            BookmarkRepository::save_enrichment(&txn, user_id, node, request, fetched).await;
+        finish_write_txn(txn, result).await
+    }
+
+    pub async fn favicon_asset(
+        &self,
+        user_id: Uuid,
+        asset_id: Uuid,
+    ) -> EnrichmentResult<FaviconAsset> {
+        let txn = self.begin_owner_txn(user_id).await?;
+        let result = BookmarkRepository::favicon_asset(&txn, user_id, asset_id).await;
+        finish_read_txn(txn, result).await
     }
 
     pub fn bind_txn<'a>(
@@ -47,6 +95,77 @@ impl BookmarkService {
     ) -> BookmarkResult<LibraryTreeView> {
         let txn = self.begin_owner_txn(user_id).await?;
         let result = self.bind_txn(&txn, user_id).create_library(request).await;
+        finish_write_txn(txn, result).await
+    }
+
+    pub async fn update_library(
+        &self,
+        user_id: Uuid,
+        library_id: Uuid,
+        request: &UpdateLibraryRequest,
+    ) -> BookmarkResult<LibraryView> {
+        let txn = self.begin_owner_txn(user_id).await?;
+        let result = BookmarkRepository::update_library(&txn, user_id, library_id, request).await;
+        finish_write_txn(txn, result).await
+    }
+
+    pub async fn delete_library(
+        &self,
+        user_id: Uuid,
+        library_id: Uuid,
+    ) -> BookmarkResult<DeleteLibraryResponse> {
+        let txn = self.begin_owner_txn(user_id).await?;
+        let result = BookmarkRepository::delete_library(&txn, user_id, library_id).await;
+        finish_write_txn(txn, result).await
+    }
+
+    pub async fn list_duplicates(
+        &self,
+        user_id: Uuid,
+        library_id: Uuid,
+    ) -> BookmarkResult<LibraryDuplicatesResponse> {
+        let txn = self.begin_owner_txn(user_id).await?;
+        let result = BookmarkRepository::list_duplicates(&txn, user_id, library_id).await;
+        finish_read_txn(txn, result).await
+    }
+
+    pub async fn merge_duplicates(
+        &self,
+        user_id: Uuid,
+        library_id: Uuid,
+        request: &MergeDuplicatesRequest,
+    ) -> BookmarkResult<MergeDuplicatesResponse> {
+        let txn = self.begin_owner_txn(user_id).await?;
+        let result = BookmarkRepository::merge_duplicates(&txn, user_id, library_id, request).await;
+        finish_write_txn(txn, result).await
+    }
+
+    pub async fn batch_nodes(
+        &self,
+        user_id: Uuid,
+        request: &BatchNodesRequest,
+    ) -> BookmarkResult<BatchNodesResponse> {
+        let txn = self.begin_owner_txn(user_id).await?;
+        let result = BookmarkRepository::batch_nodes(&txn, user_id, request).await;
+        finish_write_txn(txn, result).await
+    }
+
+    pub async fn list_vault_libraries(
+        &self,
+        user_id: Uuid,
+    ) -> BookmarkResult<Vec<VaultLibrarySummaryView>> {
+        let txn = self.begin_owner_txn(user_id).await?;
+        let result = BookmarkRepository::list_vault_libraries(&txn, user_id).await;
+        finish_read_txn(txn, result).await
+    }
+
+    pub async fn create_vault_library(
+        &self,
+        user_id: Uuid,
+        name: &str,
+    ) -> BookmarkResult<VaultLibrarySummaryView> {
+        let txn = self.begin_owner_txn(user_id).await?;
+        let result = BookmarkRepository::create_vault_library(&txn, user_id, name).await;
         finish_write_txn(txn, result).await
     }
 
@@ -80,6 +199,36 @@ impl BookmarkService {
         finish_write_txn(txn, result).await
     }
 
+    pub async fn create_node_with_meta(
+        &self,
+        user_id: Uuid,
+        library_id: Uuid,
+        request: &CreateNodeWithMetaRequest,
+    ) -> BookmarkResult<BookmarkNodeView> {
+        let txn = self.begin_owner_txn(user_id).await?;
+        let result = BookmarkRepository::create_node_with_meta(
+            &txn,
+            user_id,
+            library_id,
+            &request.node,
+            request.meta.as_ref(),
+        )
+        .await;
+        finish_write_txn(txn, result).await
+    }
+
+    pub async fn batch_create_nodes(
+        &self,
+        user_id: Uuid,
+        library_id: Uuid,
+        request: &BatchCreateNodesRequest,
+    ) -> BookmarkResult<BatchCreateNodesResponse> {
+        let txn = self.begin_owner_txn(user_id).await?;
+        let result =
+            BookmarkRepository::batch_create_nodes(&txn, user_id, library_id, request).await;
+        finish_write_txn(txn, result).await
+    }
+
     pub async fn update_node(
         &self,
         user_id: Uuid,
@@ -91,6 +240,17 @@ impl BookmarkService {
             .bind_txn(&txn, user_id)
             .update_node(node_id, request)
             .await;
+        finish_write_txn(txn, result).await
+    }
+
+    pub async fn update_node_meta(
+        &self,
+        user_id: Uuid,
+        node_id: Uuid,
+        request: &UpdateNodeMetaRequest,
+    ) -> BookmarkResult<BookmarkNodeView> {
+        let txn = self.begin_owner_txn(user_id).await?;
+        let result = BookmarkRepository::update_node_meta(&txn, user_id, node_id, request).await;
         finish_write_txn(txn, result).await
     }
 
@@ -126,10 +286,11 @@ impl BookmarkService {
         &self,
         user_id: Uuid,
         node_id: Uuid,
-        _request: &RestoreNodeRequest,
+        request: &RestoreNodeRequest,
     ) -> BookmarkResult<BookmarkNodeView> {
         let txn = self.begin_owner_txn(user_id).await?;
-        let result = self.bind_txn(&txn, user_id).restore_node(node_id).await;
+        let result =
+            BookmarkRepository::restore_node(&txn, user_id, node_id, request.recursive).await;
         finish_write_txn(txn, result).await
     }
 
@@ -148,55 +309,12 @@ impl BookmarkService {
         finish_read_txn(txn, result).await
     }
 
-    pub async fn html_import_preview(
-        &self,
-        user_id: Uuid,
-        library_id: Uuid,
-        request: &HtmlImportPreviewRequest,
-    ) -> BookmarkResult<HtmlImportPreviewView> {
-        let txn = self.begin_owner_txn(user_id).await?;
-        let result = self
-            .bind_txn(&txn, user_id)
-            .html_import_preview(library_id, request)
-            .await;
-        finish_write_txn(txn, result).await
-    }
-
-    pub async fn html_import_apply(
-        &self,
-        user_id: Uuid,
-        library_id: Uuid,
-        request: &HtmlImportApplyRequest,
-    ) -> BookmarkResult<HtmlImportApplyView> {
-        let txn = self.begin_owner_txn(user_id).await?;
-        let result = self
-            .bind_txn(&txn, user_id)
-            .html_import_apply(library_id, request)
-            .await;
-        finish_write_txn(txn, result).await
-    }
-
-    pub async fn html_export(
-        &self,
-        user_id: Uuid,
-        library_id: Uuid,
-        request: &HtmlExportRequest,
-    ) -> BookmarkResult<HtmlExportView> {
-        let txn = self.begin_owner_txn(user_id).await?;
-        let result = self
-            .bind_txn(&txn, user_id)
-            .html_export(library_id, request)
-            .await;
-        finish_read_txn(txn, result).await
-    }
-
     pub async fn begin_owner_txn(&self, user_id: Uuid) -> BookmarkResult<DatabaseTransaction> {
-        let handle = self
+        let connection = self
             .database
-            .handle()
-            .ok_or(BookmarkError::DatabaseUnavailable)?;
-        let txn = handle
             .connection()
+            .ok_or(BookmarkError::DatabaseUnavailable)?;
+        let txn = connection
             .begin()
             .await
             .map_err(|_| BookmarkError::DatabaseQuery {
@@ -272,7 +390,16 @@ impl<'a> BookmarkTxn<'a> {
     }
 
     pub async fn restore_node(&self, node_id: Uuid) -> BookmarkResult<BookmarkNodeView> {
-        BookmarkRepository::restore_node(self.txn, self.owner_user_id, node_id).await
+        BookmarkRepository::restore_node(self.txn, self.owner_user_id, node_id, false).await
+    }
+
+    pub async fn apply_locked_library_ops(
+        &self,
+        library_id: Uuid,
+        ops: &[LockedLibraryOp],
+    ) -> BookmarkResult<()> {
+        BookmarkRepository::apply_locked_library_ops(self.txn, self.owner_user_id, library_id, ops)
+            .await
     }
 
     pub async fn revisions(
@@ -284,38 +411,12 @@ impl<'a> BookmarkTxn<'a> {
         BookmarkRepository::revisions(self.txn, self.owner_user_id, library_id, after_clock, limit)
             .await
     }
-
-    pub async fn html_import_preview(
-        &self,
-        library_id: Uuid,
-        request: &HtmlImportPreviewRequest,
-    ) -> BookmarkResult<HtmlImportPreviewView> {
-        BookmarkRepository::html_import_preview(self.txn, self.owner_user_id, library_id, request)
-            .await
-    }
-
-    pub async fn html_import_apply(
-        &self,
-        library_id: Uuid,
-        request: &HtmlImportApplyRequest,
-    ) -> BookmarkResult<HtmlImportApplyView> {
-        BookmarkRepository::html_import_apply(self.txn, self.owner_user_id, library_id, request)
-            .await
-    }
-
-    pub async fn html_export(
-        &self,
-        library_id: Uuid,
-        request: &HtmlExportRequest,
-    ) -> BookmarkResult<HtmlExportView> {
-        BookmarkRepository::html_export(self.txn, self.owner_user_id, library_id, request).await
-    }
 }
 
-async fn finish_read_txn<T>(
+pub(crate) async fn finish_read_txn<T, E: From<BookmarkError>>(
     txn: DatabaseTransaction,
-    result: BookmarkResult<T>,
-) -> BookmarkResult<T> {
+    result: Result<T, E>,
+) -> Result<T, E> {
     txn.rollback()
         .await
         .map_err(|_| BookmarkError::DatabaseQuery {
@@ -324,10 +425,10 @@ async fn finish_read_txn<T>(
     result
 }
 
-async fn finish_write_txn<T>(
+async fn finish_write_txn<T, E: From<BookmarkError>>(
     txn: DatabaseTransaction,
-    result: BookmarkResult<T>,
-) -> BookmarkResult<T> {
+    result: Result<T, E>,
+) -> Result<T, E> {
     match result {
         Ok(value) => {
             txn.commit()

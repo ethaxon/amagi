@@ -1,10 +1,9 @@
-import "@ethaxon/amagi-app-core/globals.css";
+import { ensurePolyfills } from "@ethaxon/amagi-app-core/polyfills";
 
-import { mountExtension } from "../../src/app/mount";
-
+await ensurePolyfills();
 const rootNode = document.getElementById("root");
-
 if (rootNode) {
-	const dispose = mountExtension(rootNode, "popup");
-	import.meta.hot?.dispose(dispose);
+	const { mountPopup } = await import("../../src/pages/mount-popup");
+	const mounted = mountPopup(rootNode);
+	import.meta.hot?.dispose(() => mounted[Symbol.dispose]());
 }

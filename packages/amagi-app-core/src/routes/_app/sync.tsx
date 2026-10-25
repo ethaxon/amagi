@@ -1,96 +1,118 @@
+import ArrowRightLeft from "@lucide/solid/icons/arrow-right-left";
+import Plus from "@lucide/solid/icons/plus";
+import type { JSX } from "@solidjs/web";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/solid-query";
+import { createFileRoute, useNavigate } from "@tanstack/solid-router";
+import { type } from "arktype";
+import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
+import { toast } from "solid-sonner";
 import type {
 	AppCoreCreateSyncProfileInput,
 	AppCoreCreateSyncProfileRuleInput,
 	AppCoreCreateSyncProfileTargetInput,
-	AppCoreSyncProfileDetailView,
 	AppCoreUpdateSyncProfileInput,
 	AppCoreUpdateSyncProfileRuleInput,
-} from "@ethaxon/amagi-app-core/infra/dashboard-client";
+	SyncProfileDetailView,
+} from "../../api-client";
 import {
-	AppCoreConflictPolicy,
-	AppCoreDefaultDirection,
-	AppCoreRuleAction,
-	AppCoreRuleMatcherType,
-	AppCoreSyncProfileMode,
-	dashboardSyncProfilesQueryKey,
-	useAppCoreDashboardClient,
-} from "@ethaxon/amagi-app-core/infra/dashboard-client";
-import { useOptionalAppCoreManualSyncClient } from "@ethaxon/amagi-app-core/infra/manual-sync";
+	AppCoreLastOneErrorCode,
+	apiAuditEventsQueryKey,
+	apiConflictsQueryKey,
+	apiErrorCode,
+	apiSpokesQueryKey,
+	apiSyncPreviewsQueryKey,
+	apiSyncProfilesQueryKey,
+	ScheduleIntervalMinutes,
+	SyncConflictPolicy,
+	SyncProfileMode,
+} from "../../api-client";
+import { useAppServices } from "../../app";
+import { Dialog } from "../../components/ui/dialog";
+import { EmptyState } from "../../components/ui/empty-state";
+import { Field } from "../../components/ui/field";
+import { Notice, NoticeTone } from "../../components/ui/notice";
+import { Page } from "../../components/ui/page";
+import { ReloadButton } from "../../components/ui/reload-button";
+import { SegmentedControl } from "../../components/ui/segmented-control";
+import { type Translate, useI18n } from "../../i18n";
+import { SyncDirection } from "../../sync";
+import { ProfileRules } from "./-sync/profile-rules";
 import {
-	useAppCoreApiBaseUrl,
-	useAppCoreSelectedAuthSource,
-} from "@ethaxon/amagi-app-core/infra/settings";
-import { ArrowRight, Plus, RefreshCw, Save, Trash2 } from "@lucide/solid";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/solid-query";
-import { createFileRoute, Link, useNavigate } from "@tanstack/solid-router";
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
-import { z } from "zod";
+	LAST_MANUAL_PROFILE_MODE,
+	ProfileSettings,
+} from "./-sync/profile-settings";
+import { ProfileTargets } from "./-sync/profile-targets";
+import { ProjectionSimulator } from "./-sync/projection-simulator";
+import { RecentPreviews } from "./-sync/recent-previews";
+import { ScheduledSyncControls } from "./-sync/scheduled-sync-controls";
+import {
+	describeMode,
+	directionOptions,
+	intervalError,
+	modeLabels,
+	modeOrder,
+	parseInterval,
+} from "./-sync/sync-labels";
+import { SyncPanel } from "./-sync/sync-panel";
+
+const RECENT_PREVIEW_LIMIT = 15;
+
+const syncSearchSchema = type({
+	"profileId?": "string | undefined",
+});
 
 export const Route = createFileRoute("/_app/sync")({
-	validateSearch: z.object({
-		profileId: z.string().optional(),
-	}),
+	validateSearch: syncSearchSchema,
 	component: SyncRoute,
 });
 
 function SyncRoute() {
+	const { t } = useI18n();
 	const navigate = useNavigate({ from: "/sync" });
 	const queryClient = useQueryClient();
-	const client = useAppCoreDashboardClient();
-	const manualSyncClient = useOptionalAppCoreManualSyncClient();
-	const apiBaseUrl = useAppCoreApiBaseUrl();
-	const selectedAuthSource = useAppCoreSelectedAuthSource();
-	const search = Route.useSearch();
+	const {
+		apiClient: client,
+		localBookmarkSync: localBookmarkSyncClient,
+		scheduledSync: scheduledSyncClient,
+		apiBaseUrl,
+		selectedAuthSource,
+	} = useAppServices();
 
-	const [statusMessage, setStatusMessage] = createSignal<string | null>(null);
-	const [actionError, setActionError] = createSignal<string | null>(null);
-	const [createProfileName, setCreateProfileName] = createSignal(
-		"Default manual profile",
-	);
-	const [createProfileDirection, setCreateProfileDirection] = createSignal<
-		AppCoreCreateSyncProfileInput["defaultDirection"]
-	>(AppCoreDefaultDirection.Bidirectional);
-	const [profileDraft, setProfileDraft] = createSignal<SyncProfileDraft>(
-		defaultSyncProfileDraft(),
-	);
-	const [targetDraft, setTargetDraft] =
-		createSignal<AppCoreCreateSyncProfileTargetInput>({});
-	const [createRuleDraft, setCreateRuleDraft] = createSignal<SyncRuleDraft>({
-		ruleOrder: 100,
-		action: AppCoreRuleAction.Include,
-		matcherType: AppCoreRuleMatcherType.FolderPath,
-		matcherValue: "",
-	});
-	const [ruleDrafts, setRuleDrafts] = createSignal<
-		Record<string, SyncRuleDraft>
-	>({});
+	const search = Route.useSearch();
+	const [creatingProfile, setCreatingProfile] = createSignal(false);
 
 	const connectionOptions = createMemo(() => ({
 		apiBaseUrl: apiBaseUrl(),
 		selectedAuthSource: selectedAuthSource(),
 	}));
 	const profilesKey = createMemo(() =>
-		dashboardSyncProfilesQueryKey(connectionOptions()),
+		apiSyncProfilesQueryKey(connectionOptions()),
 	);
-	const manualSyncKey = createMemo(
+	const localBookmarkSyncKey = createMemo(
 		() =>
 			[
 				"app-core",
-				"manual-sync",
+				"local-bookmark-sync",
 				connectionOptions().apiBaseUrl,
 				connectionOptions().selectedAuthSource ?? "none",
 			] as const,
 	);
 
-	const manualSyncQuery = useQuery(() => ({
-		queryKey: manualSyncKey(),
-		queryFn: async () => {
-			if (!manualSyncClient) {
-				throw new Error("manual sync client is unavailable");
-			}
-			return manualSyncClient.readState();
-		},
-		enabled: manualSyncClient !== null,
+	const scheduledSyncKey = createMemo(
+		() =>
+			[
+				"app-core",
+				"scheduled-sync",
+				connectionOptions().apiBaseUrl,
+				connectionOptions().selectedAuthSource ?? "none",
+			] as const,
+	);
+
+	const savedSchedule = useQuery(() => ({
+		queryKey: scheduledSyncKey(),
+		enabled: scheduledSyncClient !== null,
+		staleTime: 0,
+		queryFn: () => scheduledSyncClient?.readStatus() ?? null,
 	}));
 
 	const profilesQuery = useQuery(() => {
@@ -99,7 +121,7 @@ function SyncRoute() {
 			queryKey: profilesKey(),
 			queryFn: async () => {
 				if (!activeClient) {
-					throw new Error("dashboard client is unavailable");
+					throw new Error("API client is unavailable");
 				}
 				return activeClient.listSyncProfiles();
 			},
@@ -107,8 +129,23 @@ function SyncRoute() {
 		};
 	});
 
-	const manualSyncData = createMemo(() =>
-		manualSyncQuery.isSuccess ? manualSyncQuery.data : undefined,
+	const previewsQuery = useQuery(() => {
+		const activeClient = client();
+		const filter = { limit: RECENT_PREVIEW_LIMIT };
+		return {
+			queryKey: apiSyncPreviewsQueryKey(connectionOptions(), filter),
+			queryFn: async () => {
+				if (!activeClient) {
+					throw new Error("API client is unavailable");
+				}
+				return activeClient.listSyncPreviews(filter);
+			},
+			enabled: activeClient !== null,
+		};
+	});
+
+	const previews = createMemo(() =>
+		previewsQuery.isSuccess ? (previewsQuery.data ?? []) : [],
 	);
 	const profiles = createMemo(() =>
 		profilesQuery.isSuccess ? (profilesQuery.data ?? []) : [],
@@ -123,44 +160,6 @@ function SyncRoute() {
 	const selectedProfile = createMemo(
 		() =>
 			profiles().find((profile) => profile.id === selectedProfileId()) ?? null,
-	);
-
-	createEffect(
-		() => ({
-			requested: search().profileId,
-			nextProfileId: selectedProfileId() ?? undefined,
-		}),
-		({ requested, nextProfileId }) => {
-			if (requested !== nextProfileId) {
-				void navigate({
-					replace: true,
-					search: (current) => ({
-						...current,
-						profileId: nextProfileId,
-					}),
-				});
-			}
-		},
-	);
-
-	createEffect(
-		() => selectedProfile(),
-		(profile) => {
-			setProfileDraft(syncProfileToDraft(profile));
-			setRuleDrafts(
-				Object.fromEntries(
-					(profile?.rules ?? []).map((rule) => [
-						rule.id,
-						{
-							ruleOrder: rule.ruleOrder,
-							action: rule.action,
-							matcherType: rule.matcherType,
-							matcherValue: rule.matcherValue,
-						},
-					]),
-				),
-			);
-		},
 	);
 
 	type SyncMutationInput =
@@ -193,7 +192,7 @@ function SyncRoute() {
 		mutationFn: async (input: SyncMutationInput) => {
 			const activeClient = client();
 			if (!activeClient) {
-				throw new Error("dashboard client is unavailable");
+				throw new Error("API client is unavailable");
 			}
 			switch (input.kind) {
 				case "create-profile":
@@ -252,944 +251,521 @@ function SyncRoute() {
 					};
 			}
 		},
-		onSuccess: async ({ kind, profile }) => {
-			queryClient.setQueryData<AppCoreSyncProfileDetailView[]>(
+		onSuccess: ({ kind, profile }) => {
+			queryClient.setQueryData<SyncProfileDetailView[]>(
 				profilesKey(),
 				(current = []) => upsertSyncProfile(current, profile),
 			);
-			setActionError(null);
-			setStatusMessage(buildMutationMessage(kind, profile));
-			if (kind === "create-profile") {
-				setCreateProfileName("Default manual profile");
-				await navigate({
-					replace: true,
-					search: (current) => ({
-						...current,
-						profileId: profile.id,
-					}),
-				});
-			}
-			if (kind === "create-target") {
-				setTargetDraft({});
-			}
-			if (kind === "create-rule") {
-				setCreateRuleDraft({
-					ruleOrder: nextCreateRuleOrder(profile),
-					action: AppCoreRuleAction.Include,
-					matcherType: AppCoreRuleMatcherType.FolderPath,
-					matcherValue: "",
-				});
-			}
+			toast.success(buildMutationMessage(kind, profile, t));
 		},
 		onError: (error) => {
-			setActionError(error instanceof Error ? error.message : String(error));
+			toast.error(t("common.theChangeWasNotSaved"), {
+				description:
+					apiErrorCode(error) === AppCoreLastOneErrorCode.EnabledManualProfile
+						? t(LAST_MANUAL_PROFILE_MODE)
+						: error instanceof Error
+							? error.message
+							: String(error),
+			});
 		},
 	}));
 
-	const manualSyncMutation = useMutation(() => ({
-		mutationFn: async (action: "preview" | "apply") => {
-			if (!manualSyncClient) {
-				throw new Error("manual sync client is unavailable");
+	const deleteProfileMutation = useMutation(() => ({
+		mutationFn: async (profileId: string) => {
+			const activeClient = client();
+			if (!activeClient) {
+				throw new Error("API client is unavailable");
 			}
-			return action === "preview"
-				? manualSyncClient.runPreview()
-				: manualSyncClient.runApply();
-		},
-		onSuccess: (state) => {
-			queryClient.setQueryData(manualSyncKey(), state);
-			setActionError(null);
-		},
-		onError: (error) => {
-			setActionError(error instanceof Error ? error.message : String(error));
+			return activeClient.deleteSyncProfile(profileId);
 		},
 	}));
+	const deleteProfile = async (profileId: string) => {
+		const name = profiles().find((profile) => profile.id === profileId)?.name;
+		await deleteProfileMutation.mutate(profileId);
+		await queryClient.cancelQueries({ queryKey: profilesKey() });
+		queryClient.setQueryData<SyncProfileDetailView[]>(
+			profilesKey(),
+			(current) => current?.filter((profile) => profile.id !== profileId),
+		);
+		toast.success(
+			name
+				? t("sync.deletedSyncProfileName", { name })
+				: t("sync.syncProfileDeleted"),
+		);
+		for (const queryKey of [
+			apiSpokesQueryKey(connectionOptions()),
+			apiAuditEventsQueryKey(connectionOptions()),
+		]) {
+			void queryClient.invalidateQueries({ queryKey });
+		}
+		await navigate({ replace: true, search: {} });
+	};
 
-	const isBusy = () =>
-		syncMutation.isPending ||
-		manualSyncMutation.isPending ||
-		profilesQuery.isFetching ||
-		manualSyncQuery.isFetching;
+	// Resolving items in a draft plan only updates the preview record before apply.
+	const refreshPlanPreviews = () => {
+		void queryClient.invalidateQueries({
+			queryKey: apiSyncPreviewsQueryKey(connectionOptions()),
+		});
+	};
+
+	// A merge plan is listed as soon as it is previewed, and applying it moves cursors.
+	const refreshSyncRecords = () => {
+		for (const queryKey of [
+			apiSyncPreviewsQueryKey(connectionOptions()),
+			apiConflictsQueryKey(connectionOptions()),
+			apiSpokesQueryKey(connectionOptions()),
+			apiAuditEventsQueryKey(connectionOptions()),
+			scheduledSyncKey(),
+		]) {
+			void queryClient.invalidateQueries({ queryKey });
+		}
+	};
+
+	const busy = () => syncMutation.isPending || deleteProfileMutation.isPending;
+	const succeeds = (mutation: Promise<unknown>) =>
+		mutation.then(
+			() => true,
+			() => false,
+		);
+	const selectProfile = (profileId: string) => {
+		void navigate({ replace: true, search: { profileId } });
+	};
 
 	return (
-		<div class="space-y-6">
-			<div class="space-y-2">
-				<p class="font-medium text-[0.72rem] tracking-[0.24em] text-primary uppercase">
-					Sync
-				</p>
-				<h1 class="font-heading font-semibold text-3xl tracking-tight">
-					Shared sync control center
-				</h1>
-				<p class="max-w-3xl text-base-content/70">
-					Sync profile policy now lives in app-core instead of a host-owned
-					page. Libraries stay separate, but profile CRUD, targets, and rules
-					are all route-driven from this shared shell.
-				</p>
-			</div>
-			<Show when={statusMessage()}>
-				{(message) => (
-					<div class="alert alert-info alert-soft text-sm">
-						<span>{message()}</span>
-					</div>
-				)}
-			</Show>
-			<Show when={actionError() || profilesQuery.error}>
-				<div class="alert alert-error alert-soft text-sm">
-					<span>
-						{actionError() ??
-							profilesQuery.error?.message ??
-							manualSyncQuery.error?.message ??
-							"The sync profile data client failed."}
-					</span>
-				</div>
-			</Show>
-			<Show when={manualSyncClient}>
-				<div class="card border border-base-300 bg-base-100 shadow-xs">
-					<div class="card-body gap-4">
-						<div class="flex flex-wrap items-start justify-between gap-3">
-							<div class="space-y-1">
-								<h2 class="card-title text-lg">Manual sync</h2>
-								<p class="text-base-content/70 text-xs">
-									Hosts with a native adapter can inject preview and apply
-									actions directly into this shared route.
-								</p>
-							</div>
-							<div class="flex flex-wrap gap-2">
-								<button
-									class="btn btn-outline btn-sm"
-									disabled={isBusy()}
-									onClick={() => {
-										setStatusMessage(null);
-										manualSyncMutation.mutate("preview");
-									}}
-									type="button"
-								>
-									Preview
-								</button>
-								<button
-									class="btn btn-primary btn-sm"
-									disabled={isBusy() || !manualSyncData()?.previewSummary}
-									onClick={() => {
-										setStatusMessage(null);
-										manualSyncMutation.mutate("apply");
-									}}
-									type="button"
-								>
-									Apply
-								</button>
-							</div>
-						</div>
-						<p class="rounded-box border border-base-300 bg-base-200/60 px-4 py-3 text-base-content/75 text-sm">
-							{manualSyncData()?.message ??
-								"Load the current manual sync state from the host adapter."}
-						</p>
-						<div class="stats stats-vertical w-full border border-base-300 bg-base-100 md:stats-horizontal">
-							<div class="stat">
-								<div class="stat-title text-xs uppercase">Status</div>
-								<div class="stat-value font-semibold text-base">
-									{manualSyncData()?.status ?? "idle"}
-								</div>
-							</div>
-							<div class="stat">
-								<div class="stat-title text-xs uppercase">Server to local</div>
-								<div class="stat-value font-semibold text-base">
-									{manualSyncData()?.previewSummary?.serverToLocal ?? 0}
-								</div>
-							</div>
-							<div class="stat">
-								<div class="stat-title text-xs uppercase">
-									Accepted local changes
-								</div>
-								<div class="stat-value font-semibold text-base">
-									{manualSyncData()?.previewSummary?.localToServerAccepted ?? 0}
-								</div>
-							</div>
-							<div class="stat">
-								<div class="stat-title text-xs uppercase">Conflicts</div>
-								<div class="stat-value font-semibold text-base">
-									{manualSyncData()?.previewSummary?.conflicts ?? 0}
-								</div>
-							</div>
-						</div>
-					</div>
-				</div>
-			</Show>
-			<div class="grid gap-6 xl:grid-cols-[18rem_minmax(0,1fr)]">
-				<div class="card border border-base-300 bg-base-100 shadow-xs">
-					<div class="card-body gap-4">
-						<div class="flex items-center justify-between gap-3">
-							<div class="space-y-1">
-								<h2 class="card-title text-lg">Profiles</h2>
-								<p class="text-base-content/70 text-xs">
-									Load, select, and create manual sync profiles.
-								</p>
-							</div>
-							<button
-								class="btn btn-outline btn-sm"
-								onClick={() => {
-									setStatusMessage(null);
-									setActionError(null);
-									void profilesQuery.refetch();
-								}}
-								type="button"
-							>
-								<RefreshCw class="size-4" />
-								Refresh
-							</button>
-						</div>
-						<div class="space-y-2">
-							<Show
-								fallback={
-									<p class="rounded-box border border-dashed border-base-300 px-4 py-3 text-base-content/70 text-sm">
-										No sync profile exists yet.
-									</p>
-								}
-								when={profiles().length > 0}
-							>
-								<For each={profiles()}>
-									{(profile) => (
-										<button
-											class={[
-												"btn h-auto w-full justify-start px-3 py-2 text-left font-normal",
-												profile.id === selectedProfileId()
-													? "btn-secondary"
-													: "btn-ghost",
-											]}
-											onClick={() => {
-												void navigate({
-													replace: true,
-													search: (current) => ({
-														...current,
-														profileId: profile.id,
-													}),
-												});
-											}}
-											type="button"
-										>
-											<span class="flex min-w-0 flex-1 flex-col">
-												<span class="truncate font-medium">{profile.name}</span>
-												<span class="text-xs opacity-70">
-													{profile.enabled ? "enabled" : "disabled"} ·{" "}
-													{profile.rules.length} rule(s)
-												</span>
-											</span>
-										</button>
-									)}
-								</For>
-							</Show>
-						</div>
-						<div class="divider my-0" />
-						<form
-							class="space-y-3"
-							onSubmit={(event) => {
-								event.preventDefault();
-								const name = createProfileName().trim();
-								if (!name) {
-									return;
-								}
-								setStatusMessage(null);
-								syncMutation.mutate({
-									kind: "create-profile",
-									input: {
-										name,
-										mode: AppCoreSyncProfileMode.Manual,
-										defaultDirection: createProfileDirection(),
-										conflictPolicy: AppCoreConflictPolicy.Manual,
-									},
-								});
-							}}
+		<Page
+			actions={
+				<>
+					<ReloadButton
+						busy={profilesQuery.isFetching || previewsQuery.isFetching}
+						onReload={() => {
+							void profilesQuery.refetch();
+							void previewsQuery.refetch();
+						}}
+					/>
+					<button
+						aria-label={t("sync.newProfile")}
+						class="btn btn-sm"
+						onClick={() => setCreatingProfile(true)}
+						title={t("sync.newProfile")}
+						type="button"
+					>
+						<Plus aria-hidden="true" class="size-4" />
+						<span class="hidden @min-[40rem]/page:inline">
+							{t("sync.newProfile")}
+						</span>
+					</button>
+				</>
+			}
+			context={
+				<Show when={profiles().length > 0}>
+					<div class="w-full @min-[40rem]/page:hidden">
+						<label class="sr-only" for="sync-profile-switcher">
+							{t("sync.profile")}
+						</label>
+						<select
+							class="select select-sm w-full"
+							id="sync-profile-switcher"
+							onChange={(event) => selectProfile(event.currentTarget.value)}
+							value={selectedProfileId() ?? ""}
 						>
-							<fieldset class="fieldset gap-3">
-								<div class="space-y-1">
-									<label
-										class="label font-medium text-xs"
-										for="sync-create-profile-name"
-									>
-										New profile
-									</label>
-									<input
-										class="input input-bordered w-full"
-										id="sync-create-profile-name"
-										onChange={(event) =>
-											setCreateProfileName(event.currentTarget.value)
-										}
-										onInput={(event) =>
-											setCreateProfileName(event.currentTarget.value)
-										}
-										type="text"
-										value={createProfileName()}
-									/>
-								</div>
-								<div class="space-y-1">
-									<label
-										class="label font-medium text-xs"
-										for="sync-create-profile-direction"
-									>
-										Default direction
-									</label>
-									<select
-										class="select select-bordered w-full"
-										id="sync-create-profile-direction"
-										onChange={(event) =>
-											setCreateProfileDirection(
-												event.currentTarget
-													.value as AppCoreCreateSyncProfileInput["defaultDirection"],
-											)
-										}
-										value={createProfileDirection()}
-									>
-										<For each={Object.values(AppCoreDefaultDirection)}>
-											{(value) => <option value={value}>{value}</option>}
-										</For>
-									</select>
-								</div>
-							</fieldset>
-							<button
-								class="btn btn-primary btn-sm"
-								disabled={isBusy() || createProfileName().trim().length === 0}
-								type="submit"
-							>
-								<Plus class="size-4" />
-								Create profile
-							</button>
-						</form>
-					</div>
-				</div>
-				<div class="space-y-6">
-					<div class="card border border-base-300 bg-base-100 shadow-xs">
-						<div class="card-body gap-4">
-							<div class="space-y-1">
-								<h2 class="card-title text-lg">Profile settings</h2>
-								<p class="text-base-content/70 text-xs">
-									Update the selected profile, then manage its targets and rules
-									below.
-								</p>
-							</div>
-							<Show
-								fallback={
-									<p class="rounded-box border border-dashed border-base-300 px-4 py-3 text-base-content/70 text-sm">
-										Create or select a profile to edit it.
-									</p>
-								}
-								when={selectedProfile()}
-							>
+							<For each={profiles()} keyed={(profile) => profile.id}>
 								{(profile) => (
-									<form
-										class="space-y-4"
-										onSubmit={(event) => {
-											event.preventDefault();
-											setStatusMessage(null);
-											const draft = profileDraft();
-											syncMutation.mutate({
-												kind: "update-profile",
-												profileId: profile().id,
-												input: {
-													name: draft.name.trim() || profile().name,
-													enabled: draft.enabled,
-													defaultDirection: draft.defaultDirection,
-													conflictPolicy: draft.conflictPolicy,
-												},
+									<option value={profile().id}>{profile().name}</option>
+								)}
+							</For>
+						</select>
+					</div>
+				</Show>
+			}
+			hideTitleWhenNarrow={profiles().length > 0}
+			layout="fill"
+			title={t("common.sync")}
+		>
+			<div class="h-full overflow-y-auto overscroll-contain">
+				<Show when={localBookmarkSyncClient}>
+					{(syncClient) => (
+						<SyncPanel
+							busy={busy()}
+							client={syncClient()}
+							savedPreset={
+								savedSchedule.isSuccess ? savedSchedule.data?.preset : undefined
+							}
+							onSavePreset={
+								scheduledSyncClient
+									? async (preset) => {
+											const schedule = await scheduledSyncClient.readStatus();
+											const next = await scheduledSyncClient.updateSchedule({
+												enabled: schedule.enabled,
+												intervalMinutes: schedule.intervalMinutes,
+												preset,
+												autoApply: false,
 											});
-										}}
-									>
-										<fieldset class="fieldset gap-4">
-											<div class="space-y-1">
-												<label
-													class="label font-medium text-xs"
-													for="sync-profile-name"
-												>
-													Name
-												</label>
-												<input
-													class="input input-bordered w-full"
-													id="sync-profile-name"
-													onChange={(event) =>
-														setProfileDraft((current) => ({
-															...current,
-															name: event.currentTarget.value,
-														}))
-													}
-													onInput={(event) =>
-														setProfileDraft((current) => ({
-															...current,
-															name: event.currentTarget.value,
-														}))
-													}
-													type="text"
-													value={profileDraft().name}
-												/>
-											</div>
-											<div class="grid gap-4 md:grid-cols-3">
-												<div class="space-y-1">
-													<label
-														class="label font-medium text-xs"
-														for="sync-profile-enabled"
-													>
-														Enabled
-													</label>
-													<select
-														class="select select-bordered w-full"
-														id="sync-profile-enabled"
-														onChange={(event) =>
-															setProfileDraft((current) => ({
-																...current,
-																enabled:
-																	event.currentTarget.value === "enabled",
-															}))
-														}
-														value={
-															profileDraft().enabled ? "enabled" : "disabled"
-														}
-													>
-														<option value="enabled">enabled</option>
-														<option value="disabled">disabled</option>
-													</select>
-												</div>
-												<div class="space-y-1">
-													<label
-														class="label font-medium text-xs"
-														for="sync-profile-direction"
-													>
-														Default direction
-													</label>
-													<select
-														class="select select-bordered w-full"
-														id="sync-profile-direction"
-														onChange={(event) =>
-															setProfileDraft((current) => ({
-																...current,
-																defaultDirection: event.currentTarget
-																	.value as SyncProfileDraft["defaultDirection"],
-															}))
-														}
-														value={profileDraft().defaultDirection}
-													>
-														<For each={Object.values(AppCoreDefaultDirection)}>
-															{(value) => (
-																<option value={value}>{value}</option>
-															)}
-														</For>
-													</select>
-												</div>
-												<div class="space-y-1">
-													<label
-														class="label font-medium text-xs"
-														for="sync-profile-conflict-policy"
-													>
-														Conflict policy
-													</label>
-													<select
-														class="select select-bordered w-full"
-														id="sync-profile-conflict-policy"
-														onChange={(event) =>
-															setProfileDraft((current) => ({
-																...current,
-																conflictPolicy: event.currentTarget
-																	.value as SyncProfileDraft["conflictPolicy"],
-															}))
-														}
-														value={profileDraft().conflictPolicy}
-													>
-														<For each={Object.values(AppCoreConflictPolicy)}>
-															{(value) => (
-																<option value={value}>{value}</option>
-															)}
-														</For>
-													</select>
-												</div>
-											</div>
-										</fieldset>
-										<button
-											class="btn btn-primary btn-sm"
-											disabled={isBusy()}
-											type="submit"
-										>
-											<Save class="size-4" />
-											Save profile
-										</button>
-									</form>
-								)}
-							</Show>
-						</div>
-					</div>
-					<div class="card border border-base-300 bg-base-100 shadow-xs">
-						<div class="card-body gap-4">
-							<div class="space-y-1">
-								<h2 class="card-title text-lg">Targets</h2>
-								<p class="text-base-content/70 text-xs">
-									Add a target selector to scope where this profile applies.
-								</p>
-							</div>
-							<Show
-								fallback={
-									<p class="rounded-box border border-dashed border-base-300 px-4 py-3 text-base-content/70 text-sm">
-										Select a profile before editing targets.
-									</p>
-								}
-								when={selectedProfile()}
-							>
-								{(profile) => (
-									<>
-										<div class="space-y-2">
-											<Show
-												fallback={
-													<p class="rounded-box border border-dashed border-base-300 px-4 py-3 text-base-content/70 text-sm">
-														No target is attached to this profile yet.
-													</p>
-												}
-												when={profile().targets.length > 0}
-											>
-												<For each={profile().targets}>
-													{(target) => (
-														<div class="flex flex-wrap items-center justify-between gap-3 rounded-box border border-base-300 px-4 py-3">
-															<div class="min-w-0 flex-1 space-y-1 text-sm">
-																<p class="font-medium">
-																	{target.platform ?? "any platform"}
-																</p>
-																<p class="text-base-content/70">
-																	{[
-																		target.deviceType,
-																		target.deviceId,
-																		target.browserFamily,
-																		target.browserClientId,
-																	]
-																		.filter(Boolean)
-																		.join(" · ") ||
-																		"Applies broadly until narrowed."}
-																</p>
-															</div>
-															<button
-																class="btn btn-outline btn-sm"
-																disabled={isBusy()}
-																onClick={() => {
-																	setStatusMessage(null);
-																	syncMutation.mutate({
-																		kind: "delete-target",
-																		profileId: profile().id,
-																		targetId: target.id,
-																	});
-																}}
-																type="button"
-															>
-																<Trash2 class="size-4" />
-																Delete
-															</button>
-														</div>
-													)}
-												</For>
-											</Show>
-										</div>
-										<div class="divider my-0" />
-										<form
-											class="grid gap-4 md:grid-cols-2"
-											onSubmit={(event) => {
-												event.preventDefault();
-												setStatusMessage(null);
-												syncMutation.mutate({
-													kind: "create-target",
-													profileId: profile().id,
-													input: normalizeTargetDraft(targetDraft()),
-												});
-											}}
-										>
-											<TargetField
-												id="sync-target-platform"
-												label="Platform"
-												onChange={(value) =>
-													setTargetDraft((current) => ({
-														...current,
-														platform: value,
-													}))
-												}
-												value={targetDraft().platform ?? ""}
-											/>
-											<TargetField
-												id="sync-target-device-type"
-												label="Device type"
-												onChange={(value) =>
-													setTargetDraft((current) => ({
-														...current,
-														deviceType: value,
-													}))
-												}
-												value={targetDraft().deviceType ?? ""}
-											/>
-											<TargetField
-												id="sync-target-device-id"
-												label="Device ID"
-												onChange={(value) =>
-													setTargetDraft((current) => ({
-														...current,
-														deviceId: value,
-													}))
-												}
-												value={targetDraft().deviceId ?? ""}
-											/>
-											<TargetField
-												id="sync-target-browser-family"
-												label="Browser family"
-												onChange={(value) =>
-													setTargetDraft((current) => ({
-														...current,
-														browserFamily: value,
-													}))
-												}
-												value={targetDraft().browserFamily ?? ""}
-											/>
-											<div class="md:col-span-2">
-												<TargetField
-													id="sync-target-browser-client-id"
-													label="Browser client ID"
-													onChange={(value) =>
-														setTargetDraft((current) => ({
-															...current,
-															browserClientId: value,
-														}))
-													}
-													value={targetDraft().browserClientId ?? ""}
-												/>
-											</div>
-											<div class="md:col-span-2">
-												<button
-													class="btn btn-primary btn-sm"
-													disabled={isBusy()}
-													type="submit"
-												>
-													<Plus class="size-4" />
-													Add target
-												</button>
-											</div>
-										</form>
-									</>
-								)}
-							</Show>
-						</div>
-					</div>
-					<div class="card border border-base-300 bg-base-100 shadow-xs">
-						<div class="card-body gap-4">
-							<div class="space-y-1">
-								<h2 class="card-title text-lg">Rules</h2>
-								<p class="text-base-content/70 text-xs">
-									Define include, exclude, and readonly policy in explicit
-									order.
-								</p>
-							</div>
-							<Show
-								fallback={
-									<p class="rounded-box border border-dashed border-base-300 px-4 py-3 text-base-content/70 text-sm">
-										Select a profile before editing rules.
-									</p>
-								}
-								when={selectedProfile()}
-							>
-								{(profile) => (
-									<>
-										<div class="space-y-3">
-											<Show
-												fallback={
-													<p class="rounded-box border border-dashed border-base-300 px-4 py-3 text-base-content/70 text-sm">
-														No rule exists yet. Add one below.
-													</p>
-												}
-												when={profile().rules.length > 0}
-											>
-												<For each={profile().rules}>
-													{(rule) => {
-														const draft = createMemo(
-															() =>
-																ruleDrafts()[rule.id] ?? syncRuleToDraft(rule),
-														);
-														return (
-															<div class="space-y-3 rounded-box border border-base-300 p-4">
-																<div class="grid gap-4 md:grid-cols-4">
-																	<RuleOrderField
-																		onChange={(value) =>
-																			setRuleDrafts((current) => ({
-																				...current,
-																				[rule.id]: {
-																					...draft(),
-																					ruleOrder: value,
-																				},
-																			}))
-																		}
-																		value={draft().ruleOrder}
-																	/>
-																	<RuleActionField
-																		onChange={(value) =>
-																			setRuleDrafts((current) => ({
-																				...current,
-																				[rule.id]: {
-																					...draft(),
-																					action: value,
-																				},
-																			}))
-																		}
-																		value={draft().action}
-																	/>
-																	<RuleMatcherField
-																		onChange={(value) =>
-																			setRuleDrafts((current) => ({
-																				...current,
-																				[rule.id]: {
-																					...draft(),
-																					matcherType: value,
-																				},
-																			}))
-																		}
-																		value={draft().matcherType}
-																	/>
-																	<div class="space-y-1">
-																		<label
-																			class="label font-medium text-xs"
-																			for={`sync-rule-value-${rule.id}`}
-																		>
-																			Matcher value
-																		</label>
-																		<input
-																			class="input input-bordered w-full"
-																			id={`sync-rule-value-${rule.id}`}
-																			onChange={(event) =>
-																				setRuleDrafts((current) => ({
-																					...current,
-																					[rule.id]: {
-																						...draft(),
-																						matcherValue:
-																							event.currentTarget.value,
-																					},
-																				}))
-																			}
-																			onInput={(event) =>
-																				setRuleDrafts((current) => ({
-																					...current,
-																					[rule.id]: {
-																						...draft(),
-																						matcherValue:
-																							event.currentTarget.value,
-																					},
-																				}))
-																			}
-																			type="text"
-																			value={draft().matcherValue}
-																		/>
-																	</div>
-																</div>
-																<div class="flex flex-wrap gap-3">
-																	<button
-																		class="btn btn-primary btn-sm"
-																		disabled={isBusy()}
-																		onClick={() => {
-																			setStatusMessage(null);
-																			const currentDraft = draft();
-																			syncMutation.mutate({
-																				kind: "update-rule",
-																				profileId: profile().id,
-																				ruleId: rule.id,
-																				input: {
-																					ruleOrder: currentDraft.ruleOrder,
-																					action: currentDraft.action,
-																					matcherType: currentDraft.matcherType,
-																					matcherValue:
-																						currentDraft.matcherValue,
-																					options: rule.options,
-																				},
-																			});
-																		}}
-																		type="button"
-																	>
-																		<Save class="size-4" />
-																		Save rule
-																	</button>
-																	<button
-																		class="btn btn-outline btn-sm"
-																		disabled={isBusy()}
-																		onClick={() => {
-																			setStatusMessage(null);
-																			syncMutation.mutate({
-																				kind: "delete-rule",
-																				profileId: profile().id,
-																				ruleId: rule.id,
-																			});
-																		}}
-																		type="button"
-																	>
-																		<Trash2 class="size-4" />
-																		Delete rule
-																	</button>
-																</div>
-															</div>
-														);
-													}}
-												</For>
-											</Show>
-										</div>
-										<div class="divider my-0" />
-										<form
-											class="space-y-4"
-											onSubmit={(event) => {
-												event.preventDefault();
-												const draft = createRuleDraft();
-												if (draft.matcherValue.trim().length === 0) {
-													return;
-												}
-												setStatusMessage(null);
-												syncMutation.mutate({
-													kind: "create-rule",
-													profileId: profile().id,
-													input: {
-														ruleOrder: draft.ruleOrder,
-														action: draft.action,
-														matcherType: draft.matcherType,
-														matcherValue: draft.matcherValue.trim(),
-														options: {},
-													},
-												});
-											}}
-										>
-											<div class="grid gap-4 md:grid-cols-4">
-												<RuleOrderField
-													onChange={(value) =>
-														setCreateRuleDraft((current) => ({
-															...current,
-															ruleOrder: value,
-														}))
-													}
-													value={createRuleDraft().ruleOrder}
-												/>
-												<RuleActionField
-													onChange={(value) =>
-														setCreateRuleDraft((current) => ({
-															...current,
-															action: value,
-														}))
-													}
-													value={createRuleDraft().action}
-												/>
-												<RuleMatcherField
-													onChange={(value) =>
-														setCreateRuleDraft((current) => ({
-															...current,
-															matcherType: value,
-														}))
-													}
-													value={createRuleDraft().matcherType}
-												/>
-												<div class="space-y-1">
-													<label
-														class="label font-medium text-xs"
-														for="sync-create-rule-value"
-													>
-														Matcher value
-													</label>
-													<input
-														class="input input-bordered w-full"
-														id="sync-create-rule-value"
-														onChange={(event) =>
-															setCreateRuleDraft((current) => ({
-																...current,
-																matcherValue: event.currentTarget.value,
-															}))
-														}
-														onInput={(event) =>
-															setCreateRuleDraft((current) => ({
-																...current,
-																matcherValue: event.currentTarget.value,
-															}))
-														}
-														type="text"
-														value={createRuleDraft().matcherValue}
-													/>
-												</div>
-											</div>
+											queryClient.setQueryData(scheduledSyncKey(), next);
+										}
+									: undefined
+							}
+							onPlanUpdated={refreshPlanPreviews}
+							onRecorded={refreshSyncRecords}
+							queryKey={localBookmarkSyncKey()}
+						/>
+					)}
+				</Show>
+				<Show when={scheduledSyncClient}>
+					{(scanClient) => (
+						<ScheduledSyncControls
+							client={scanClient()}
+							status={savedSchedule.isSuccess ? savedSchedule.data : null}
+							error={savedSchedule.error}
+							queryKey={scheduledSyncKey()}
+						/>
+					)}
+				</Show>
+				<div class="mb-4">
+					<Switch>
+						<Match when={profilesQuery.error}>
+							{(error) => (
+								<div class="px-4 @min-[40rem]/page:px-6">
+									<Notice
+										actions={
 											<button
-												class="btn btn-primary btn-sm"
-												disabled={
-													isBusy() ||
-													createRuleDraft().matcherValue.trim().length === 0
-												}
-												type="submit"
+												class="btn btn-sm"
+												onClick={() => void profilesQuery.refetch()}
+												type="button"
 											>
-												<Plus class="size-4" />
-												Add rule
+												{t("common.retry")}
 											</button>
-										</form>
-									</>
-								)}
-							</Show>
-						</div>
-					</div>
-					<div class="card border border-base-300 bg-base-100/80 shadow-xs">
-						<div class="card-body gap-4">
-							<div class="space-y-1">
-								<h2 class="card-title text-lg">Library prerequisite</h2>
-								<p class="text-base-content/70 text-xs">
-									Manual sync still depends on a normal library existing in the
-									cloud.
-								</p>
-							</div>
-							<div class="card-actions">
-								<Link class="btn btn-outline btn-sm" to="/libraries">
-									Open libraries
-									<ArrowRight class="size-4" />
-								</Link>
-							</div>
-						</div>
-					</div>
+										}
+										title={t("sync.syncProfilesCouldNotLoaded")}
+										tone={NoticeTone.Error}
+									>
+										{error().message}
+									</Notice>
+								</div>
+							)}
+						</Match>
+						<Match when={profilesQuery.isLoading}>
+							<p class="muted px-4 @min-[40rem]/page:px-6" role="status">
+								{t("sync.loadingProfiles")}
+							</p>
+						</Match>
+						<Match when={profiles().length === 0}>
+							<EmptyState
+								actions={
+									<button
+										class="btn btn-primary"
+										onClick={() => setCreatingProfile(true)}
+										type="button"
+									>
+										{t("sync.createAProfile")}
+									</button>
+								}
+								icon={<ArrowRightLeft />}
+								title={t("sync.noSyncProfilesYet")}
+							>
+								{t("sync.profileSaysWhichPartsLibraries")}
+							</EmptyState>
+						</Match>
+						<Match when={selectedProfile()}>
+							{(profile) => (
+								<div class="flex">
+									<nav
+										aria-label={t("sync.profiles")}
+										class="side-pane sticky top-0 max-h-full self-start"
+									>
+										<ul>
+											<For each={profiles()} keyed={(entry) => entry.id}>
+												{(entry) => (
+													<li>
+														<button
+															aria-current={
+																entry().id === selectedProfileId()
+																	? "true"
+																	: undefined
+															}
+															class="row w-full gap-2 px-3 text-left"
+															data-selected={
+																entry().id === selectedProfileId()
+																	? "true"
+																	: undefined
+															}
+															onClick={() => selectProfile(entry().id)}
+															type="button"
+														>
+															<span class="min-w-0 flex-1 truncate">
+																{entry().name}
+															</span>
+															<Show
+																when={
+																	entry().mode === SyncProfileMode.Scheduled
+																}
+															>
+																<span class="muted flex-none text-xs">
+																	{t("sync.minutesMin", {
+																		minutes:
+																			entry().scheduleIntervalMinutes ??
+																			ScheduleIntervalMinutes.Default,
+																	})}
+																</span>
+															</Show>
+															<Show when={!entry().enabled}>
+																<span class="muted flex-none text-xs">
+																	{t("common.off")}
+																</span>
+															</Show>
+														</button>
+													</li>
+												)}
+											</For>
+										</ul>
+									</nav>
+									<div class="@container/profile min-w-0 flex-1">
+										<div class="max-w-4xl space-y-4 px-4 @min-[40rem]/page:pr-6 @min-[40rem]/page:pl-1">
+											<ProfileSection
+												description={describeMode(profile(), t)}
+												title={t("sync.profile")}
+											>
+												<ProfileSettings
+													busy={busy()}
+													lastEnabledManual={
+														isEnabledManual(profile()) &&
+														profiles().filter(isEnabledManual).length === 1
+													}
+													onDelete={deleteProfile}
+													onSave={(input) =>
+														syncMutation.mutate({
+															kind: "update-profile",
+															profileId: profile().id,
+															input,
+														})
+													}
+													profile={profile()}
+												/>
+											</ProfileSection>
+											<ProfileSection
+												description={t("sync.checkedOrderLowestFirstLast")}
+												title={t("sync.rules")}
+											>
+												<ProfileRules
+													busy={busy()}
+													onAdd={(input) =>
+														succeeds(
+															syncMutation.mutate({
+																kind: "create-rule",
+																profileId: profile().id,
+																input,
+															}),
+														)
+													}
+													onDelete={(ruleId) =>
+														syncMutation.mutate({
+															kind: "delete-rule",
+															profileId: profile().id,
+															ruleId,
+														})
+													}
+													onSave={(ruleId, input) =>
+														syncMutation.mutate({
+															kind: "update-rule",
+															profileId: profile().id,
+															ruleId,
+															input,
+														})
+													}
+													profile={profile()}
+												/>
+											</ProfileSection>
+											<ProfileSection
+												description={t("sync.profileTargetHint")}
+												title={t("sync.targets")}
+											>
+												<ProfileTargets
+													busy={busy()}
+													onAdd={(input) =>
+														succeeds(
+															syncMutation.mutate({
+																kind: "create-target",
+																profileId: profile().id,
+																input,
+															}),
+														)
+													}
+													onRemove={(targetId) =>
+														syncMutation.mutate({
+															kind: "delete-target",
+															profileId: profile().id,
+															targetId,
+														})
+													}
+													profile={profile()}
+												/>
+											</ProfileSection>
+											<ProfileSection
+												description={t("sync.showsWhereEveryItemLibrary")}
+												title={t("sync.simulateProjection")}
+											>
+												<ProjectionSimulator profile={profile()} />
+											</ProfileSection>
+										</div>
+									</div>
+								</div>
+							)}
+						</Match>
+					</Switch>
 				</div>
+				<RecentPreviews
+					error={previewsQuery.error?.message ?? null}
+					loading={previewsQuery.isLoading}
+					onRetry={() => void previewsQuery.refetch()}
+					previews={previews()}
+				/>
 			</div>
-		</div>
+			<Dialog
+				onClose={() => setCreatingProfile(false)}
+				open={creatingProfile()}
+				title={t("sync.newProfile")}
+			>
+				<CreateProfileForm
+					busy={busy()}
+					onCreate={(input) => {
+						// Outside the mutation's transaction, which holds its writes until
+						// every refetch it triggers has landed.
+						syncMutation.mutate({ kind: "create-profile", input }).then(
+							({ profile }) => {
+								setCreatingProfile(false);
+								selectProfile(profile.id);
+							},
+							() => undefined,
+						);
+					}}
+				/>
+			</Dialog>
+		</Page>
 	);
 }
 
-interface SyncProfileDraft {
-	name: string;
-	enabled: boolean;
-	defaultDirection: AppCoreSyncProfileDetailView["defaultDirection"];
-	conflictPolicy: AppCoreSyncProfileDetailView["conflictPolicy"];
+function isEnabledManual(profile: SyncProfileDetailView): boolean {
+	return profile.enabled && profile.mode === SyncProfileMode.Manual;
 }
 
-interface SyncRuleDraft {
-	ruleOrder: number;
-	action: AppCoreCreateSyncProfileRuleInput["action"];
-	matcherType: AppCoreCreateSyncProfileRuleInput["matcherType"];
-	matcherValue: string;
+function ProfileSection(props: {
+	title: string;
+	description?: string;
+	children?: JSX.Element;
+}) {
+	return (
+		<section class="surface p-4 @min-[40rem]/page:p-5">
+			<h2 class="section-title">{props.title}</h2>
+			<Show when={props.description}>
+				<p class="muted text-[0.8125rem]">{props.description}</p>
+			</Show>
+			<div class="mt-4">{props.children}</div>
+		</section>
+	);
 }
 
-function defaultSyncProfileDraft(): SyncProfileDraft {
-	return {
-		name: "",
-		enabled: true,
-		defaultDirection: AppCoreDefaultDirection.Bidirectional,
-		conflictPolicy: AppCoreConflictPolicy.Manual,
-	};
-}
+function CreateProfileForm(props: {
+	busy: boolean;
+	onCreate: (input: AppCoreCreateSyncProfileInput) => void;
+}) {
+	const { t } = useI18n();
+	const [name, setName] = createSignal("");
+	const [direction, setDirection] = createSignal<SyncDirection>(
+		SyncDirection.Bidirectional,
+	);
+	const [mode, setMode] = createSignal<SyncProfileMode>(SyncProfileMode.Manual);
+	const [interval, setInterval] = createSignal(
+		String(ScheduleIntervalMinutes.Default),
+	);
+	const scheduled = () => mode() === SyncProfileMode.Scheduled;
+	const intervalInvalid = createMemo(
+		() => scheduled() && parseInterval(interval()) === null,
+	);
 
-function syncProfileToDraft(
-	profile: AppCoreSyncProfileDetailView | null,
-): SyncProfileDraft {
-	if (!profile) {
-		return defaultSyncProfileDraft();
-	}
-	return {
-		name: profile.name,
-		enabled: profile.enabled,
-		defaultDirection: profile.defaultDirection,
-		conflictPolicy: profile.conflictPolicy,
-	};
-}
-
-function syncRuleToDraft(
-	rule: AppCoreSyncProfileDetailView["rules"][number],
-): SyncRuleDraft {
-	return {
-		ruleOrder: rule.ruleOrder,
-		action: rule.action,
-		matcherType: rule.matcherType,
-		matcherValue: rule.matcherValue,
-	};
+	return (
+		<form
+			class="space-y-4"
+			onSubmit={(event) => {
+				event.preventDefault();
+				const trimmed = name().trim();
+				if (trimmed && !intervalInvalid()) {
+					props.onCreate({
+						name: trimmed,
+						mode: mode(),
+						...(scheduled()
+							? { scheduleIntervalMinutes: parseInterval(interval()) }
+							: {}),
+						defaultDirection: direction(),
+						conflictPolicy: SyncConflictPolicy.Manual,
+					});
+				}
+			}}
+		>
+			<Field for="sync-create-profile-name" label={t("sync.name")}>
+				<input
+					autocomplete="off"
+					autofocus
+					class="input w-full"
+					id="sync-create-profile-name"
+					onInput={(event) => setName(event.currentTarget.value)}
+					type="text"
+					value={name()}
+				/>
+			</Field>
+			<SegmentedControl
+				legend={t("sync.mode")}
+				name="sync-create-profile-mode"
+				onChange={setMode}
+				options={modeOrder.map((value) => ({
+					value,
+					label: t(modeLabels[value]),
+				}))}
+				showLegend
+				value={mode()}
+			/>
+			<Show when={scheduled()}>
+				<Field
+					error={intervalInvalid() ? intervalError(t) : null}
+					for="sync-create-profile-interval"
+					hint={t("sync.profileScheduleHint")}
+					label={t("sync.scheduleIntervalMinutes")}
+				>
+					<input
+						aria-invalid={intervalInvalid() ? "true" : undefined}
+						class="input w-32 tabular-nums"
+						id="sync-create-profile-interval"
+						max={ScheduleIntervalMinutes.Max}
+						min={ScheduleIntervalMinutes.Min}
+						onInput={(event) => setInterval(event.currentTarget.value)}
+						type="number"
+						value={interval()}
+					/>
+				</Field>
+			</Show>
+			<SegmentedControl
+				legend={t("sync.defaultDirection")}
+				name="sync-create-profile-direction"
+				onChange={setDirection}
+				options={directionOptions.map((option) => ({
+					...option,
+					label: t(option.label),
+				}))}
+				showLegend
+				value={direction()}
+			/>
+			<button
+				class="btn btn-primary btn-sm"
+				disabled={props.busy || name().trim() === "" || intervalInvalid()}
+				type="submit"
+			>
+				{t("sync.createProfile")}
+			</button>
+		</form>
+	);
 }
 
 function upsertSyncProfile(
-	current: AppCoreSyncProfileDetailView[],
-	nextProfile: AppCoreSyncProfileDetailView,
+	current: SyncProfileDetailView[],
+	nextProfile: SyncProfileDetailView,
 ) {
 	const byId = new Map(current.map((profile) => [profile.id, profile]));
 	byId.set(nextProfile.id, nextProfile);
@@ -1207,132 +783,23 @@ function buildMutationMessage(
 		| "create-rule"
 		| "update-rule"
 		| "delete-rule",
-	profile: AppCoreSyncProfileDetailView,
+	profile: SyncProfileDetailView,
+	t: Translate,
 ) {
 	switch (kind) {
 		case "create-profile":
-			return `Created sync profile ${profile.name}.`;
+			return t("sync.createdSyncProfileName", { name: profile.name });
 		case "update-profile":
-			return `Updated sync profile ${profile.name}.`;
+			return t("sync.updatedSyncProfileName", { name: profile.name });
 		case "create-target":
-			return `Updated target selectors for ${profile.name}.`;
+			return t("sync.updatedTargetSelectorsForName", { name: profile.name });
 		case "delete-target":
-			return `Removed a target from ${profile.name}.`;
+			return t("sync.removedATargetFromName", { name: profile.name });
 		case "create-rule":
-			return `Added a rule to ${profile.name}.`;
+			return t("sync.addedARuleToName", { name: profile.name });
 		case "update-rule":
-			return `Updated a rule on ${profile.name}.`;
+			return t("sync.updatedARuleOnName", { name: profile.name });
 		case "delete-rule":
-			return `Deleted a rule from ${profile.name}.`;
+			return t("sync.deletedARuleFromName", { name: profile.name });
 	}
-}
-
-function nextCreateRuleOrder(profile: AppCoreSyncProfileDetailView) {
-	return Math.max(100, ...profile.rules.map((rule) => rule.ruleOrder + 100));
-}
-
-function normalizeTargetDraft(draft: AppCoreCreateSyncProfileTargetInput) {
-	return {
-		platform: normalizeOptionalText(draft.platform),
-		deviceType: normalizeOptionalText(draft.deviceType),
-		deviceId: normalizeOptionalText(draft.deviceId),
-		browserFamily: normalizeOptionalText(draft.browserFamily),
-		browserClientId: normalizeOptionalText(draft.browserClientId),
-	};
-}
-
-function normalizeOptionalText(value: string | undefined) {
-	const trimmed = value?.trim();
-	return trimmed ? trimmed : undefined;
-}
-
-function TargetField(props: {
-	id: string;
-	label: string;
-	value: string;
-	onChange: (value: string) => void;
-}) {
-	return (
-		<div class="space-y-1">
-			<label class="label font-medium text-xs" for={props.id}>
-				{props.label}
-			</label>
-			<input
-				class="input input-bordered w-full"
-				id={props.id}
-				onChange={(event) => props.onChange(event.currentTarget.value)}
-				onInput={(event) => props.onChange(event.currentTarget.value)}
-				type="text"
-				value={props.value}
-			/>
-		</div>
-	);
-}
-
-function RuleOrderField(props: {
-	value: number;
-	onChange: (value: number) => void;
-}) {
-	return (
-		<div class="space-y-1">
-			<span class="label font-medium text-xs">Rule order</span>
-			<input
-				class="input input-bordered w-full"
-				onChange={(event) =>
-					props.onChange(Number(event.currentTarget.value) || 0)
-				}
-				onInput={(event) =>
-					props.onChange(Number(event.currentTarget.value) || 0)
-				}
-				type="number"
-				value={String(props.value)}
-			/>
-		</div>
-	);
-}
-
-function RuleActionField(props: {
-	value: SyncRuleDraft["action"];
-	onChange: (value: SyncRuleDraft["action"]) => void;
-}) {
-	return (
-		<div class="space-y-1">
-			<span class="label font-medium text-xs">Action</span>
-			<select
-				class="select select-bordered w-full"
-				onChange={(event) =>
-					props.onChange(event.currentTarget.value as SyncRuleDraft["action"])
-				}
-				value={props.value}
-			>
-				<For each={Object.values(AppCoreRuleAction)}>
-					{(value) => <option value={value}>{value}</option>}
-				</For>
-			</select>
-		</div>
-	);
-}
-
-function RuleMatcherField(props: {
-	value: SyncRuleDraft["matcherType"];
-	onChange: (value: SyncRuleDraft["matcherType"]) => void;
-}) {
-	return (
-		<div class="space-y-1">
-			<span class="label font-medium text-xs">Matcher type</span>
-			<select
-				class="select select-bordered w-full"
-				onChange={(event) =>
-					props.onChange(
-						event.currentTarget.value as SyncRuleDraft["matcherType"],
-					)
-				}
-				value={props.value}
-			>
-				<For each={Object.values(AppCoreRuleMatcherType)}>
-					{(value) => <option value={value}>{value}</option>}
-				</For>
-			</select>
-		</div>
-	);
 }

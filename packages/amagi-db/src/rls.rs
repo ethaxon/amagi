@@ -1,6 +1,10 @@
 use std::fmt;
 
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, Statement};
+use amagi_db_migration::session::{self, current_setting, current_user_id_expr};
+use sea_orm::{
+    ConnectionTrait, DatabaseTransaction,
+    sea_query::{Expr, Func, Query},
+};
 use uuid::Uuid;
 
 use crate::error::{DbError, DbResult};
@@ -82,15 +86,20 @@ impl fmt::Debug for AuthLookupIdentity {
     }
 }
 
+fn set_local_setting(key: &'static str, value: &str) -> Expr {
+    Func::cust("set_config")
+        .args([Expr::val(key), Expr::val(value), Expr::val(true)])
+        .into()
+}
+
 pub async fn set_current_user_id(
     txn: &DatabaseTransaction,
     user_id: CurrentUserId,
 ) -> DbResult<()> {
-    txn.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "SELECT set_config('amagi.current_user_id', $1, true)",
-        [user_id.into_uuid().to_string().into()],
-    ))
+    txn.execute(Query::select().expr(set_local_setting(
+        session::CURRENT_USER_ID,
+        &user_id.into_uuid().to_string(),
+    )))
     .await
     .map(|_| ())
     .map_err(|_| DbError::Query)
@@ -100,21 +109,21 @@ pub async fn set_auth_lookup_identity(
     txn: &DatabaseTransaction,
     identity: &AuthLookupIdentity,
 ) -> DbResult<()> {
-    txn.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "SELECT set_config('amagi.auth_oidc_source', $1, true), \
-         set_config('amagi.auth_oidc_subject', $2, true), \
-         set_config('amagi.auth_oidc_identity_key', $3, true)",
-        [
-            identity.source_key().to_owned().into(),
-            identity.oidc_subject().to_owned().into(),
-            identity
-                .oidc_identity_key()
-                .unwrap_or_default()
-                .to_owned()
-                .into(),
-        ],
-    ))
+    txn.execute(
+        Query::select()
+            .expr(set_local_setting(
+                session::OIDC_SOURCE,
+                identity.source_key(),
+            ))
+            .expr(set_local_setting(
+                session::OIDC_SUBJECT,
+                identity.oidc_subject(),
+            ))
+            .expr(set_local_setting(
+                session::OIDC_IDENTITY_KEY,
+                identity.oidc_identity_key().unwrap_or_default(),
+            )),
+    )
     .await
     .map(|_| ())
     .map_err(|_| DbError::Query)
@@ -122,12 +131,7 @@ pub async fn set_auth_lookup_identity(
 
 pub async fn current_user_id(txn: &DatabaseTransaction) -> DbResult<Option<Uuid>> {
     let row = txn
-        .query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT NULLIF(current_setting('amagi.current_user_id', true), '')::uuid AS \
-             current_user_id"
-                .to_owned(),
-        ))
+        .query_one(Query::select().expr_as(current_user_id_expr(), "current_user_id"))
         .await
         .map_err(|_| DbError::Query)?;
 
@@ -141,14 +145,15 @@ pub async fn current_auth_lookup_identity(
     txn: &DatabaseTransaction,
 ) -> DbResult<Option<AuthLookupIdentity>> {
     let row = txn
-        .query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT NULLIF(current_setting('amagi.auth_oidc_source', true), '') AS \
-             auth_oidc_source, NULLIF(current_setting('amagi.auth_oidc_subject', true), '') AS \
-             auth_oidc_subject, NULLIF(current_setting('amagi.auth_oidc_identity_key', true), '') \
-             AS auth_oidc_identity_key"
-                .to_owned(),
-        ))
+        .query_one(
+            Query::select()
+                .expr_as(current_setting(session::OIDC_SOURCE), "auth_oidc_source")
+                .expr_as(current_setting(session::OIDC_SUBJECT), "auth_oidc_subject")
+                .expr_as(
+                    current_setting(session::OIDC_IDENTITY_KEY),
+                    "auth_oidc_identity_key",
+                ),
+        )
         .await
         .map_err(|_| DbError::Query)?;
 

@@ -1,6 +1,9 @@
 mod app;
 mod error;
 mod http;
+#[cfg(test)]
+#[path = "../tests/integration/mod.rs"]
+mod integration;
 
 use std::path::PathBuf;
 
@@ -28,7 +31,7 @@ async fn main() -> Result<()> {
         config_file: cli.config,
     })?;
     let bind_addr = config.bind_addr()?;
-    let state = app::build_state(config).await;
+    let state = app::build_state(config).await?;
     let router = app::build_app(state);
 
     let listener = TcpListener::bind(bind_addr)

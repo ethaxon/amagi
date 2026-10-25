@@ -1,6 +1,8 @@
 config.toml
 **/.env
 **/.env.*
+!examples/*
+/amagi.config.toml
 !**/.env.example
 !**/.env.*.example
 !**/.env.j2

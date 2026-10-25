@@ -1,21 +1,44 @@
 mod audit;
 mod error;
-mod facade;
+mod oidc;
 mod principal;
 mod repository;
+mod resource_grants;
+mod vault;
+mod vault_error;
+mod vault_model;
+mod vault_totp;
+mod vault_webauthn;
 
 pub use audit::{
     AuditPreviewEnvelope, AuditWriteOutcome, AuthAuditEventType, AuthAuditWriter,
     SanitizedQueryEnvelope,
 };
 pub use error::{AuthError, AuthResult};
-pub use facade::{
-    AuthFacadeService, AuthenticatedOidcUserInfoResponse, BearerBoundPrincipalView,
-    BearerPrincipalResolution, FrontendCallbackShellResponse, FrontendOidcConfigProjection,
-    PrincipalResolutionResult, PrincipalView,
+pub use oidc::{
+    AuthenticatedOidcUserInfoResponse, BearerBoundPrincipalView, BearerPrincipalResolution,
+    FrontendOidcConfigProjection, OidcAuthService, PrincipalResolutionResult, PrincipalView,
 };
 pub use principal::{AmagiPrincipal, ExternalOidcIdentity, OidcIdentityClaim, VaultAccessBoundary};
 pub use repository::{AccountBindingRecord, AccountBindingRepository, AccountBindingResolution};
+pub use resource_grants::{
+    CHILD_TTL_SECONDS, NativeResourceGrant, NativeResourceGrantRequest, NativeResourceGrants,
+    ResourceGrantError, canonical_asset_path, is_valid_canonical_asset_path,
+};
+
+pub use vault::VaultAuthService;
+pub use vault_error::{VaultAuthError, VaultAuthResult};
+pub use vault_model::{
+    TotpDisableResponse, TotpRecoveryCodesResponse, TotpSetupFinishRequest,
+    TotpSetupFinishResponse, TotpSetupStartRequest, TotpSetupStartResponse, TotpStatusView,
+    TotpStepUpResponse, TotpVerifyRequest, VaultClientConfigView, VaultLibraryLockResponse,
+    VaultUnlockFinishRequest, VaultUnlockSessionView, VaultUnlockStartRequest,
+    VaultUnlockStartResponse, WebAuthnAvailabilityView, WebAuthnCredentialDeleteResponse,
+    WebAuthnCredentialView, WebAuthnRegisterFinishRequest, WebAuthnRegisterStartRequest,
+    WebAuthnRegisterStartResponse, WebAuthnRpMode, WebAuthnStepUpFinishRequest,
+    WebAuthnStepUpFinishResponse, WebAuthnStepUpStartRequest, WebAuthnStepUpStartResponse,
+    WebAuthnUnavailableReason,
+};
 
 #[cfg(test)]
 mod tests {
@@ -24,7 +47,8 @@ mod tests {
     use amagi_config::ApiServerConfig;
     use amagi_db::DatabaseService;
     use amagi_securitydept::{
-        AuthGateway, BackendOidcModeMetadataRedemptionRequest, BackendOidcModeUserInfoRequest,
+        BackendOidcModeMetadataRedemptionRequest, BackendOidcModeUserInfoRequest,
+        SecurityDeptOidcGateway,
     };
     use serde_json::json;
     use uuid::Uuid;
@@ -136,9 +160,9 @@ mod tests {
     async fn missing_access_token_emits_user_info_failed_preview() {
         let config = sample_config(None);
         let audit = AuthAuditWriter::capturing_previews();
-        let service = AuthFacadeService::with_audit_writer(
+        let service = OidcAuthService::with_audit_writer(
             std::sync::Arc::new(config.clone()),
-            AuthGateway::from_api_config(&config),
+            SecurityDeptOidcGateway::from_api_config(&config),
             DatabaseService::default(),
             audit.clone(),
         );
@@ -182,9 +206,9 @@ mod tests {
         let mut config = sample_config(None);
         config.external_base_url = "not-a-valid-url".to_owned();
         let audit = AuthAuditWriter::capturing_previews();
-        let service = AuthFacadeService::with_audit_writer(
+        let service = OidcAuthService::with_audit_writer(
             std::sync::Arc::new(config.clone()),
-            AuthGateway::from_api_config(&config),
+            SecurityDeptOidcGateway::from_api_config(&config),
             DatabaseService::default(),
             audit.clone(),
         );
@@ -229,9 +253,9 @@ mod tests {
     #[tokio::test]
     async fn bearer_resolution_returns_none_without_authorization_header() {
         let config = sample_config(None);
-        let service = AuthFacadeService::new(
+        let service = OidcAuthService::new(
             std::sync::Arc::new(config.clone()),
-            AuthGateway::from_api_config(&config),
+            SecurityDeptOidcGateway::from_api_config(&config),
             DatabaseService::default(),
         );
 

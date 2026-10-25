@@ -9,6 +9,8 @@ For Web UI see `007-WEB-UI.md`.
 
 ---
 
+Before first registration, open Import / Export in a normal library, select an existing unbound peer and choose “Bind this browser’s bookmarks to this peer”. The background registers the current account, installation and store key. Starting sync directly resolves the local peer automatically. The background builds separately so deferred services can load in the DOM-free MV3 worker.
+
 ## 2. Core Principles
 
 ### 2.1 Platform Capability Before Abstract Unification
@@ -27,7 +29,7 @@ WXT's positioning should be limited to:
 
 - Extension development scaffolding
 - Build and cross-browser output layer for manifest/background/popup/options/side panel
-- Extension UI container and entry orchestration layer
+- Extension UI entry points and background event listeners
 - Accessing browser extension capabilities via `wxt/browser` / WebExtension API
 
 The following capabilities should not be frozen in the WXT app shell:
@@ -47,29 +49,60 @@ Safari is a special case. The first stage should not promise full bidirectional 
 
 ## 3. Adapter Abstract Interface
 
-Shared sync operations live in `packages/amagi-app-core/src/infra/manual-sync`:
+Shared sync operations live in `packages/amagi-app-core/src/sync`:
 
 ```typescript
-interface LocalApplyResult {
-  createdMappings: Array<{
-    serverNodeId: string;
-    clientExternalId: string;
-  }>;
+interface LocalApplyOptions {
+  ops: readonly LocalApplyOp[];
+  localAnchorExternalId: string;
+  knownMappings?: readonly LocalCreatedMapping[];
+  completedMappings?: readonly LocalCreatedMapping[];
 }
 
-interface SyncAdapter {
-  getCapabilities(): Promise<AdapterCapabilities>;
-  loadTree(): Promise<LocalBookmarkNode[]>;
-  applyLocalPlan(plan: LocalApplyOp[]): Promise<LocalApplyResult>;
+interface LocalApplyResult {
+  localCreatedMappings: LocalCreatedMapping[];
+}
+
+interface LocalBookmarkAdapter {
+  getCapabilities(): Promise<LocalBookmarkCapabilities> | LocalBookmarkCapabilities;
+  loadBookmarkTree(): Promise<LocalBookmarkSnapshot>;
+  loadSubtree(options: {
+    localAnchorExternalId: string;
+  }): Promise<LocalNodeSnapshot[]>;
+  applyLocalPlan(options: LocalApplyOptions): Promise<LocalApplyResult>;
 }
 ```
 
-Notes:
+- A sync (`005-SYNC.md`) links one browser folder, the anchor, to one library folder. The server aligns and merges the two sides; the client reads the folder, shows the plan, and carries out its local half.
+- In `amagi-app-core/src/sync`, `protocol.ts` defines the wire types and `api-client.ts` sends requests. `session.ts` registers peers and opens or renews sessions. `binding.ts` manages folder bindings.
+- `preset.ts` defines the binding, direction and selection for a saved preset. `preview.ts` reads the bound subtree for both manual and scheduled previews. `scheduled-sync.ts` controls whether to report counts or apply a conflict-free plan. `storage.ts` keeps pending plans and recovery progress per binding.
+- `plan-execution.ts` checks the subtree digest from `snapshot.ts` before committing, applies local operations and acknowledges the result. `local-operation-order.ts` orders those operations. `mapping-rebuild.ts` derives folder paths for mapping repair.
+- The WXT / WebExtension adapter only handles real browser API calls, capability probing, and local state persistence.
+- `loadBookmarkTree` reads the whole browser tree, which only a mapping rebuild needs. Syncing reads and writes linked folders only.
+- User actions and scheduled tasks trigger previews. Bookmark change events do not directly trigger sync.
 
-- Sync core handles local tree normalization, diff, preview/apply orchestration, server ops -> local apply plan.
-- WXT / WebExtension adapter only handles real browser API calls, capability probing, and local state persistence.
-- `LocalApplyResult.createdMappings` is used to write browser-generated `clientExternalId` values for server-created local nodes back into sync state mapping.
-- This round does not implement change event driving; still uses manual scan as the primary method.
+### 3.1 Linked folders
+
+Subtree snapshots:
+
+- `loadSubtree` finds the anchor by its browser id and lists everything below it, parents first, each with its parent's id and its index among its siblings. The anchor itself is left out, and nothing outside it is read into the snapshot or sent. An id that is gone or is not a folder rejects with `local_anchor_not_found`.
+- A node with children is a folder. One that the browser calls a separator, or that has no URL, is a separator with `url: null`, because Firefox gives separators a placeholder URL.
+- The Amagi client keeps a SHA-256 digest per pending plan. `applyAndAckSyncPlan` refuses a plan that this browser did not preview, and one whose folder changed since, with `local_tree_changed`, before the cloud is asked to apply anything.
+
+Topological local apply:
+
+- `applyLocalPlan` runs the server's `localApplyOps` as creates, updates, moves, then deletes. Within each kind a parent comes before what goes into it, and otherwise the server's order stands, because every target index counts on the operations before it. Operations that put folders inside each other are refused with `invalid_local_plan`.
+- The whole plan is checked against the browser's current tree first. A parent or bookmark that is missing means that nothing is written.
+- Parents are found through the folders the plan just created, then the named browser id, then the mappings the plan returned; what names no parent goes into the anchor. Indexes are limited to the folder's size, and Chrome's index rule for moves down within one folder is corrected.
+- A folder is deleted once with its contents, and what went with it is passed over. Moves come before deletes, so flattening a wrapper saves its contents first.
+- A failure part-way rejects with `local_apply_incomplete` and carries the mappings created so far. They are stored, the server replays an applied plan, and applying again finishes it without creating anything twice. Acknowledging can be retried the same way.
+
+Separators:
+
+- Firefox declares `BookmarkTreeNodeType.SEPARATOR` and gets separators. Chrome and other Chromium browsers have none and would make a folder, so a separator create is skipped there without an error and the following indexes close the gap.
+- A skipped separator has no mapping. The acknowledgement leaves it out of `localCreatedMappings` and `finalLocalNodes`. The server accepts that for separators only and keeps its separator.
+
+Acknowledgement: after the local half, the anchor's subtree is read again and sent as `finalLocalNodes`, under the anchor the plan moved to if it was `reanchor_to_inner_root`. Only an accepted acknowledgement advances the server cursor, forgets the pending plan, and records the sync as done.
 
 ---
 
@@ -96,42 +129,31 @@ Considered the primary platform, targeting support for:
 
 The WXT extension uses the following WebExtension capabilities:
 
-- `packages/amagi-app-core/src/infra/webext`
-  - `createWebExtBookmarkAdapter({ browser })`
-  - `createWebExtStorage({ storageArea: browser.storage.local })`
-  - `detectWebExtCapabilities(browserLike)`
-  - `browser.bookmarks.getTree()` -> `LocalBookmarkNode[]`
+- `apps/extension-web/src/bookmarks`
+  - `createBookmarkAdapter({ browser })`
+  - `bookmarkCapabilities(browser)`
+  - `listLocalBookmarkAnchors(browser)`
+  - `browser.bookmarks.getTree()` → `LocalBookmarkSnapshot` with a root ID and parent-first `LocalNodeSnapshot[]`
   - `LocalApplyOp[]` -> `browser.bookmarks.create/update/move/remove/removeTree`
   - Server-created local node create -> local created mapping delta
 - `apps/extension-web`
   - WXT `entrypoints/background.ts`
   - WXT `entrypoints/popup/index.html`
   - WXT `entrypoints/options/index.html`
-  - Typed `amagi.sync.preview` / `amagi.sync.apply` / `amagi.sync.status` message baseline
+  - Typed `amagi.sync.*` messages (section 4.7), and `amagi.scan.status` / `amagi.scan.run` / `amagi.scan.schedule` for the background scan
   - Chrome MV3 real extension load smoke (Playwright Chromium persistent context + popup page check)
   - Firefox / Safari build + manifest smoke baseline
-  - Host permissions limited to `http://localhost/*` and `http://127.0.0.1/*`
+  - Host permissions limited to `http://localhost/*` and `http://127.0.0.1/*`; self-hosted HTTPS hosts are optional permissions (section 4.4)
   - Extension config validation before options save and background sync
 
-Currently not yet implemented:
-
-- Automatic background sync
-- Side panel
-- Complete preview/apply UI interaction
-
-Adapter requirements:
+Adapter and subtree transfer conventions:
 
 - Select sync source and target subtrees by native browser folder id / path; do not default to whole-tree sync.
-- Special Chromium / Firefox roots such as bookmarks toolbar, other bookmarks, and mobile bookmarks must be normalized by the adapter layer into stable selectors, while UI displays friendly localized names.
-- The extension side supports overwrite import, overwrite export, merge import, and merge export manual modes, while same-level dedupe, excluded subtrees, and preview/apply state are handled by shared sync-client semantics.
-- Extension popup / options / side panel and Dashboard should all expose user entrypoints for bookmark HTML import/export; the popup is a compact SPA, not a lite entrypoint. If browser file selection, permissions, or space constraints prevent a flow from completing inside the popup, the popup must hand off to options or side panel with the same route/context instead of hiding the feature permanently in options.
-- `packages/amagi-app-core/src/infra/manual-sync` owns the unified transfer mode and selector/exclusion types; future native-tree extension modes should reuse those types.
-- `apps/extension-web` may host popup/options/side-panel containers, but sync modes, dedupe, and HTML tree parse/serialize logic must move down into shared slices inside `packages/amagi-app-core`.
-- `packages/amagi-app-core/src/infra/webext` exposes native root/folder discovery, selected subtree load, and browser target preview/apply; Chrome / Firefox toolbar, other/unfiled, mobile, root, and ordinary folders are normalized into `BrowserBookmarkTargetView`. Missing `browser.bookmarks` API or unwritable root targets return typed errors.
-- For Amagi -> browser `overwrite_export`, preview summary counts nodes that will be deleted, and apply prefers `removeTree` for folder/subtree deletion; separators do not participate in dedupe and are not treated as delete keep keys.
-- Conflict resolution UI
-- Real extension OIDC / token-set login loop
-- Firefox / Safari real browser load smoke
+- The extension identifies bookmark folders (`LocalBookmarkAnchor`) by native ID and ancestry. Only direct children of the root can have special roles. Read `folderType` first and match exact built-in Chromium or Firefox IDs only when it is absent. Treat unknown folders as ordinary folders. Never infer a role from the title or UI language. Managed folders and their descendants are read-only.
+- Bindings preserve the browser title, including an empty string. The UI builds paths from parent links and localizes the root label and fallbacks for empty titles. Missing `browser.bookmarks` access and unwritable targets produce typed errors.
+- The extension reads the selected native folder into node snapshots and applies the confirmed plan through the bookmarks API. Manual one-way transfers and two-way sync use the same binding, preview, conflict resolution and application. Exclusions are evaluated against both trees.
+
+Planned follow-ups (outside the current core loop): real-browser sideload E2E for Firefox / Safari.
 
 ### 4.2 Recommended Extension Architecture
 
@@ -148,18 +170,9 @@ WXT is only used for:
 - Producing build output for Chromium / Firefox
 - Hosting SolidJS / Vite and other UI page containers
 
-The actual sync flow orchestration should call the shared manual-sync / webext slices inside `packages/amagi-app-core`, rather than writing business logic directly in extension entrypoint files.
+The extension composes storage, authentication and native bookmark adapters and invokes the shared workflow in `sync`.
 
-### 4.3 Recommended Local State Storage
-
-- browser_client_id
-- Dev-only auth config placeholder
-- Local mapping cache
-- Last normalized tree snapshot
-- Pending preview / pending recovery state
-- Profile selection
-
-### 4.4 Minimal UI
+### 4.3 Minimal UI
 
 Should at minimum include:
 
@@ -170,21 +183,55 @@ Should at minimum include:
 - Last sync status
 - Conflict count
 
-### 4.5 Host Permission and Extension Config Baseline
+See Section 9 for the local state model.
+
+### 4.4 Host Permission and Extension Config Baseline
 
 - Do not add `<all_urls>` to the manifest
-- First-stage host permissions stay limited to `http://localhost/*` and `http://127.0.0.1/*`
-- Validate `apiBaseUrl` and `enabledAuthSources` / `selectedAuthSource` before both options save and background sync (the canonical `ClientSettingsV1` contract comes from the shared app-core settings/auth domain and must not be redefined per extension entrypoint)
+- Default local-development host permissions stay limited to `http://localhost/*` and `http://127.0.0.1/*`
+- Options and background sync read the same `ClientSettings` from `amagi.client.settings` and validate the API URL and selected auth source. An unconfigured extension never connects to a development server implicitly.
 - The extension app-core host should provide a generic `StorageService` over browser local/session storage areas. Client Settings, auth persistent/session record stores, and other domain data should derive their keys and codecs from that shared raw storage boundary so popup/options/background controllers do not duplicate storage-key and prefix wiring.
-- The popup is the extension's primary operation surface. It exposes login / clear auth, cloud bookmark CRUD, search, manual sync preview/apply, HTML import/export, and native browser tree transfer entrypoints; options mainly carries connection settings, permissions, debugging, long forms, and advanced configuration, while reusing the same routes and feature components as popup / side panel
-- Background manual sync restores the selected source's session using the shared SecurityDept client and extension storage. The worker does not mount a page service container or accept a manually entered bearer.
-- Production self-hosted HTTPS hosts and optional permissions remain future work
+- The popup is the extension's primary operation surface. It exposes login / clear auth, cloud bookmark CRUD, search, sync preview/apply, HTML import/export, and native browser tree transfer entrypoints; options mainly carries connection settings, permissions, debugging, long forms, and advanced configuration, while reusing the same routes and feature components as popup / side panel
+- Background sync restores the selected source's session using the shared SecurityDept client and extension storage. The worker does not mount a page service container or accept a manually entered bearer.
+- Self-hosted HTTPS uses `optional_host_permissions: ["https://*/*"]`. Nothing is granted at install: checking or saving a non-localhost HTTPS address asks for exactly `https://<host>/*` through the host capability `requestOriginPermission`. The request is made inside the click, before anything is awaited, because Firefox requires it; `permissions.contains` answers when prompting is not allowed. Manifest checks verify both lists
+- API permissions are exactly `bookmarks`, `storage`, `tabs`, `contextMenus`, and `alarms`, plus Chrome's `sidePanel`; the manifest check rejects any other. `tabs` is read only for what someone is about to save, and `alarms` only wakes the background scan
+- The host capability `AppCoreTabCaptureClient` reads the active tab and this window's tabs, leaving out everything but `http(s)` pages
+- The context menu items `Save page to Amagi` and `Save link to Amagi` are created on install using localized titles resolved from stored preferences (or browser language when set to `system`), and update dynamically via `storage.onChanged` without bundling full UI catalogs into the background worker. A click keeps the address in session storage for at most ten minutes and opens the popup on `/capture`, which takes it once. Both start before anything is awaited, because Firefox opens a popup only within the click; where it cannot be opened, `options.html?capture` opens in a tab
+- When the server allows the extension client in `[clients.<key>]` and references it from `vault.webauthn.allow_clients` (or `vault.webauthn.additional_origins`), extension pages (`chrome-extension://<id>`, `moz-extension://<internal_uuid>` with Firefox 150+ `moz-extension://<webauthn_origin_hash>`) natively register and verify passkeys: Scheme A (bound to the extension origin) is the default, and Scheme B (sharing Dashboard `vault.webauthn.rp_id` when host permissions allow) coexists with automatic Scheme A-first fallback. When `GET /api/v1/vault/config` reports `callerOriginAllowed = false`, the Vault view disables passkey registration/unlock on the extension origin and guides the user to TOTP or Dashboard. Each listed passkey displays its usability on the current extension origin and exact unavailability reason. Extensions also support cross-domain TOTP and single-use recovery codes for vault unlock and step-up, in addition to sharing account-scoped unlock sessions opened in the Dashboard
 - WXT dev runner should keep persistent browser profiles under `temp/chrome-user-data` and `temp/firefox-user-data` so local extension options and test bookmark trees survive `just dev` restarts. These directories are local-only and ignored by git.
 
-### 4.6 Things Not Recommended
+### 4.5 Things Not Recommended
 
 - Do not default to silent background bidirectional auto-sync
 - Do not mix vault content directly into the local bookmark tree
+
+### 4.6 Scheduled sync
+
+Manual preview and scheduled sync share a `SyncPreset`. Save a preview to reuse it on a schedule. It records the binding, profile, direction, exclusions and one-way replacement policy. Each scan reads the current local subtree and compares it with the cloud subtree using the shared preview pipeline. The sync page reports the operation count across both sides and outstanding decisions, including wrapper choices. A summary leaves plan history and drafts untouched. An alarm with automatic application enabled may commit a ready plan, write back and acknowledge it. Scan now always requests a summary. Automatic application waits for an active manual draft on the same binding to finish or expire. Automatic application uses the plan ID from that comparison. Before committing, the extension reads the local tree again and verifies its SHA-256 digest. Interrupted automatic writes resume the original plan.
+
+Schedule:
+
+- The alarm is `amagi-scheduled-scan`. The setting (`preset`, `autoApply`, `enabled`, `intervalMinutes` 5–1440) and the last summary (`lastScanAt`, `plannedChanges`, `openConflicts`, `status`, `lastError`) are separate keys in `browser.storage.local`. Missing sign-in and preset prerequisites use the statuses `sign_in_required` and `preset_required`. The UI translates them. Only failures store diagnostics in `lastError`.
+- It is off by default. When a sync or scan is given a `scheduled` profile, the scan follows its interval, and stops when that profile is manual again. Once someone sets the schedule on the Sync page, profiles no longer change it.
+- Every background start restores a missing alarm and the badge, and leaves a matching alarm alone. An applied plan refreshes the counts while the scan is on or the badge shows something. Turning the scan off clears the summary and badge. Changing the preset clears the previous summary and badge.
+- An alarm, a click, and a status read during a scan share that scan.
+
+| State | Badge | Color |
+| --- | --- | --- |
+| Open conflicts | `!` followed by the planned change count when positive | `#B45309` |
+| Planned operations | the count, `9+` above 9 | `#4E6E6A` |
+| No changes or conflicts in the preview, or signed out | none | |
+
+A failed scan keeps the counts and badge it had. The host capability `ScheduledSyncClient` reads the status, scans now, and sets the schedule; hosts without a background leave it out.
+
+### 4.7 Sync messages
+
+- The page calls `LocalBookmarkSyncClient`. A host without a browser's bookmarks passes `null` instead. `listLocalAnchors` reads the folder list in the page; every other call is one message to the background worker, which holds the session and the sync state.
+- Binding and plan messages are `{ type, options }`, answered with `{ ok: true, result }`: `amagi.sync.bindings.list`, `.bindings.upsert`, `.bindings.delete`, `amagi.sync.preview`, `amagi.sync.resolve`, and `amagi.sync.apply`. `isLocalSyncMessage` rejects an incomplete one before it runs, including a `resolve` whose `clearResolutions` is not a boolean or whose `resetItemIds` is not a list of strings.
+- `resolve` hands the whole request to `POST /sync/plans/{planId}/resolve`: item decisions with their custom title and address, the wrapper decision, a bulk action, `clearResolutions`, and `resetItemIds`.
+- Failures return `{ status: "error", code?, message }`. The page translates known codes and otherwise shows the diagnostic message. `apply` covers the cloud apply, the local apply, and the acknowledgement in one message, and refreshes the background scan afterwards.
+- `amagi.sync.rebuild` must state `dryRun`, so that an implied mode never writes.
+- `amagi.sync.status` needs no session and answers `{ status, message }`: `idle`, `synced`, `error`, or `recovery-required` while a plan is applied in the cloud but not finished in this browser. Applying again, or a fresh preview, finishes it.
 
 ---
 
@@ -192,7 +239,9 @@ Should at minimum include:
 
 ### 5.1 Overall Strategy
 
-Firefox is no longer planned as a separate first-class adapter package by default. It should reuse the same WXT app and WebExtension adapter, handling differences through WXT's browser target, manifest version target, and feature detection.
+Firefox and Chromium share the WXT app and WebExtension adapter. The Firefox build declares data transmission through `browser_specific_settings.gecko.data_collection_permissions.required`. Sign-in and sync require authentication and bookmark information. Saving a tab or link also sends the chosen address, page title or link text to the configured service. Background scans do not read browsing history.
+
+Installation uses [Firefox built-in data consent](https://extensionworkshop.com/documentation/develop/firefox-builtin-data-consent/), which requires Firefox 140 on desktop and 142 on Android. Data consent grants no host access. The extension still requests permission for each self-hosted origin.
 
 ### 5.2 Difference Handling
 
@@ -211,7 +260,7 @@ Feature parity with Chromium version where possible:
 
 - load tree
 - apply ops
-- manual preview/apply
+- preview, resolve, apply, and acknowledge
 - conflict reporting
 
 ---
@@ -264,7 +313,7 @@ Mobile browser APIs are not uniform and are generally unsuitable for the same le
 
 - Responsive Web UI
 - PWA
-- System share entry (later)
+- System share entry through the PWA's share target (see `007-WEB-UI.md` section 4.9)
 
 ### 7.3 Supported Capabilities
 
@@ -286,69 +335,34 @@ But this does not change the cloud sync model.
 
 ---
 
-## 8. Shared Extension Core Recommendations
+## 8. Extension module responsibilities
 
-Recommend establishing:
+### 8.1 Shared sync workflow
 
-- `packages/amagi-app-core/src/infra/manual-sync`
-- `packages/amagi-app-core/src/infra/webext` or `apps/extension-web/src/extension`
-- `apps/extension-web` (WXT-based extension shell)
+`packages/amagi-app-core/src/sync` coordinates bindings, previews, decisions, mapping rebuilds, operation ordering and recovery. It provides a typed sync API client. The server owns node alignment, merge decisions and rule projection.
 
-Use one WXT/WebExtension adapter; express platform differences as capability overrides.
+### 8.2 Host capabilities
 
-### 8.1 `sync-client` Responsibilities
+The extension groups code by capability under `apps/extension-web/src`.
 
-- Local tree normalization
-- Diff
-- Preview response handling
-- Apply plan
-- Mapping helper
-- Error model
-- Manual sync orchestrator
-- Typed Sync API client
+| Directory | Responsibility |
+| --- | --- |
+| `bookmarks/` | Check read, write and separator support, read snapshots, resolve native IDs and apply local operations |
+| `storage/` | Adapt `browser.storage` to the local and session storage interfaces |
+| `sync/` | Define sync messages, answer page requests, schedule scans and automatic application, and persist sync state through `createSyncStorage(storage.local)` |
+| `auth/` | Read the connection settings and maintain a background sign-in session per server and auth source |
+| `capture/` | Read tabs, handle context menus and hold pending pages or links |
+| `permissions/` | Request access to specific origins |
 
-### 8.2 Platform Adapter Responsibilities Only
+### 8.3 WXT entrypoints and composition
 
-- Platform API calls
-- Local node id resolution
-- Capability reporting
-- Extension local sync state persistence adaptation
-
-### 8.3 `apps/extension-web` / WXT Responsibilities Only
-
-- Manifest and entrypoint declarations
-- Background/popup/options/side panel hosting and assembly
-- Build, packaging, cross-browser output
-- Mounting the shared `AppCore` shell, host service container, and calling shared packages
-
-Popup, options, and side panel are not three separate products. They should reuse the same `AppCore` shell, routes, feature modules, Effect-managed domain services, and Solid read bridges, changing default route, navigation, and layout density only by container width, permissions, and browser capability. The popup must complete most amagi extension user paths; options is not the only surface for ordinary functionality.
-
-Do not deposit the following in this layer:
-
-- Browser tree diff algorithms
-- Preview/apply rule interpretation
-- Mapping repair strategies
-- Safari / Firefox / Chromium platform difference logic
+WXT owns manifest and entrypoint declarations and cross-browser builds. WXT auto-imports are disabled. Extension code imports each API explicitly so the build cannot inject extension dependencies into shared modules with matching local names. `pages/` provides the shared `AppCore`, routes and Effect services to the popup, options page and side panel. Navigation and layout adapt to available space and capabilities. The popup supports common tasks directly. `background/` registers wakeup listeners synchronously and wires the background event handlers. Each adapter handles browser differences within its own capability.
 
 ---
 
-## 9. Local Data Model Recommendations
+## 9. Local sync state
 
-The local extension side needs at minimum:
-
-- Current session
-- browser_client_id
-- Selected profile
-- Last known cursor per library
-- Local mapping cache
-- Pending preview result
-- Pending apply result
-- Sync logs
-
-Note:
-
-- Local cache is not the source of truth
-- Lost local cache should be recoverable via rebuild/relogin
+The extension stores the spoke ID, peer ID, last outcome and schedule. Each pending binding stores its plan ID, local anchor, preview SHA-256 digest, automatic origin, cloud commit status and mappings created so far. Sessions have a short in-memory cache. The server owns mappings, acknowledged pairs and library progress.
 
 ---
 
@@ -367,7 +381,7 @@ Use the explicit op list returned by the server; do not "guess the final state" 
 Full transactional rollback is not required, but ensure:
 
 - Apply failure does not advance cursor
-- User can re-preview or rebuild
+- User can apply again, re-preview, or rebuild
 
 ---
 
@@ -376,13 +390,13 @@ Full transactional rollback is not required, but ensure:
 ### Desktop WebExtension MVP
 
 - Login
-- Register browser client
+- Register the local bookmark peer on first use. Its binding references the spoke registered for this installation. Changing the spoke alias does not register a peer or alter a binding.
 - Read bookmark tree
-- Scan local changes
+- Link a browser folder to a library folder
 - Preview
+- Resolve
 - Apply
 - Ack
-- Minimal conflict display
 
 Default to first verifying the complete loop with WXT-produced Chromium MV3 build, then use the same app to output Firefox builds and fill in necessary compatibility overrides.
 
@@ -400,7 +414,7 @@ Default to first verifying the complete loop with WXT-produced Chromium MV3 buil
 
 ### 12.1 User Manually Modifying Local Tree
 
-Can cause mapping mismatch, requiring rebuild.
+Can cause mapping mismatch, requiring rebuild. A rebuild only rewrites the server's mappings: `rebuildPeerMappings` sends the whole local tree, and drops the pending plans that were previewed against the old mappings. It keeps a plan that the cloud has already applied, which must still be finished here. A dry run drops nothing.
 
 ### 12.2 Platform API Differences
 

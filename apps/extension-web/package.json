@@ -1,42 +1,45 @@
 {
 	"name": "@ethaxon/amagi-extension-web",
-	"version": "0.0.1",
+	"version": "0.1.0-alpha.1",
 	"type": "module",
 	"dependencies": {
 		"@ethaxon/amagi-app-core": "workspace:*",
+		"@securitydept/client": "0.3.5",
 		"@solidjs/web": "^2.0.4",
-		"@tailwindcss/vite": "^4.2.4",
+		"@tailwindcss/vite": "^4.3.5",
 		"@tanstack/form-core": "^1.33.6",
 		"@tanstack/solid-query": "6.0.0-rc.6",
 		"@tanstack/solid-router": "2.0.0-rc.12",
 		"@tanstack/solid-store": "1.0.0-alpha.0",
 		"daisyui": "^5.8.3",
+		"effect": "^4.1.5",
 		"rxjs": "^7.8.2",
 		"solid-js": "^2.0.4",
-		"tailwindcss": "^4.3.0"
+		"tailwindcss": "^4.3.5"
 	},
 	"scripts": {
 		"postinstall": "wxt prepare",
-		"dev:chrome": "wxt -b chrome --mv3",
+		"dev:chrome": "playwright install chromium --no-shell && wxt -b chrome --mv3",
 		"dev:firefox": "wxt -b firefox --mv3",
 		"dev:safari": "wxt -b safari",
 		"build": "pnpm run build:chrome && pnpm run build:firefox",
 		"build:chrome": "wxt build -b chrome --mv3",
 		"build:firefox": "wxt build -b firefox --mv3",
 		"build:safari": "wxt build -b safari",
-		"manifest:smoke:chrome": "node ./scripts/manifest-smoke.mjs chrome",
-		"manifest:smoke:firefox": "node ./scripts/manifest-smoke.mjs firefox",
-		"manifest:smoke:safari": "node ./scripts/manifest-smoke.mjs safari",
-		"smoke:chrome": "node ./scripts/chrome-extension-smoke.mjs",
+		"manifest:smoke:chrome": "node ./scripts/manifest-smoke.ts chrome",
+		"manifest:smoke:firefox": "node ./scripts/manifest-smoke.ts firefox",
+		"manifest:smoke:safari": "node ./scripts/manifest-smoke.ts safari",
+		"smoke:chrome": "node ./scripts/chrome-extension-smoke.ts",
 		"test:e2e:chrome": "pnpm build:chrome && playwright test --config playwright.config.ts",
 		"test:wxt": "vitest run --config vitest.config.ts",
 		"typecheck": "tsc -b --force tsconfig.json"
 	},
 	"devDependencies": {
-		"@playwright/test": "^1.60.0",
+		"@playwright/test": "^1.66.0",
 		"@solidjs/vite-plugin": "^3.0.1",
 		"@wxt-dev/auto-icons": "^1.1.1",
-		"playwright": "^1.60.0",
+		"arktype": "^2.2.10",
+		"playwright": "^1.66.0",
 		"wxt": "^0.20.25"
 	}
 }

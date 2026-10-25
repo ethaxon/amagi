@@ -9,7 +9,7 @@ export default defineConfig({
 	},
 	test: {
 		environment: "node",
-		include: ["test/wxt/**/*.{test.ts,test.tsx}"],
+		include: ["tests/integration/**/*.{test.ts,test.tsx}"],
 		testTimeout: 15_000,
 	},
 });

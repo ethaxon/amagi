@@ -1,0 +1,110 @@
+name: Container images
+
+on:
+  push:
+    branches: [main]
+    tags: ['v[0-9]*']
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  MISE_ENV: ci
+  API_IMAGE: ghcr.io/${{ github.repository }}-api-server
+  WEB_IMAGE: ghcr.io/${{ github.repository }}-dashboard-web
+
+jobs:
+  api:
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-${{ matrix.arch }}
+          cache-workspace-crates: true
+      - run: cargo build --locked --release --bin amagi-api-server --bin amagi-db-migration
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/runtime.Dockerfile
+          target: api-server
+          load: true
+          tags: ${{ env.API_IMAGE }}:${{ github.sha }}-${{ matrix.arch }}
+          cache-from: type=gha,scope=api-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=api-${{ matrix.arch }}
+      - name: Check packaged binaries
+        env:
+          IMAGE: ${{ env.API_IMAGE }}:${{ github.sha }}-${{ matrix.arch }}
+        run: |
+          docker run --rm "$IMAGE" --help
+          docker run --rm --entrypoint amagi-db-migration "$IMAGE" --help
+      - uses: docker/login-action@v4
+        if: github.ref_type == 'tag'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - if: github.ref_type == 'tag'
+        env:
+          IMAGE: ${{ env.API_IMAGE }}:${{ github.sha }}-${{ matrix.arch }}
+        run: docker push "$IMAGE"
+
+  dashboard:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: node pnpm
+      - id: store
+        run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        with:
+          path: ${{ steps.store.outputs.path }}
+          key: pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-${{ runner.os }}-${{ runner.arch }}-
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @ethaxon/amagi-dashboard-web build
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        if: github.ref_type == 'tag'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/runtime.Dockerfile
+          target: dashboard-web
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.ref_type == 'tag' }}
+          tags: ${{ env.WEB_IMAGE }}:${{ github.sha }}
+          cache-from: type=gha,scope=dashboard
+          cache-to: type=gha,mode=max,scope=dashboard
+
+  publish:
+    needs: [api, dashboard]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish versioned multi-platform images
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          docker buildx imagetools create -t "$API_IMAGE:$version" "$API_IMAGE:$GITHUB_SHA-amd64" "$API_IMAGE:$GITHUB_SHA-arm64"
+          docker buildx imagetools create -t "$WEB_IMAGE:$version" "$WEB_IMAGE:$GITHUB_SHA"

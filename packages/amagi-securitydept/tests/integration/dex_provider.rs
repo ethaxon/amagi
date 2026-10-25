@@ -1,10 +1,10 @@
 use amagi_config::{ApiServerConfig, OidcSharedSourceConfig, OidcSourceConfig, SecretString};
 use amagi_securitydept::{
-    AuthGateway, BackendOidcModeAuthorizeQuery, BackendOidcModeUserInfoRequest,
-    OidcCodeCallbackSearchParams,
+    BackendOidcModeAuthorizeQuery, BackendOidcModeUserInfoRequest, OidcCodeCallbackSearchParams,
+    SecurityDeptOidcGateway,
 };
 use amagi_test_utils::dex::{
-    auth_browser_client, complete_dex_authorization_code_flow, start_dex_with_private_client,
+    auth_peer, complete_dex_authorization_code_flow, start_dex_with_private_client,
 };
 use serde_json::Value;
 
@@ -41,13 +41,13 @@ fn sample_config(well_known_url: String) -> ApiServerConfig {
 
 #[tokio::test]
 async fn dex_backed_start_and_user_info_work_against_real_provider() {
-    let redirect_uri = "http://127.0.0.1:7800/api/auth/token-set/oidc/source/primary/callback";
+    let redirect_uri = "http://127.0.0.1:7800/api/v1/auth/token-set/oidc/source/primary/callback";
     let dex =
         start_dex_with_private_client(redirect_uri, "client", "Amagi Test Client", "secret", true)
             .await;
     let issuer_base = dex.issuer_base().to_owned();
     let config = sample_config(format!("{issuer_base}/.well-known/openid-configuration"));
-    let gateway = AuthGateway::from_api_config(&config);
+    let gateway = SecurityDeptOidcGateway::from_api_config(&config);
 
     let start_response = gateway
         .oidc_start("primary", &BackendOidcModeAuthorizeQuery::default())
@@ -114,13 +114,13 @@ async fn dex_backed_start_and_user_info_work_against_real_provider() {
 
 #[tokio::test]
 async fn dex_backed_callback_body_return_exchanges_real_authorization_code() {
-    let redirect_uri = "http://127.0.0.1:7800/api/auth/token-set/oidc/source/primary/callback";
+    let redirect_uri = "http://127.0.0.1:7800/api/v1/auth/token-set/oidc/source/primary/callback";
     let dex =
         start_dex_with_private_client(redirect_uri, "client", "Amagi Test Client", "secret", false)
             .await;
     let issuer_base = dex.issuer_base().to_owned();
     let config = sample_config(format!("{issuer_base}/.well-known/openid-configuration"));
-    let gateway = AuthGateway::from_api_config(&config);
+    let gateway = SecurityDeptOidcGateway::from_api_config(&config);
 
     let start_response = gateway
         .oidc_start("primary", &BackendOidcModeAuthorizeQuery::default())
@@ -134,7 +134,7 @@ async fn dex_backed_callback_body_return_exchanges_real_authorization_code() {
         .expect("redirect location header is present");
 
     let callback_url =
-        complete_dex_authorization_code_flow(&auth_browser_client(), start_url, redirect_uri).await;
+        complete_dex_authorization_code_flow(&auth_peer(), start_url, redirect_uri).await;
     let code = callback_url
         .query_pairs()
         .find_map(|(key, value)| (key == "code").then(|| value.into_owned()))

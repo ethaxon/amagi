@@ -1,25 +1,16 @@
 import { expect, test } from "./fixtures";
 
 type ExtensionPageChrome = {
-	storage: {
-		local: {
-			get(key: string): Promise<Record<string, unknown>>;
-		};
-	};
 	runtime: {
 		sendMessage(message: { type: string }): Promise<unknown>;
 	};
 };
 
-const extensionConfigStorageKey = "amagi.client.settings";
-
-test("loads the MV3 service worker, popup, options, and background status path", async ({
+test("shares popup settings with options and reaches the MV3 background worker", async ({
 	context,
 	extensionId,
 }) => {
-	expect(context.serviceWorkers().length).toBeGreaterThanOrEqual(1);
-
-	await context.route("http://localhost:7801/api/client/meta", (route) =>
+	await context.route("http://localhost:7801/api/v1/client/meta", (route) =>
 		route.fulfill({
 			json: {
 				service: "amagi",
@@ -38,127 +29,32 @@ test("loads the MV3 service worker, popup, options, and background status path",
 	);
 	const popupPage = await context.newPage();
 	await popupPage.goto(`chrome-extension://${extensionId}/popup.html`);
-	await expect(
-		popupPage.getByText("Amagi Extension Popup", { exact: true }),
-	).toBeVisible();
-	await expect(
-		popupPage.getByRole("heading", {
-			level: 1,
-			name: "Sync and cloud bookmarks",
-		}),
-	).toBeVisible();
-	await expect(
-		popupPage.getByRole("heading", { name: "Configure the local client" }),
-	).toBeVisible();
-	await expect(
-		popupPage.getByRole("link", { exact: true, name: "Welcome" }),
-	).toBeVisible();
-	await expect(popupPage.getByRole("link", { name: /Libraries/u })).toHaveCount(
-		0,
-	);
-	await expect(popupPage.getByRole("link", { name: /Sync/u })).toHaveCount(0);
-	await expect(
-		popupPage.getByRole("link", { exact: true, name: "Client Settings" }),
-	).toBeVisible();
-	await popupPage.getByRole("link", { name: "Welcome", exact: true }).click();
-	await popupPage.getByRole("link", { name: "Open client settings" }).click();
-	await expect(
-		popupPage.getByRole("heading", {
-			name: "Configure the local client",
-		}),
-	).toBeVisible();
-	await expect(
-		popupPage.getByRole("heading", { name: "Server API settings" }),
-	).toBeVisible();
-	await expect(
-		popupPage.getByRole("heading", { name: "Session management" }),
-	).toBeVisible();
-	await expect(
-		popupPage.getByRole("heading", { name: "Auth source management" }),
-	).toBeVisible();
-	await expect(popupPage.getByRole("link", { name: /Libraries/u })).toHaveCount(
-		0,
-	);
 	await popupPage
 		.getByRole("textbox", { name: /API base URL/i })
 		.fill("http://localhost:7801");
 	await popupPage.getByRole("button", { name: "Check connection" }).click();
 	await popupPage.getByRole("button", { name: "Apply endpoint" }).click();
-	await expect
-		.poll(() =>
-			popupPage.evaluate(
-				(key) =>
-					(
-						Reflect.get(globalThis, "chrome") as ExtensionPageChrome
-					).storage.local.get(key),
-				extensionConfigStorageKey,
-			),
-		)
-		.toEqual({
-			[extensionConfigStorageKey]: {
-				apiBaseUrl: "http://localhost:7801/",
-				enabledAuthSources: [],
-				selectedAuthSource: null,
-				logLevel: "info",
-			},
-		});
-
-	const optionsPage = await context.newPage();
-	await optionsPage.goto(`chrome-extension://${extensionId}/options.html`);
-	await expect(
-		optionsPage.getByText("Amagi Extension Options", { exact: true }),
-	).toBeVisible();
-	await expect(
-		optionsPage.getByRole("heading", {
-			level: 1,
-			name: "Extension workspace",
-		}),
-	).toBeVisible();
-	await expect(
-		optionsPage.getByRole("heading", {
-			name: "Configure the local client",
-		}),
-	).toBeVisible();
-	await expect(
-		optionsPage.getByRole("textbox", { name: /API base URL/i }),
-	).toBeVisible();
+	await popupPage.getByRole("link", { exact: true, name: "Welcome" }).click();
+	const opening = context.waitForEvent("page");
+	await popupPage.getByRole("button", { name: "Open in full page" }).click();
+	const optionsPage = await opening;
+	await optionsPage.waitForURL(
+		`chrome-extension://${extensionId}/options.html?route=%2Fwelcome`,
+	);
+	await optionsPage
+		.getByRole("link", { exact: true, name: "Client Settings" })
+		.first()
+		.click();
 	await expect(
 		optionsPage.getByRole("textbox", { name: /API base URL/i }),
 	).toHaveValue("http://localhost:7801/");
-	await expect(
-		optionsPage.getByRole("heading", { name: "Server API settings" }),
-	).toBeVisible();
-	await expect(
-		optionsPage.getByRole("heading", { name: "Auth source management" }),
-	).toBeVisible();
-	await expect(
-		optionsPage.getByRole("link", { name: /Libraries/u }),
-	).toHaveCount(0);
 
 	const sidepanelPage = await context.newPage();
 	await sidepanelPage.goto(`chrome-extension://${extensionId}/sidepanel.html`);
 	await expect(
-		sidepanelPage.getByText("Amagi Extension Side Panel", { exact: true }),
-	).toBeVisible();
-	await expect(
-		sidepanelPage.getByRole("heading", {
-			level: 1,
-			name: "Extension workspace",
-		}),
-	).toBeVisible();
-	await expect(
-		sidepanelPage.getByRole("heading", { name: "Configure the local client" }),
-	).toBeVisible();
-	await expect(
-		sidepanelPage.getByRole("link", { name: /Libraries/u }),
-	).toHaveCount(0);
-	await sidepanelPage
-		.getByRole("link", { exact: true, name: "Client Settings" })
-		.click();
-	await expect(
-		sidepanelPage.getByRole("heading", {
-			name: "Configure the local client",
-		}),
+		sidepanelPage
+			.getByText("Side panel", { exact: true })
+			.filter({ visible: true }),
 	).toBeVisible();
 
 	const response = await optionsPage.evaluate(() =>
@@ -168,17 +64,16 @@ test("loads the MV3 service worker, popup, options, and background status path",
 	);
 	expect(response).toEqual({
 		status: "idle",
-		message: "manual sync is idle",
-		previewSummary: null,
+		message: "local bookmark sync is idle",
 	});
 });
 
-test("options consumes a source-keyed callback and popup restores the same session", async ({
+test("popup login opens a new tab and restores the options callback session", async ({
 	context,
 	extensionId,
 }) => {
 	const endpoint = "http://localhost:7801";
-	await context.route(`${endpoint}/api/client/meta`, (route) =>
+	await context.route(`${endpoint}/api/v1/client/meta`, (route) =>
 		route.fulfill({
 			json: {
 				service: "amagi",
@@ -188,41 +83,94 @@ test("options consumes a source-keyed callback and popup restores the same sessi
 						source: "work",
 						displayName: "Work",
 						type: "oidc-token-set",
-						loginPath: "/start",
-						configProjectionPath: "/config",
+						loginPath: "/api/v1/auth/token-set/oidc/source/work/start",
+						configProjectionPath:
+							"/api/v1/auth/token-set/oidc/source/work/config",
 					},
 				],
 			},
 		}),
 	);
-	const options = await context.newPage();
+	await context.route(
+		`${endpoint}/api/v1/auth/token-set/oidc/source/work/start*`,
+		(route) =>
+			route.fulfill({
+				status: 200,
+				contentType: "text/html",
+				body: "<!doctype html><html><body><h1>OIDC Login</h1></body></html>",
+			}),
+	);
+
 	const base = `chrome-extension://${extensionId}`;
-	await options.goto(`${base}/options.html`);
-	await options.evaluate(async (endpoint) => {
+	const popup = await context.newPage();
+	await popup.goto(`${base}/popup.html`);
+	await popup.evaluate(async (apiBaseUrl) => {
 		const chrome = Reflect.get(globalThis, "chrome");
 		await chrome.storage.local.set({
 			"amagi.client.settings": {
-				apiBaseUrl: endpoint,
+				apiBaseUrl,
 				enabledAuthSources: ["work"],
 				selectedAuthSource: "work",
 				logLevel: "info",
 			},
 		});
 	}, endpoint);
-	await options.close();
-	const callback = await context.newPage();
-	await callback.goto(
-		base +
-			"/options.html#securitydept=v1&kind=token_set_backend_oidc_callback&callback_routing_key=work&access_token=test-at&id_token=test-id",
-	);
-	await expect(callback).toHaveURL(`${base}/options.html`);
+	await popup.reload();
 	await expect(
-		callback.getByRole("link", { name: "Libraries", exact: true }),
+		popup.getByRole("button", { name: "Continue with Work" }),
 	).toBeVisible();
-	await callback.close();
-	const popup = await context.newPage();
-	await popup.goto(`${base}/popup.html`);
+
+	const newTabPromise = context.waitForEvent("page");
+	await popup.getByRole("button", { name: "Continue with Work" }).click();
+	const authTab = await newTabPromise;
+	await authTab.waitForURL(
+		`${endpoint}/api/v1/auth/token-set/oidc/source/work/start*`,
+	);
+	const authUrl = new URL(authTab.url());
+	const callback = authUrl.searchParams.get("post_auth_redirect_uri");
+	expect(callback).toBe(`${base}/options.html`);
+	expect(authUrl.searchParams.get("callback_routing_key")).toBe("work");
+	expect(popup.url()).toBe(`${base}/popup.html`);
+	await authTab.goto(
+		`${callback}#securitydept=v1&kind=token_set_backend_oidc_callback&callback_routing_key=work&access_token=test-at&id_token=test-id`,
+	);
+	await expect(authTab).toHaveURL(`${base}/options.html`);
+	await expect(
+		authTab.getByRole("link", { name: "Libraries", exact: true }),
+	).toBeVisible();
+	await popup.reload();
 	await expect(
 		popup.getByRole("link", { name: "Libraries", exact: true }),
 	).toBeVisible();
+});
+
+test("popup keeps its bottom tabs pinned while scrolling", async ({
+	context,
+	extensionId,
+}) => {
+	const base = `chrome-extension://${extensionId}`;
+	const popup = await context.newPage();
+	await popup.setViewportSize({ width: 400, height: 600 });
+
+	await popup.goto(`${base}/popup.html`);
+	await expect(
+		popup.getByRole("heading", { level: 1, name: "Client Settings" }),
+	).toBeVisible();
+
+	const tabs = popup.locator(".app-tabs");
+	await expect(tabs).toBeVisible();
+	const distanceFromBottom = () =>
+		tabs.evaluate((element) =>
+			Math.abs(element.getBoundingClientRect().bottom - window.innerHeight),
+		);
+	expect(await distanceFromBottom()).toBeLessThanOrEqual(2);
+
+	const scrollPane = popup.locator(".page > div").first();
+	await scrollPane.hover();
+	await popup.mouse.wheel(0, 1200);
+	await expect
+		.poll(() => scrollPane.evaluate((pane) => pane.scrollTop))
+		.toBeGreaterThan(0);
+	expect(await popup.evaluate(() => window.scrollY)).toBe(0);
+	expect(await distanceFromBottom()).toBeLessThanOrEqual(2);
 });
