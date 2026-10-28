@@ -218,7 +218,7 @@ export const enSync = {
 	"sync.theScanFailedReason": "The scan failed: {reason}",
 	"sync.thereNoFolderExclude": "there was no folder to exclude",
 	"sync.thereNoLinkClear": "there was no link to clear",
-	"sync.thisBrowser": "This browser",
+	"sync.peer": "Sync peer",
 	"sync.thisLibraryIsEmpty": "This library is empty.",
 	"sync.unknownError": "unknown error",
 	"sync.unmatchedInTheLibrary": "Unmatched in the library",

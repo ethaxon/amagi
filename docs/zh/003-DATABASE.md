@@ -390,7 +390,7 @@ PostgreSQL 缓存通过校验的光栅图标。字段包括 `id uuid primary key
 
 ### 5.7 `sync_peer_bindings`
 
-保存 owner、浏览器客户端、库、可选 profile、云端子树根、本地锚点 ID、类型与标题、方向、启用状态及时间戳。`(peer_id, local_anchor_external_id)` 唯一索引支持绑定 upsert。`(owner_user_id, peer_id, library_id)` 索引用于按 owner 查找绑定。删除 profile 后清空该可选引用。
+保存 owner、同步对端、库、可选 profile、云端子树根、本地锚点 ID 与标题、方向、启用状态及时间戳。`(peer_id, local_anchor_external_id)` 唯一索引支持绑定 upsert。`(owner_user_id, peer_id, library_id)` 索引用于按 owner 查找绑定。删除 profile 后清空该可选引用。
 
 ### 5.8 `sync_binding_observations`
 

@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
 use crate::{
-    LocalAnchorKind, Projection, SyncDirection, SyncError, SyncPeerBindingView, SyncResult,
+    Projection, SyncDirection, SyncError, SyncPeerBindingView, SyncResult,
     merge::AcknowledgedNodePair,
     policy::ProjectionRules,
     reconcile::{Tree, TreeNode},
@@ -139,7 +139,6 @@ pub(crate) fn binding_view(
         profile_id: binding.profile_id.map(|id| id.to_string()),
         remote_subtree_root_id: binding.remote_subtree_root_id.to_string(),
         local_anchor_external_id: binding.local_anchor_external_id,
-        local_anchor_kind: read_enum::<LocalAnchorKind>(binding.local_anchor_kind)?,
         local_anchor_title: binding.local_anchor_title,
         direction: read_enum::<SyncDirection>(binding.direction)?,
         enabled: binding.enabled,
@@ -558,7 +557,6 @@ pub(crate) async fn reanchor(
 ) -> SyncResult<bindings::Model> {
     let mut active = binding.into_active_model();
     active.local_anchor_external_id = Set(id);
-    active.local_anchor_kind = Set(enum_value(LocalAnchorKind::Folder));
     active.local_anchor_title = Set(title);
     active.updated_at = Set(now());
     active

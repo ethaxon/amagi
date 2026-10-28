@@ -49,7 +49,6 @@ const binding: SyncPeerBindingView = {
 	profileId: null,
 	remoteSubtreeRootId: "root",
 	localAnchorExternalId: "1",
-	localAnchorKind: "toolbar",
 	localAnchorTitle: "Bookmarks bar",
 	direction: "bidirectional",
 	enabled: true,

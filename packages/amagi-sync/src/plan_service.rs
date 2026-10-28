@@ -149,7 +149,6 @@ impl SyncService {
             active.library_id = Set(library.id);
             active.profile_id = Set(profile);
             active.remote_subtree_root_id = Set(root);
-            active.local_anchor_kind = Set(enum_value(request.local_anchor_kind));
             active.local_anchor_title = Set(request.local_anchor_title.trim().to_owned());
             active.direction = Set(direction);
             active.enabled = Set(enabled);
@@ -201,6 +200,18 @@ impl SyncService {
         request: &SyncPreviewRequest,
     ) -> SyncResult<PreparedPreview> {
         let id = binding_id(&request.binding_id)?;
+        if request.representation_key.as_ref().is_some_and(|key| {
+            key.is_empty()
+                || key.len() > 64
+                || !key
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        }) {
+            return Err(invalid(
+                "invalid_representation_key",
+                "representationKey must be a 1–64 character identifier",
+            ));
+        }
         if !request.local_snapshot_complete {
             return Err(invalid(
                 "local_snapshot_incomplete",
@@ -273,7 +284,7 @@ impl SyncService {
             let previous_apply_result = if let Some(previous) = latest_applied.as_ref()
                 && previous.status == "applied"
             {
-                // A fresh preview can recover after the browser loses an apply response.
+                // A fresh preview can recover after the peer loses an apply response.
                 Some(
                     repo::plan_apply_result(&read_txn, owner, previous.id)
                         .await?
@@ -319,8 +330,8 @@ impl SyncService {
         let remote_root = binding.remote_subtree_root_id.to_string();
         let library_id = library.id;
         let selection = request.selection.clone();
+        let representation_key = request.representation_key.clone();
         let create_metadata = request.create_metadata.clone();
-        let can_pull_separators = request.can_create_separators;
         let observation_scoped_ids = request.observation_scoped_ids;
         let computed_state = tokio::task::spawn_blocking(move || {
             let base_at = snapshot.as_ref().map(|base| base.updated_at);
@@ -391,6 +402,7 @@ impl SyncService {
                 base_at.is_none() || observation_scoped_ids,
             );
             let inputs = MergeInputs {
+                representation_key,
                 actor_spoke_id,
                 selection,
                 create_metadata,
@@ -408,7 +420,6 @@ impl SyncService {
                 outside_remote: remote.outside,
                 projection: Some(remote.projection),
                 rules_hash: remote.rules_hash,
-                can_pull_separators,
             };
             let resolutions = MergeResolutions::default();
             let computed = merge::build_merge_plan(&inputs, direction, &resolutions);
@@ -1179,6 +1190,7 @@ fn plan_response_metadata(
     status: MergePlanStatus,
 ) -> SyncMergePlanResponse {
     SyncMergePlanResponse {
+        representation_key: inputs.representation_key.clone(),
         plan_id: plan.id.to_string(),
         binding_id: plan.binding_id.to_string(),
         library_id: plan.library_id.to_string(),
@@ -1320,8 +1332,8 @@ fn ack_state(
         .local_apply_ops
         .iter()
         .filter(|op| op.kind == LocalApplyKind::Create)
-        .map(|op| (op.server_node_id.as_str(), op.node_type))
-        .collect::<HashMap<_, _>>();
+        .map(|op| op.server_node_id.as_str())
+        .collect::<HashSet<_>>();
     let mut supplied = HashSet::new();
     let mut external_ids = ids
         .values()
@@ -1334,7 +1346,7 @@ fn ack_state(
         .map(|(key, id)| (id.to_string(), key))
         .collect::<HashMap<_, _>>();
     for mapping in &request.local_created_mappings {
-        if !creates.contains_key(mapping.server_node_id.as_str())
+        if !creates.contains(mapping.server_node_id.as_str())
             || !supplied.insert(mapping.server_node_id.as_str())
             || !external_ids.insert(mapping.client_external_id.clone())
             || !final_local.contains_key(&mapping.client_external_id)
@@ -1346,10 +1358,7 @@ fn ack_state(
             mapping.client_external_id.clone(),
         );
     }
-    if creates
-        .iter()
-        .any(|(id, kind)| *kind != NodeType::Separator && !supplied.contains(id))
-    {
+    if supplied != creates || final_local.len() != computed.local_nodes.len() {
         return Err(mismatch());
     }
     for op in &computed.local_ops {
@@ -1374,10 +1383,6 @@ fn ack_state(
             .get(key)
             .and_then(|external| final_local.get(external).map(|actual| (external, actual)))
         else {
-            // Chromium may skip a separator create even if it was present in an applied plan.
-            if expected.node_type == NodeType::Separator {
-                continue;
-            }
             return Err(mismatch());
         };
         let expected_parent = expected
@@ -1387,7 +1392,8 @@ fn ack_state(
             .map(String::as_str);
         if actual.node_type != expected.node_type
             || actual.title != expected.title
-            || !merge::same_bookmark_url(actual.url.as_deref(), expected.url.as_deref())
+            || actual.url != expected.url
+            || actual.index != expected.index
             || actual.parent.as_deref() != expected_parent
         {
             return Err(mismatch());

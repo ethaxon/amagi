@@ -1,3 +1,4 @@
+import { createMemoryStorageArea } from "@ethaxon/amagi-app-core/storage";
 import {
 	LocalApplyError,
 	type LocalApplyOp,
@@ -277,57 +278,6 @@ describe("applyLocalPlan", () => {
 		expect(fake.calls).toEqual(["removeTree 10", "remove 12"]);
 	});
 
-	it("leaves separators out where the browser has none", async () => {
-		const fake = new FakeBookmarks([folder("1", "Bar")]);
-		const result = await applyLocalPlan({
-			browser: fake.browser,
-			localAnchorExternalId: "1",
-			ops: [
-				op({ kind: "create", serverNodeId: "line", nodeType: "separator" }),
-			],
-		});
-		expect(fake.calls).toEqual([]);
-		expect(result.localCreatedMappings).toEqual([]);
-	});
-
-	it("goes on after a separator it left out, without a gap", async () => {
-		const fake = new FakeBookmarks([folder("1", "Bar", [bookmark("10")])]);
-		const ops = [
-			op({
-				kind: "create",
-				serverNodeId: "line",
-				nodeType: "separator",
-				title: "",
-				url: null,
-				targetIndex: 1,
-			}),
-			op({
-				kind: "create",
-				serverNodeId: "after",
-				title: "After",
-				targetIndex: 2,
-			}),
-		];
-		const first = await applyLocalPlan({
-			browser: fake.browser,
-			localAnchorExternalId: "1",
-			ops,
-		});
-		expect(fake.outline("1")).toBe("10,After");
-		expect(first.localCreatedMappings).toEqual([
-			{ serverNodeId: "after", clientExternalId: "900" },
-		]);
-		// A retry, as after an acknowledgement that failed, adds nothing.
-		const again = await applyLocalPlan({
-			browser: fake.browser,
-			localAnchorExternalId: "1",
-			ops,
-			completedMappings: first.localCreatedMappings,
-		});
-		expect(again).toEqual(first);
-		expect(fake.outline("1")).toBe("10,After");
-	});
-
 	it.each([
 		{
 			name: "a parent that is gone",
@@ -417,15 +367,26 @@ describe("createBookmarkAdapter", () => {
 			]),
 			folder("2", "Other", [bookmark("20")]),
 		]);
-		const adapter = createBookmarkAdapter({ browser: fake.browser });
+		const adapter = createBookmarkAdapter({
+			storage: createMemoryStorageArea(),
+			browser: fake.browser,
+		});
 		expect(
-			(await adapter.loadSubtree({ localAnchorExternalId: "1" })).map(
-				(node) => node.clientExternalId,
-			),
+			(
+				await adapter.loadSubtree({
+					id: "binding",
+					remoteSubtreeRootId: "root",
+					localAnchorExternalId: "1",
+				})
+			).map((node) => node.clientExternalId),
 		).toEqual(["10", "11", "12", "13"]);
 
 		const result = await adapter.applyLocalPlan({
-			localAnchorExternalId: "1",
+			binding: {
+				id: "binding",
+				remoteSubtreeRootId: "root",
+				localAnchorExternalId: "1",
+			},
 			ops: [
 				op({ kind: "delete", serverNodeId: "s13", clientExternalId: "13" }),
 				op({
@@ -457,6 +418,7 @@ describe("createBookmarkAdapter", () => {
 			throw new Error("expected a bookmarks API");
 		}
 		const adapter = createBookmarkAdapter({
+			storage: createMemoryStorageArea(),
 			browser: {
 				...fake.browser,
 				bookmarks: {
@@ -470,7 +432,11 @@ describe("createBookmarkAdapter", () => {
 			},
 		});
 		await adapter.applyLocalPlan({
-			localAnchorExternalId: "1",
+			binding: {
+				id: "binding",
+				remoteSubtreeRootId: "root",
+				localAnchorExternalId: "1",
+			},
 			ops: [
 				op({
 					kind: "delete",

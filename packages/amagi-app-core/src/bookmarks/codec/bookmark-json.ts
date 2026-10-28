@@ -1,5 +1,5 @@
 import { scope } from "arktype";
-import type { BookmarkTransferNode } from "./peer-tree";
+import type { BookmarkTransferNode } from "../../sync/peer-tree";
 
 const treeDocument = scope({
 	node: {

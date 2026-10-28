@@ -11,7 +11,6 @@ pub struct Model {
     pub profile_id: Option<Uuid>,
     pub remote_subtree_root_id: Uuid,
     pub local_anchor_external_id: String,
-    pub local_anchor_kind: String,
     pub local_anchor_title: String,
     pub direction: String,
     pub enabled: bool,

@@ -1,7 +1,7 @@
 import { cloneDeep } from "es-toolkit/object";
 import type { LocalCreatedMapping } from "./protocol";
 
-/** The plan this browser previewed last, kept until it is acknowledged. */
+/** The plan the local peer previewed last, kept until it is acknowledged. */
 export interface PendingPlanState {
 	automatic: boolean;
 	planId: string;

@@ -60,22 +60,3 @@ export function materializePeerTree(
 	}
 	return visit(output.anchorId);
 }
-
-/** Destination readback verifies bookmark structure even when a codec also carries import metadata. */
-export function sameOrderedBookmarks(
-	expected: BookmarkTransferNode[],
-	observed: BookmarkTransferNode[],
-): boolean {
-	return (
-		expected.length === observed.length &&
-		expected.every((node, index) => {
-			const actual = observed[index];
-			return (
-				node.nodeType === actual.nodeType &&
-				node.title === actual.title &&
-				node.url === actual.url &&
-				sameOrderedBookmarks(node.children, actual.children)
-			);
-		})
-	);
-}

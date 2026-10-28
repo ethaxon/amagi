@@ -5,7 +5,6 @@ export * from "./errors";
 export * from "./local-bookmark-sync";
 export * from "./local-operation-order";
 export * from "./mapping-rebuild";
-export * from "./netscape-html";
 export type { BookmarkTransferNode } from "./peer-tree";
 export * from "./plan-execution";
 export * from "./preset";

@@ -30,9 +30,11 @@ describe("local bookmark sync across WXT messaging, storage and bookmarks", () =
 	afterEach(() => {
 		vi.restoreAllMocks();
 		vi.unstubAllGlobals();
+		vi.unstubAllEnvs();
 	});
 
-	it("runs a sync from link to acknowledgement", async () => {
+	it("acknowledges a Chrome write with its original URL after native serialization", async () => {
+		vi.stubEnv("BROWSER", "chrome");
 		registerSyncMessageHandler({ authenticated: true });
 
 		const requests = stubSyncFetch();
@@ -50,13 +52,15 @@ describe("local bookmark sync across WXT messaging, storage and bookmarks", () =
 		const binding = await client.upsertBinding({
 			libraryId: "library-1",
 			localAnchorExternalId: "1",
-			localAnchorKind: "toolbar",
 			localAnchorTitle: "Bookmarks bar",
 		});
 		await expect(client.listBindings()).resolves.toEqual([binding]);
 		await expect(client.preview({ binding })).resolves.toMatchObject({
 			planId: "plan-1",
 			status: "draft",
+		});
+		expect(requests.at(-1)?.body).toMatchObject({
+			selection: { excludeNodeTypes: ["separator"] },
 		});
 		await expect(
 			client.resolve({
@@ -109,7 +113,12 @@ describe("local bookmark sync across WXT messaging, storage and bookmarks", () =
 				{ serverNodeId: "node-1", clientExternalId: "900" },
 			],
 			finalLocalNodes: [
-				{ clientExternalId: "900", parentClientExternalId: "1", index: 0 },
+				{
+					clientExternalId: "900",
+					parentClientExternalId: "1",
+					index: 0,
+					url: "https://cloud.example",
+				},
 				{ clientExternalId: "10", parentClientExternalId: "1", index: 1 },
 			],
 		});
@@ -272,7 +281,11 @@ function mockBookmarksBar() {
 		},
 	]);
 	vi.spyOn(bookmarksApi, "create").mockImplementation(async (details) => {
-		const node = { id: "900", title: details.title, url: details.url };
+		const node = {
+			id: "900",
+			title: details.title,
+			url: new URL(details.url).href,
+		};
 		bar.splice(details.index ?? bar.length, 0, node);
 		return node;
 	});
@@ -288,7 +301,6 @@ function stubSyncFetch() {
 		profileId: null,
 		remoteSubtreeRootId: "root",
 		localAnchorExternalId: "1",
-		localAnchorKind: "toolbar",
 		localAnchorTitle: "Bookmarks bar",
 		direction: "bidirectional",
 		enabled: true,
@@ -350,22 +362,8 @@ function stubSyncFetch() {
 								parentClientExternalId: null,
 								nodeType: "bookmark",
 								title: "Cloud",
-								url: "https://cloud.example/",
+								url: "https://cloud.example",
 								targetIndex: 0,
-							},
-							// Chrome has no separators; this one is passed over.
-							{
-								opId: "op:2",
-								kind: "create",
-								phase: 1,
-								serverNodeId: "line-1",
-								clientExternalId: null,
-								parentServerNodeId: "root",
-								parentClientExternalId: null,
-								nodeType: "separator",
-								title: "",
-								url: null,
-								targetIndex: 1,
 							},
 						],
 					});

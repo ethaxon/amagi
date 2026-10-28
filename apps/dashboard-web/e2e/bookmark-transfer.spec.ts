@@ -90,7 +90,7 @@ async function openTransferDialog(page: Page) {
 	return dialog;
 }
 
-test("resumes a Safari HTML writeback and confirms only the complete re-export", async ({
+test("resumes the selected target independently of the peer template and the file format", async ({
 	page,
 }) => {
 	await signIn(page, dashboardBaseUrl);
@@ -109,7 +109,11 @@ test("resumes a Safari HTML writeback and confirms only the complete re-export",
 		mimeType: "text/html",
 		buffer: Buffer.from(html),
 	});
-	const entry = '<DT><A HREF="https://example.org/">Reference</A>';
+	await expect(dialog.getByLabel("Target representation")).toHaveValue(
+		"safari",
+	);
+	await dialog.getByLabel("Target representation").selectOption("chromium");
+	const entry = '<DT><A HREF="about:example">Reference</A>';
 	await dialog
 		.getByLabel("Choose the peer’s current bookmark file")
 		.setInputFiles(upload(`<DL>${entry}</DL>`));
@@ -120,7 +124,7 @@ test("resumes a Safari HTML writeback and confirms only the complete re-export",
 		.getByRole("button", { name: "Download merged bookmarks" })
 		.click();
 	const html = await readFile(await (await downloading).path(), "utf8");
-	expect(html).toContain("https://example.org/");
+	expect(html).toContain("about:example");
 	await dialog.getByLabel("Output format").selectOption("tree_json");
 	const jsonDownload = page.waitForEvent("download");
 	await dialog
@@ -132,7 +136,7 @@ test("resumes a Safari HTML writeback and confirms only the complete re-export",
 		{
 			nodeType: "bookmark",
 			title: "Reference",
-			url: "https://example.org/",
+			url: "about:example",
 			children: [],
 		},
 	]);
@@ -143,16 +147,85 @@ test("resumes a Safari HTML writeback and confirms only the complete re-export",
 		.getByRole("group", { name: "Direction" })
 		.getByText("Two-way sync")
 		.click();
+	await expect(dialog.getByLabel("Target representation")).toBeDisabled();
+	await expect(dialog.getByLabel("Target representation")).toHaveValue(
+		"chromium",
+	);
 	const verify = dialog.getByRole("button", { name: "Verify exported tree" });
 	const observation = dialog.getByLabel("Select a new export from the peer");
 	await observation.setInputFiles(upload(`<DL>${entry}${entry}</DL>`));
 	await verify.click();
 	await expect(dialog.getByText(/The trees differ/)).toBeVisible();
 	await observation.setInputFiles(
-		upload(html.replace("<A HREF=", '<A ID="new-id" HREF=')),
+		upload(
+			"<DL><DT><H3>Imported</H3></DT><DL>" +
+				entry
+					.replace("about:example", "chrome://example/")
+					.replace("<A HREF=", '<A ID="new-id" HREF=') +
+				"</DL></DL>",
+		),
 	);
+	await dialog
+		.getByLabel("Use the contents of the single outer folder")
+		.check();
 	await verify.click();
 	await expect(
 		dialog.getByText("Verified against the peer’s exported tree"),
 	).toBeVisible();
+	const nextPreview = page.waitForRequest(
+		(request) =>
+			request.method() === "POST" &&
+			new URL(request.url()).pathname === "/api/v1/sync/preview",
+	);
+	await dialog.getByRole("button", { name: "Merge preview" }).click();
+	expect((await nextPreview).postDataJSON().localNodes).toMatchObject([
+		{ title: "Reference", url: "about:example" },
+	]);
+	await expect(
+		dialog.getByRole("button", { name: "Apply merge" }),
+	).toBeEnabled();
+});
+
+test("warns before Safari HTML writeback and rejects an export with collapsed bookmarks", async ({
+	page,
+}) => {
+	await signIn(page, dashboardBaseUrl);
+	await createLibrary(page, `Safari ${run}`);
+	const dialog = await openTransferDialog(page);
+	await dialog
+		.getByRole("group", { name: "Direction" })
+		.getByText("Two-way sync")
+		.click();
+	await dialog.getByLabel("Target representation").selectOption("safari");
+	const start = "<H1>Bookmarks</H1><DT><H3>Favorites</H3><DL><p></DL><p>";
+	const first = '<DT><A HREF="https://one.example">Same</A>';
+	const last = '<DT><A HREF="https://two.example">Same</A>';
+	await dialog.getByLabel("Or paste the document").fill(start + first + last);
+	await dialog.getByRole("button", { name: "Merge preview" }).click();
+	await expect(dialog.getByRole("alert")).toContainText("Safari may combine");
+	await dialog.getByRole("button", { name: "Apply merge" }).click();
+	const download = dialog.getByRole("button", {
+		name: "Download merged bookmarks",
+	});
+	await download.click();
+	const warning = page.getByRole("dialog", {
+		name: "The target may change these bookmarks",
+	});
+	await expect(warning).toContainText("Same");
+	const downloading = page.waitForEvent("download");
+	await warning.getByRole("button", { name: "Download HTML anyway" }).click();
+	const html = await readFile(await (await downloading).path(), "utf8");
+	expect(html).toContain("https://one.example");
+	expect(html).toContain("https://two.example");
+	await dialog.getByLabel("Select a new export from the peer").setInputFiles({
+		name: "Bookmarks.html",
+		mimeType: "text/html",
+		buffer: Buffer.from(start + last),
+	});
+	await dialog.getByRole("button", { name: "Verify exported tree" }).click();
+	await expect(dialog.getByRole("alert")).toContainText("The trees differ");
+	await dialog.getByLabel("Output format").selectOption("tree_json");
+	const backup = page.waitForEvent("download");
+	await download.click();
+	expect((await backup).suggestedFilename()).toMatch(/\.json$/u);
 });

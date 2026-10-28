@@ -207,7 +207,6 @@ async fn seed_library_dependents(
         profile_id: Set(Some(profile)),
         remote_subtree_root_id: Set(root_id),
         local_anchor_external_id: Set("bar".into()),
-        local_anchor_kind: Set("toolbar".into()),
         ..Default::default()
     }
     .insert(&owner_txn)

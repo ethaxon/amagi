@@ -2,10 +2,10 @@ export const enSyncPlan = {
 	"syncPlan.accept": "Accept",
 	"syncPlan.actionConflict": "Both sides changed",
 	"syncPlan.actionMatchOnly": "Linked, nothing to change",
-	"syncPlan.actionPullCreate": "Add to this browser",
-	"syncPlan.actionPullDelete": "Delete from this browser",
-	"syncPlan.actionPullMove": "Move in this browser",
-	"syncPlan.actionPullUpdate": "Update in this browser",
+	"syncPlan.actionPullCreate": "Add to the peer",
+	"syncPlan.actionPullDelete": "Delete from the peer",
+	"syncPlan.actionPullMove": "Move on the peer",
+	"syncPlan.actionPullUpdate": "Update on the peer",
 	"syncPlan.actionPushCreate": "Add to the cloud",
 	"syncPlan.actionPushDelete": "Delete from the cloud",
 	"syncPlan.actionPushMove": "Move in the cloud",
@@ -27,11 +27,11 @@ export const enSyncPlan = {
 	"syncPlan.blockedByWrapper":
 		"Choose what to do with the wrapping folder first.",
 	"syncPlan.bulkAcceptSuggested": "Accept all suggested matches",
-	"syncPlan.bulkBrowserTitles": "Keep this browser’s titles",
+	"syncPlan.bulkPeerTitles": "Keep peer titles",
 	"syncPlan.bulkCloudTitles": "Keep the cloud’s titles",
 	"syncPlan.bulkConflicts": "All undecided conflicts",
 	"syncPlan.bulkKeepBoth": "Keep both for all",
-	"syncPlan.bulkKeepBrowser": "Keep browser for all",
+	"syncPlan.bulkKeepPeer": "Keep peer version for all",
 	"syncPlan.bulkKeepCloud": "Keep cloud for all",
 	"syncPlan.bulkTitleConflicts": "Conflicts in the title only",
 	"syncPlan.changeCounts":
@@ -99,13 +99,14 @@ export const enSyncPlan = {
 	"syncPlan.folderSync": "Folder sync",
 	"syncPlan.folderSyncHint":
 		"Links a browser folder to a library folder. Every merge is previewed first.",
+	"syncPlan.projectedLocalUrl": "The target may save {original} as {url}.",
 	"syncPlan.inFolder": "In {folder}",
 	"syncPlan.inLinkedFolder": "Directly in the linked folder",
 	"syncPlan.initialReconcile": "Initial Reconcile",
 	"syncPlan.initialReconcileHint":
 		"These folders have not been synced before, so matching items are linked and the rest is added to both. Nothing is deleted.",
 	"syncPlan.keepBoth": "Keep both",
-	"syncPlan.keepBrowser": "Keep browser",
+	"syncPlan.keepPeer": "Keep peer version",
 	"syncPlan.keepCloud": "Keep cloud",
 	"syncPlan.lastSynced": "Last synced",
 	"syncPlan.linkFolder": "Link folder",
@@ -155,15 +156,14 @@ export const enSyncPlan = {
 	"syncPlan.untitled": "Untitled",
 	"syncPlan.versionsOf": "Versions of {title}",
 	"syncPlan.wrapperExplanation":
-		"In this browser, “{title}” now holds {count} {count:item|items} ({percent}) that sit directly in the linked folder in the cloud. Choose which structure to keep.",
+		"On the peer, “{title}” now holds {count} {count:item|items} ({percent}) that sit directly in the linked folder in the cloud. Choose which structure to keep.",
 	"syncPlan.wrapperFlatten": "Keep the cloud’s flat structure",
 	"syncPlan.wrapperFlattenHint":
-		"Moves the contents out of the new folder in this browser.",
+		"Moves the contents out of the new folder on the peer.",
 	"syncPlan.wrapperReanchor": "Link the inner folder instead",
 	"syncPlan.wrapperReanchorHint":
-		"The new folder stays in this browser and is not synced.",
+		"The new folder stays on the peer and is not synced.",
 	"syncPlan.wrapperSyncToCloud": "Add the new folder to the cloud",
-	"syncPlan.wrapperSyncToCloudHint":
-		"The cloud and your other browsers get the same structure.",
+	"syncPlan.wrapperSyncToCloudHint": "Use this structure in the cloud.",
 	"syncPlan.wrapperTitle": "“{title}” was put around your synced bookmarks",
 } as const;

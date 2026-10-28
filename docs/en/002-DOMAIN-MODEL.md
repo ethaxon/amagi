@@ -356,7 +356,7 @@ Divergent peer changes appear as merge plan items with the relevant values, conf
 
 ### 7.6 SyncPeerBinding
 
-An owner-scoped binding pairs a sync peer's native folder or root ID with a folder subtree in a normal library. It stores the local anchor kind and title, remote root, optional profile, direction, and enabled state. A sync peer and local anchor identify at most one binding. The roots provide structural context for their descendants. Reanchoring can move the local anchor to an existing inner folder without changing cloud node identities.
+An owner-scoped binding pairs a sync peer's native folder or root ID with a folder subtree in a normal library. It stores the local anchor ID and title, remote root, optional profile, direction, and enabled state. A sync peer and local anchor identify at most one binding. The roots provide structural context for their descendants. Reanchoring can move the local anchor to an existing inner folder without changing cloud node identities.
 
 ### 7.7 SyncBindingObservation
 

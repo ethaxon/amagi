@@ -19,7 +19,7 @@ Web UI 见 `007-WEB-UI.md`。
 
 ### 2.2 共享核心逻辑，最小适配器
 
-把 diff、projection、preview 解析等逻辑放在共享包中。平台适配器只负责与浏览器 API 交互。
+Dashboard 与扩展共用 app-core 的书签编解码器与纯目标表示规则。扩展适配器负责原生 API、权限、节点标识和写入记录。服务端根据通用范围与有序树计算合并。
 
 ### 2.3 WXT 作为扩展壳层，不作为核心层
 
@@ -52,9 +52,11 @@ Safari 是特例。首阶段不应承诺完整原生书签树双向同步。
 共享同步操作位于 `packages/amagi-app-core/src/sync`：
 
 ```typescript
+type LocalBookmarkScope = Pick<SyncBindingRef, "id" | "localAnchorExternalId" | "remoteSubtreeRootId">;
+
 interface LocalApplyOptions {
   ops: readonly LocalApplyOp[];
-  localAnchorExternalId: string;
+  binding: LocalBookmarkScope;
   knownMappings?: readonly LocalCreatedMapping[];
   completedMappings?: readonly LocalCreatedMapping[];
 }
@@ -64,11 +66,11 @@ interface LocalApplyResult {
 }
 
 interface LocalBookmarkAdapter {
-  getCapabilities(): Promise<LocalBookmarkCapabilities> | LocalBookmarkCapabilities;
-  loadBookmarkTree(): Promise<LocalBookmarkSnapshot>;
-  loadSubtree(options: {
-    localAnchorExternalId: string;
-  }): Promise<LocalNodeSnapshot[]>;
+  scopeSelection(selection?: SyncSelection): SyncSelection | undefined;
+  loadBookmarkTree(options: {
+    bindings: readonly LocalBookmarkScope[];
+  }): Promise<LocalBookmarkSnapshot>;
+  loadSubtree(binding: LocalBookmarkScope): Promise<LocalNodeSnapshot[]>;
   applyLocalPlan(options: LocalApplyOptions): Promise<LocalApplyResult>;
 }
 ```
@@ -77,7 +79,7 @@ interface LocalBookmarkAdapter {
 - 在 `amagi-app-core/src/sync` 中，`protocol.ts` 定义通信协议类型，`api-client.ts` 发送请求。`session.ts` 注册同步对端、打开或刷新会话，`binding.ts` 管理文件夹绑定。
 - `preset.ts` 定义预设的绑定、方向和筛选条件。`preview.ts` 为手动预览和定时扫描读取绑定的子树。`scheduled-sync.ts` 决定仅报告计数，还是自动应用无冲突的计划。`storage.ts` 按绑定保存待处理计划和中断恢复进度。
 - `plan-execution.ts` 在提交前核对 `snapshot.ts` 计算的子树摘要，执行本地操作并发送回执。`local-operation-order.ts` 决定本地操作顺序。`mapping-rebuild.ts` 从快照提取文件夹路径以重建映射。
-- WXT / WebExtension adapter 只负责真实浏览器 API 调用、能力探测与本地 state 落盘。
+- WXT / WebExtension 适配器负责浏览器 API 调用、能力探测、原生书签与领域快照之间的转换和本地状态持久化。
 - `loadBookmarkTree` 读取整棵浏览器树，只有重建映射需要它。同步只读写已关联的文件夹。
 - 预览由用户操作或定时任务触发。浏览器书签变更事件不会直接触发同步。
 
@@ -99,8 +101,8 @@ interface LocalBookmarkAdapter {
 
 分隔符：
 
-- Firefox 声明了 `BookmarkTreeNodeType.SEPARATOR`，可以创建分隔符。Chrome 与其他 Chromium 浏览器没有分隔符，否则会创建成文件夹，因此在那里跳过分隔符的创建且不报错，其后的索引自动补位。
-- 被跳过的分隔符没有映射，回执的 `localCreatedMappings` 与 `finalLocalNodes` 都不包含它。服务端仅对分隔符接受这种缺失，并保留云端的分隔符。
+- 扩展通过 `BookmarkTreeNodeType.SEPARATOR` 判断原生分隔符支持。没有该能力时，`scopeSelection` 在预览和后台扫描前将 `separator` 加入本次排除列表。计划按实际写入的节点计算索引，保留云端分隔符。
+- 如果执行时发现计划要求创建无法表示的节点，适配器在首次写入之前以 `invalid_local_plan` 拒绝。重新预览时按当前能力确定范围。
 
 回执：本地部分完成后重新读取锚点子树，作为 `finalLocalNodes` 发送；`reanchor_to_inner_root` 时使用计划移到的新锚点。只有回执被接受，才推进服务端的 cursor、清除待处理计划，并把这次同步记为完成。
 
@@ -130,7 +132,7 @@ interface LocalBookmarkAdapter {
 WXT 扩展使用以下 WebExtension 能力：
 
 - `apps/extension-web/src/bookmarks`
-  - `createBookmarkAdapter({ browser })`
+  - `createBookmarkAdapter({ browser, storage })`
   - `bookmarkCapabilities(browser)`
   - `listLocalBookmarkAnchors(browser)`
   - `browser.bookmarks.getTree()` → `LocalBookmarkSnapshot`，包含根 ID 和父节点在前的 `LocalNodeSnapshot[]`
@@ -150,7 +152,10 @@ WXT 扩展使用以下 WebExtension 能力：
 
 - 支持按浏览器原生 folder id / path 选择同步源与目标子树，不默认整棵树同步。
 - 扩展用原生 ID 和父子关系标识书签文件夹（`LocalBookmarkAnchor`）。仅在根的直接子目录上识别特殊角色，优先读取 `folderType`，缺失时精确匹配已知的 Chromium 或 Firefox 内置 ID。未知目录按普通文件夹处理，不用标题或界面语言推断角色。受管理目录及其子目录标记为只读。
-- 绑定保留浏览器原始标题，包括空字符串。界面根据父子关系生成路径，根目录名称及空标题的兜底文案随界面语言变化。缺少 `browser.bookmarks` API 或目标不可写时返回类型化错误。
+- 两端按选定的目标表示生成预览和冲突解决后的地址提示。浏览器可能把 `https://example.test` 序列化为 `https://example.test/`。Chrome 还会把 `about:example` 保存为 `chrome://example/`，保留 `about:blank` 和 `about:srcdoc`。提示只属于本地视图，不参与合并。
+- 原生创建或更新返回预期的转换结果后，扩展在本地写入完成或中断时，按绑定、云端子树根和原生节点 ID 批量保存原始地址、原生地址和可用的创建时间。回执、重试和后续预览只在原生地址与创建时间仍匹配时还原原始地址。改名保留记录，读到改址、删除或 ID 复用时清除失效记录。没有写入记录的原生地址原样保留。删除绑定时清除该绑定的记录。
+- 重建映射时仅在当前同步对端和书签库的绑定文件夹内使用相应记录。文件校验按本次计划选择的目标表示预测地址，不访问原生写入记录。只有 Chromium 表示使用 Chrome 地址转换规则。
+- 扩展提供本地存储标识、读写能力和首选文件夹。原生目录角色只用于本地选择器。绑定保留浏览器原始标题，包括空字符串。界面根据父子关系生成路径，根目录名称及空标题的兜底文案随界面语言变化。缺少 `browser.bookmarks` API 或目标不可写时返回类型化错误。
 - 扩展将选中的原生文件夹读成节点快照，通过书签 API 执行已确认的计划。单向传输与双向同步共用绑定、预览、冲突解决与应用流程。排除规则同时作用于两侧树。
 
 后续扩展规划（不在当前基础闭环中承诺）：Firefox / Safari 真实浏览器侧载自动化。
@@ -270,6 +275,8 @@ Firefox 与 Chromium 共用 WXT 应用和 WebExtension 适配器。Firefox 构�
 ### 6.1 基本立场
 
 Safari 不作为首阶段"原生书签树完整双向同步"平台。
+
+Safari 文件预设保留原始 URL 拼写，包括主机名大小写和显式端口。重新导出后，地址必须逐字匹配。Safari 的 HTML 导入可能丢弃分隔符，将同一目录中标题完全相同的书签合并到最后一个地址，或合并同名的同级文件夹。名为 `Bookmarks Bar` 的文件夹内容可能移到个人收藏。预检按父节点、节点类型和区分大小写的标题判断风险。相同名称本身不改变节点身份或合并规则。
 
 ### 6.2 首阶段支持目标
 

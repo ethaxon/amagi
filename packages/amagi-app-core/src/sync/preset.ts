@@ -1,4 +1,5 @@
 import { type } from "arktype";
+import { LocalNodeType } from "./protocol";
 
 export const SyncDirection = {
 	Bidirectional: "bidirectional",
@@ -17,6 +18,7 @@ export const syncBindingRefSchema = type({
 });
 export type SyncBindingRef = typeof syncBindingRefSchema.infer;
 export const syncSelectionSchema = type({
+	"excludeNodeTypes?": type.enumerated(...Object.values(LocalNodeType)).array(),
 	excludePaths: "string[]",
 	excludeTitles: "string[]",
 	replaceDestination: "boolean",

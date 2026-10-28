@@ -208,7 +208,7 @@ export const zhCnSync = {
 	"sync.theScanFailedReason": "扫描失败：{reason}",
 	"sync.thereNoFolderExclude": "没有可排除的文件夹",
 	"sync.thereNoLinkClear": "没有可清除的链接",
-	"sync.thisBrowser": "此浏览器",
+	"sync.peer": "同步对端",
 	"sync.thisLibraryIsEmpty": "此库为空。",
 	"sync.unknownError": "未知错误",
 	"sync.unmatchedInTheLibrary": "库中未匹配",

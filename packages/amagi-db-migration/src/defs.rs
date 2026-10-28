@@ -318,7 +318,6 @@ pub enum SyncPeerBindings {
     ProfileId,
     RemoteSubtreeRootId,
     LocalAnchorExternalId,
-    LocalAnchorKind,
     LocalAnchorTitle,
     Direction,
     Enabled,

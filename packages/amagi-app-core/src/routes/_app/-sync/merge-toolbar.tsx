@@ -5,7 +5,7 @@ import Search from "@lucide/solid/icons/search";
 import WandSparkles from "@lucide/solid/icons/wand-sparkles";
 import { createMemo, createUniqueId, For, Show } from "solid-js";
 import { useI18n } from "../../../i18n";
-import type { MergeBulkActionKind, SyncMergePlanResponse } from "../../../sync";
+import type { LocalMergePlan, MergeBulkActionKind } from "../../../sync";
 import {
 	bulkActionGroups,
 	tierFilterLabels,
@@ -19,7 +19,7 @@ import {
 
 /** Decides many items at once, walks the conflicts, and narrows the preview. */
 export function MergeToolbar(props: {
-	plan: SyncMergePlanResponse;
+	plan: LocalMergePlan;
 	busy: boolean;
 	tier: MergeTierFilter;
 	query: string;

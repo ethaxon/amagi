@@ -7,10 +7,9 @@ describe("bookmark capabilities", () => {
 		expect(bookmarkCapabilities({})).toMatchObject({
 			canReadBookmarks: false,
 			canWriteBookmarks: false,
-			canCreateSeparators: false,
 		});
 	});
-	it("allows a browser with removeTree alone to write and reports native separator support", () => {
+	it("allows a browser with removeTree alone to write", () => {
 		const bookmarks = new FakeBookmarks([]);
 		const api = {
 			getTree: bookmarks.getTree,
@@ -18,11 +17,9 @@ describe("bookmark capabilities", () => {
 			update: bookmarks.update,
 			move: bookmarks.move,
 			removeTree: async () => {},
-			BookmarkTreeNodeType: { SEPARATOR: "separator" },
 		};
 		expect(bookmarkCapabilities({ bookmarks: api })).toMatchObject({
 			canWriteBookmarks: true,
-			canCreateSeparators: true,
 		});
 		const { removeTree, ...readOnly } = api;
 		expect(

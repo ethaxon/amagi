@@ -390,7 +390,7 @@ When execution is requested, `details_json.executedAction` stores the result alo
 
 ### 5.7 `sync_peer_bindings`
 
-Stores the owner, sync peer, library, optional profile, cloud subtree root, native anchor ID, kind and title, direction, enabled flag, and timestamps. A unique index on `(peer_id, local_anchor_external_id)` supports binding upserts. An index on `(owner_user_id, peer_id, library_id)` supports owner-scoped listing. Removing the profile clears the optional reference.
+Stores the owner, sync peer, library, optional profile, cloud subtree root, local anchor ID and title, direction, enabled flag, and timestamps. A unique index on `(peer_id, local_anchor_external_id)` supports binding upserts. An index on `(owner_user_id, peer_id, library_id)` supports owner-scoped listing. Removing the profile clears the optional reference.
 
 ### 5.8 `sync_binding_observations`
 

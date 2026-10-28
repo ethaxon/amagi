@@ -16,9 +16,6 @@ macro_rules! wire_enum {
 wire_enum!(SyncDirection {
     Bidirectional => "bidirectional", Pull => "pull", Push => "push",
 });
-wire_enum!(LocalAnchorKind {
-    Toolbar => "toolbar", Other => "other", Mobile => "mobile", Folder => "folder", Root => "root",
-});
 wire_enum!(MergePlanStatus {
     Draft => "draft", Ready => "ready", Applied => "applied", Acked => "acked", Expired => "expired",
 });
@@ -107,7 +104,6 @@ pub struct PutSyncBindingRequest {
     pub profile_id: Option<String>,
     pub remote_subtree_root_id: Option<String>,
     pub local_anchor_external_id: String,
-    pub local_anchor_kind: LocalAnchorKind,
     pub local_anchor_title: String,
     pub direction: Option<SyncDirection>,
     pub enabled: Option<bool>,
@@ -122,7 +118,6 @@ pub struct SyncPeerBindingView {
     pub profile_id: Option<String>,
     pub remote_subtree_root_id: String,
     pub local_anchor_external_id: String,
-    pub local_anchor_kind: LocalAnchorKind,
     pub local_anchor_title: String,
     pub direction: SyncDirection,
     pub enabled: bool,
@@ -146,6 +141,7 @@ pub struct DeleteSyncBindingResponse {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct TreeSelection {
+    pub exclude_node_types: Vec<NodeType>,
     pub exclude_paths: Vec<String>,
     pub exclude_titles: Vec<String>,
     pub replace_destination: bool,
@@ -168,6 +164,8 @@ pub struct PreviewScope {
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncPreviewRequest {
+    /// Opaque adapter identifier, echoed when resuming a plan.
+    pub representation_key: Option<String>,
     pub expected_scope: Option<PreviewScope>,
     /// Input ids distinguish nodes only within this observation.
     #[serde(default)]
@@ -178,7 +176,6 @@ pub struct SyncPreviewRequest {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub create_metadata: std::collections::BTreeMap<String, amagi_bookmarks::UpdateNodeMetaRequest>,
     pub local_snapshot_complete: bool,
-    pub can_create_separators: bool,
     pub binding_id: String,
     pub profile_id: Option<String>,
     pub direction_override: Option<SyncDirection>,
@@ -215,6 +212,8 @@ pub struct PreviewSummaryQuery {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncMergePlanResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub representation_key: Option<String>,
     pub plan_id: String,
     pub binding_id: String,
     pub library_id: String,

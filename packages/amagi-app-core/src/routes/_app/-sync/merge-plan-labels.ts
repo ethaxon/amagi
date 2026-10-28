@@ -53,7 +53,7 @@ export const mergeConflictLabels: Record<MergeConflictKind, SimpleMessageKey> =
 export const mergeDecisionLabels = {
 	[MergeItemDecision.AcceptMatch]: "syncPlan.accept",
 	[MergeItemDecision.SplitMatch]: "syncPlan.undoMatch",
-	[MergeItemDecision.KeepLocal]: "syncPlan.keepBrowser",
+	[MergeItemDecision.KeepLocal]: "syncPlan.keepPeer",
 	[MergeItemDecision.KeepRemote]: "syncPlan.keepCloud",
 	[MergeItemDecision.KeepBoth]: "syncPlan.keepBoth",
 	[MergeItemDecision.CustomEdit]: "syncPlan.customEdit",
@@ -89,7 +89,7 @@ export const bulkActionGroups: ReadonlyArray<{
 		actions: [
 			{
 				kind: MergeBulkActionKind.ResolveConflictsKeepLocal,
-				label: "syncPlan.bulkKeepBrowser",
+				label: "syncPlan.bulkKeepPeer",
 			},
 			{
 				kind: MergeBulkActionKind.ResolveConflictsKeepRemote,
@@ -110,7 +110,7 @@ export const bulkActionGroups: ReadonlyArray<{
 			},
 			{
 				kind: MergeBulkActionKind.ResolveTitleConflictsKeepLocal,
-				label: "syncPlan.bulkBrowserTitles",
+				label: "syncPlan.bulkPeerTitles",
 			},
 		],
 	},

@@ -43,11 +43,12 @@ export async function applyAndAckSyncPlan(options: {
 		throw new SyncDomainError({
 			code: SyncErrorCode.LocalTreeChanged,
 			message:
-				"This browser no longer has the preview this plan belongs to. Preview again.",
+				"The local preview for this plan is no longer available. Preview again.",
 		});
 	}
 	if (!stored.serverApplied) {
 		const currentNodes = await adapter.loadSubtree({
+			...binding,
 			localAnchorExternalId: stored.localAnchorExternalId,
 		});
 		const matches =
@@ -58,8 +59,7 @@ export async function applyAndAckSyncPlan(options: {
 		if (!matches) {
 			throw new SyncDomainError({
 				code: SyncErrorCode.LocalTreeChanged,
-				message:
-					"This browser's bookmarks changed after the preview. Preview again.",
+				message: "Local bookmarks changed after the preview. Preview again.",
 			});
 		}
 	}
@@ -91,11 +91,12 @@ export async function applyAndAckSyncPlan(options: {
 		await storage.saveState(state);
 	}
 
+	const targetBinding = { ...binding, localAnchorExternalId };
 	let createdMappings: PendingPlanState["createdMappings"];
 	try {
 		const local = await adapter.applyLocalPlan({
+			binding: targetBinding,
 			ops: applied.localApplyOps,
-			localAnchorExternalId,
 			knownMappings: [
 				{
 					serverNodeId: binding.remoteSubtreeRootId,
@@ -114,9 +115,7 @@ export async function applyAndAckSyncPlan(options: {
 	}
 	await recordCreatedMappings(createdMappings);
 
-	const finalLocalNodes = await adapter.loadSubtree({
-		localAnchorExternalId,
-	});
+	const finalLocalNodes = await adapter.loadSubtree(targetBinding);
 	const ack = await api.ackSyncPlan({
 		planId,
 		request: {

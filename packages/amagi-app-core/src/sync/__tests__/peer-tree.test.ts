@@ -1,10 +1,10 @@
 import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
-import { parseBookmarkTreeJson } from "../bookmark-json";
+import { parseBookmarkTreeJson } from "../../bookmarks/codec/bookmark-json";
 import {
 	parseNetscapeBookmarksForWeb,
 	serializeNetscapeBookmarks,
-} from "../netscape-html";
+} from "../../bookmarks/codec/netscape-html";
 import { materializePeerTree, snapshotPeerTree } from "../peer-tree";
 
 globalThis.DOMParser = new JSDOM().window.DOMParser;

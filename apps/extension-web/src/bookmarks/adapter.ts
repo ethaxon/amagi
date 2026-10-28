@@ -1,3 +1,5 @@
+import { scopeBookmarkSelection } from "@ethaxon/amagi-app-core/bookmarks/representation";
+import type { StorageArea } from "@ethaxon/amagi-app-core/storage";
 import type {
 	LocalApplyOp,
 	LocalApplyOptions,
@@ -17,6 +19,7 @@ import {
 } from "@ethaxon/amagi-app-core/sync";
 import type { BookmarkAccess, BrowserBookmarkNode } from "./api";
 import { bookmarkCapabilities } from "./capabilities";
+import { BookmarkUrlProjections } from "./url-projection";
 
 export class BookmarkAdapterError extends Error {
 	public readonly code: string;
@@ -42,22 +45,48 @@ export async function loadBrowserBookmarkRoot(
 	return root;
 }
 
+function supportsSeparators(browser: BookmarkAccess) {
+	return browser.bookmarks?.BookmarkTreeNodeType?.SEPARATOR !== undefined;
+}
+
 export function createBookmarkAdapter(options: {
 	browser: BookmarkAccess;
+	storage: StorageArea;
 }): LocalBookmarkAdapter {
+	const { browser, storage } = options;
 	return {
-		getCapabilities: () => bookmarkCapabilities(options.browser),
-		async loadBookmarkTree() {
-			const root = await loadBrowserBookmarkRoot(options.browser);
-			return { rootId: root.id, nodes: snapshotChildren(root) };
+		scopeSelection(selection) {
+			return scopeBookmarkSelection({
+				selection,
+				supportsSeparators: supportsSeparators(browser),
+			});
 		},
-		loadSubtree: ({ localAnchorExternalId }) =>
-			extractLocalSubtree({
-				browser: options.browser,
-				localAnchorExternalId,
-			}),
-		applyLocalPlan: (planOptions) =>
-			applyLocalPlan({ browser: options.browser, ...planOptions }),
+		async loadBookmarkTree({ bindings }) {
+			const root = await loadBrowserBookmarkRoot(browser);
+			const byAnchor = new Map<string, BookmarkUrlProjections>();
+			for (const binding of bindings) {
+				const urls = await BookmarkUrlProjections.load({ storage, binding });
+				byAnchor.set(binding.localAnchorExternalId, urls);
+			}
+			return { rootId: root.id, nodes: snapshotChildren(root, byAnchor) };
+		},
+		async loadSubtree(binding) {
+			const urls = await BookmarkUrlProjections.load({ storage, binding });
+			return extractLocalSubtree({
+				browser,
+				localAnchorExternalId: binding.localAnchorExternalId,
+				urls,
+			});
+		},
+		async applyLocalPlan({ binding, ...planOptions }) {
+			const urls = await BookmarkUrlProjections.load({ storage, binding });
+			return applyLocalPlan({
+				browser,
+				urls,
+				localAnchorExternalId: binding.localAnchorExternalId,
+				...planOptions,
+			});
+		},
 	};
 }
 
@@ -89,6 +118,7 @@ export async function listLocalBookmarkAnchors(
 			parentId,
 			title: node.title ?? "",
 			rootKind,
+			preferred: rootKind === LocalBookmarkAnchorKind.Toolbar,
 			canReadChildren: capabilities.canReadBookmarks,
 			canWriteChildren:
 				capabilities.canWriteBookmarks && parentId !== null && !readOnly,
@@ -100,6 +130,7 @@ export async function listLocalBookmarkAnchors(
 }
 
 export async function extractLocalSubtree(options: {
+	urls?: BookmarkUrlProjections;
 	browser: BookmarkAccess;
 	localAnchorExternalId: string;
 }): Promise<LocalNodeSnapshot[]> {
@@ -107,17 +138,28 @@ export async function extractLocalSubtree(options: {
 		requireBookmarks(options.browser),
 		options.localAnchorExternalId,
 	);
-	return snapshotChildren(anchor);
+	const { urls } = options;
+	const nodes = snapshotChildren(
+		anchor,
+		urls && new Map([[options.localAnchorExternalId, urls]]),
+	);
+	await urls?.prune();
+	return nodes;
 }
 
 function snapshotChildren(
 	anchor: BrowserBookmarkNode | null | undefined,
+	byAnchor?: ReadonlyMap<string, BookmarkUrlProjections>,
 ): LocalNodeSnapshot[] {
 	if (!anchor?.children) {
 		throw anchorNotFound();
 	}
 	const snapshots: LocalNodeSnapshot[] = [];
-	const visit = (parent: BrowserBookmarkNode): void => {
+	const visit = (
+		parent: BrowserBookmarkNode,
+		inherited?: BookmarkUrlProjections,
+	): void => {
+		const urls = byAnchor?.get(parent.id) ?? inherited;
 		for (const [index, node] of (parent.children ?? []).entries()) {
 			if (node.type === "folder" && !node.children) throw anchorNotFound();
 			const nodeType = node.children
@@ -131,10 +173,13 @@ function snapshotChildren(
 				parentClientExternalId: parent.id,
 				nodeType,
 				title: node.title ?? "",
-				url: nodeType === LocalNodeType.Bookmark ? (node.url ?? null) : null,
+				url:
+					nodeType === LocalNodeType.Bookmark
+						? (urls?.originalUrl(node) ?? node.url ?? null)
+						: null,
 				index,
 			});
-			visit(node);
+			visit(node, urls);
 		}
 	};
 	visit(anchor);
@@ -146,7 +191,11 @@ function snapshotChildren(
  * the browser's current tree first, so a plan that no longer fits writes nothing.
  */
 export async function applyLocalPlan(
-	options: LocalApplyOptions & { browser: BookmarkAccess },
+	options: Omit<LocalApplyOptions, "binding"> & {
+		localAnchorExternalId: string;
+		browser: BookmarkAccess;
+		urls?: BookmarkUrlProjections;
+	},
 ): Promise<LocalApplyResult> {
 	const bookmarks = requireBookmarks(options.browser);
 	const [root] = await bookmarks.getTree();
@@ -171,14 +220,10 @@ export async function applyLocalPlan(
 			clientIds.set(op.serverNodeId, op.clientExternalId);
 		}
 	}
-	const canCreateSeparators =
-		bookmarks.BookmarkTreeNodeType?.SEPARATOR !== undefined;
 	const ops = orderLocalOperations(options.ops).filter(
 		(op) =>
 			op.kind !== LocalApplyOpKind.Create ||
-			(!completedServerIds.has(op.serverNodeId) &&
-				// Without a URL, Chrome would make a folder of it.
-				(canCreateSeparators || op.nodeType !== LocalNodeType.Separator)),
+			!completedServerIds.has(op.serverNodeId),
 	);
 	const createdIds = new Map(
 		completed.map((mapping) => [
@@ -205,6 +250,13 @@ export async function applyLocalPlan(
 			.map((op) => op.serverNodeId),
 	);
 	for (const op of ops) {
+		if (
+			op.kind === LocalApplyOpKind.Create &&
+			op.nodeType === LocalNodeType.Separator &&
+			!supportsSeparators(options.browser)
+		) {
+			throw invalidPlan(op, "this browser cannot create a separator");
+		}
 		const isPlaced =
 			op.kind === LocalApplyOpKind.Create || op.kind === LocalApplyOpKind.Move;
 		const parentId = resolveParentId(op);
@@ -225,7 +277,7 @@ export async function applyLocalPlan(
 	}
 
 	const localCreatedMappings = [...completed];
-	try {
+	async function writeOperations() {
 		for (const op of ops) {
 			const id = clientIds.get(op.serverNodeId) ?? "";
 			const parentId = resolveParentId(op) ?? options.localAnchorExternalId;
@@ -247,6 +299,7 @@ export async function applyLocalPlan(
 						serverNodeId: op.serverNodeId,
 						clientExternalId: created.id,
 					});
+					options.urls?.record(created, op.url);
 					tree.place({
 						id: created.id,
 						parentId,
@@ -255,14 +308,16 @@ export async function applyLocalPlan(
 					});
 					break;
 				}
-				case LocalApplyOpKind.Update:
-					await bookmarks.update(id, {
+				case LocalApplyOpKind.Update: {
+					const updated = await bookmarks.update(id, {
 						title: op.title,
 						...(op.nodeType === LocalNodeType.Bookmark && op.url
 							? { url: op.url }
 							: {}),
 					});
+					options.urls?.record(updated, op.url);
 					break;
+				}
 				case LocalApplyOpKind.Move: {
 					const index = tree.clampIndex({
 						parentId,
@@ -292,6 +347,10 @@ export async function applyLocalPlan(
 					break;
 			}
 		}
+	}
+	try {
+		// Persist the successful prefix on interruption, once per batch of native writes.
+		await writeOperations().finally(() => options.urls?.flush());
 	} catch (error) {
 		throw new LocalApplyError({
 			message: error instanceof Error ? error.message : String(error),

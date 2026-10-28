@@ -2,9 +2,9 @@ import { createSignal, createUniqueId, For, Show, untrack } from "solid-js";
 import { Field } from "../../../components/ui/field";
 import { useI18n } from "../../../i18n";
 import {
+	type LocalMergePlanItem,
 	MergeItemDecision,
 	type MergeItemStateView,
-	type MergePlanItemView,
 	type SyncItemResolutionInput,
 } from "../../../sync";
 import { normalizeUrlInput } from "../libraries/-tree-model";
@@ -12,7 +12,7 @@ import { isChangedField, MergeSide } from "./merge-plan-model";
 
 const versions = [
 	{ label: "syncPlan.lastSynced", state: "baseState", side: null },
-	{ label: "sync.thisBrowser", state: "localState", side: MergeSide.Local },
+	{ label: "sync.peer", state: "localState", side: MergeSide.Local },
 	{ label: "syncPlan.cloud", state: "remoteState", side: MergeSide.Remote },
 ] as const;
 
@@ -22,8 +22,8 @@ const fields = [
 	{ label: "common.folder", field: "parentPath" },
 ] as const;
 
-/** An item as both sides last had it, as this browser has it, and as the cloud does. */
-export function ThreeWayComparison(props: { item: MergePlanItemView }) {
+/** Compare the last synchronized values with the current peer and cloud observations. */
+export function ThreeWayComparison(props: { item: LocalMergePlanItem }) {
 	const { t } = useI18n();
 	return (
 		<ul
@@ -122,7 +122,7 @@ function FieldValue(props: {
 
 /** Asks for the outcome itself instead of one of the sides. */
 export function CustomEditForm(props: {
-	item: MergePlanItemView;
+	item: LocalMergePlanItem;
 	busy: boolean;
 	/** Resolves to whether the decision was saved. */
 	onSubmit: (resolution: SyncItemResolutionInput) => Promise<boolean>;

@@ -49,7 +49,6 @@ describe("manual sync background requests", () => {
 		const input = {
 			libraryId: "library-1",
 			localAnchorExternalId: "1",
-			localAnchorKind: "toolbar",
 			localAnchorTitle: "Bar",
 		} as const;
 		const request = {

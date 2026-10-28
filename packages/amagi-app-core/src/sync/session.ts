@@ -1,4 +1,3 @@
-import type { LocalBookmarkAdapter } from "./adapter";
 import { SyncApiError } from "./errors";
 import type { SyncProfileView } from "./profile";
 import type {
@@ -67,12 +66,12 @@ export class SyncSessionCache {
 export interface SyncRegistrationMetadata {
 	hostProfileName?: string | null;
 	installationId: string;
-	localStoreKey?: string;
+	localStoreKey: string;
+	capabilities: Record<string, unknown>;
 }
 
 export interface OpenSyncSessionOptions {
 	api: Pick<AmagiSyncApi, "registerPeer" | "startSession">;
-	adapter: Pick<LocalBookmarkAdapter, "getCapabilities">;
 	storage: SyncStorage;
 	registration: SyncRegistrationMetadata;
 	/** Told which profile the server chose; must not fail. */
@@ -90,8 +89,6 @@ async function registerSyncPeer(
 	baseState: SyncState,
 	existingPeerId?: string,
 ) {
-	const { canReadBookmarks, canWriteBookmarks } =
-		await options.adapter.getCapabilities();
 	const buildRegisterRequest = (
 		spokeId: string | null,
 	): RegisterPeerRequest => ({
@@ -102,8 +99,8 @@ async function registerSyncPeer(
 		peer: {
 			...(existingPeerId && { existingPeerId }),
 			hostProfileName: options.registration.hostProfileName ?? null,
-			localStoreKey: options.registration.localStoreKey ?? "browser-bookmarks",
-			capabilities: { canReadBookmarks, canWriteBookmarks },
+			localStoreKey: options.registration.localStoreKey,
+			capabilities: options.registration.capabilities,
 		},
 	});
 	const existingSpokeId = baseState.spokeId ?? null;
@@ -187,13 +184,13 @@ function buildSessionCacheKey(options: OpenSyncSessionOptions): string {
 		options.sessionCacheKey ??
 		[
 			options.registration.installationId,
-			options.registration.localStoreKey ?? "browser-bookmarks",
+			options.registration.localStoreKey,
 			options.registration.hostProfileName ?? "",
 		].join("\0")
 	);
 }
 
-/** Registers this browser when needed and starts a session, whatever it is about to sync. */
+/** Registers the local peer when needed and starts a session, whatever it is about to sync. */
 export async function openSyncSession(
 	options: OpenSyncSessionOptions,
 ): Promise<OpenedSyncSession> {

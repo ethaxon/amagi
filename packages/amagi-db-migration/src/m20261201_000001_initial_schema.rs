@@ -960,17 +960,12 @@ fn sync_peer_bindings_table() -> TableCreateStatement {
         .col(uuid_null(Binding::ProfileId))
         .col(uuid(Binding::RemoteSubtreeRootId))
         .col(text(Binding::LocalAnchorExternalId))
-        .col(text(Binding::LocalAnchorKind))
         .col(text(Binding::LocalAnchorTitle).default(""))
         .col(text(Binding::Direction).default("bidirectional"))
         .col(boolean_default_true(Binding::Enabled))
         .col(timestamptz(Binding::CreatedAt))
         .col(timestamptz(Binding::UpdatedAt))
         .check(Expr::col(Binding::Direction).is_in(["bidirectional", "pull", "push"]))
-        .check(
-            Expr::col(Binding::LocalAnchorKind)
-                .is_in(["toolbar", "other", "mobile", "folder", "root"]),
-        )
         .foreign_key(
             fk!(
                 "sync_peer_binding_owner_fk",

@@ -23,13 +23,13 @@ import { type SimpleMessageKey, useI18n } from "../../../i18n";
 import {
 	buildSyncResolutionRequest,
 	type LocalBookmarkSyncClient,
+	type LocalMergePlan,
 	LocalSyncStatus,
 	MergePlanStatus,
 	parseSyncSelection,
 	type RebuildMappingsResult,
 	type SyncBindingInput,
 	type SyncBindingRef,
-	type SyncMergePlanResponse,
 	type SyncPeerBindingView,
 	type SyncPreset,
 	type SyncResolvePlanRequest,
@@ -49,7 +49,7 @@ import { WrapperRootCard } from "./wrapper-root-card";
 interface ActivePlan {
 	selection: SyncPreset["selection"];
 	binding: SyncBindingRef;
-	plan: SyncMergePlanResponse;
+	plan: LocalMergePlan;
 }
 
 /** Links a browser folder to a library folder, and merges the two. */

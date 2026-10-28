@@ -121,13 +121,11 @@ describe("AmagiSyncApiClient", () => {
 			libraryId: "library-1",
 			remoteSubtreeRootId: null,
 			localAnchorExternalId: "1",
-			localAnchorKind: "toolbar",
 			localAnchorTitle: "Bookmarks bar",
 			direction: "bidirectional",
 		} as const;
 		const preview = {
 			localSnapshotComplete: true,
-			canCreateSeparators: false,
 			bindingId: "binding-1",
 			profileId: "profile-1",
 			directionOverride: null,

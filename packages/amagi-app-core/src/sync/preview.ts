@@ -62,19 +62,14 @@ async function previewLocalSubtree<Result>(
 ) {
 	return withSyncSession(options, async ({ session, peerId }) => {
 		const localAnchorExternalId = options.binding.localAnchorExternalId;
-		const localNodes = await options.adapter.loadSubtree({
-			localAnchorExternalId,
-		});
+		const localNodes = await options.adapter.loadSubtree(options.binding);
 		const { result, pendingPlan } = await requestPreview(
 			buildSyncPreviewRequest({
 				binding: options.binding,
 				peerId,
-				canCreateSeparators:
-					(await options.adapter.getCapabilities()).canCreateSeparators ===
-					true,
 				profileId: options.binding.profileId ?? session.selectedProfile.id,
 				directionOverride: options.directionOverride ?? null,
-				selection: options.selection,
+				selection: options.adapter.scopeSelection(options.selection),
 				localNodes,
 			}),
 		);

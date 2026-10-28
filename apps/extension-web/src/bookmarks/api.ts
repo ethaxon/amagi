@@ -3,6 +3,7 @@ export interface BrowserBookmarkNode {
 	parentId?: string;
 	index?: number;
 	title?: string;
+	dateAdded?: number;
 	url?: string;
 	/** Chromium exposes the role independently of the localized title. */
 	folderType?: string;

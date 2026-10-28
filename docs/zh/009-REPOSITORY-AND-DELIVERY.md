@@ -29,7 +29,7 @@
 
 包内使用相对导入。宿主只使用 `package.json` 显式导出的入口。包根仅导出页面组件 `AppCore`，启动画面通过 `@ethaxon/amagi-app-core/boot-screen` 独立加载。后台从 `app/ports`、`auth/client`、`settings`、`sync` 等子路径加载能力，依赖链不得引入 Solid、路由或 UI 词典。
 
-客户端传输算法与 Netscape HTML 编解码放在 app-core 的 `sync`，不依赖 WXT。两宿主共用 API 客户端、DTO、错误映射和认证会话接口。扩展的页面和后台分别装配服务，按[宿主能力](006-BROWSER-ADAPTERS.md#82-宿主能力)组织实现。
+app-core 的 `sync` 负责传输流程，`bookmarks/codec` 负责文档读写，`bookmarks/representation` 负责目标表示和回读校验，均不依赖 WXT。两宿主共用 API 客户端、DTO、错误映射和认证会话接口。扩展的页面和后台分别装配服务，按[宿主能力](006-BROWSER-ADAPTERS.md#82-宿主能力)组织实现。
 
 目录、文件、服务和字段应直接说明负责的能力、对象或操作，例如 `bookmarks/adapter.ts`、`sync/message-handler.ts`、`BackgroundEventHandlers`。将能独立决策的职责分开，例如 `sync/session.ts` 打开会话，`sync/plan-execution.ts` 应用计划并发送回执。禁止用 `runtime`、`orchestrator`、`manager`、`utils` 等含义宽泛的名称统称无关职责。第三方 API 和有确切技术含义的专名沿用原称，例如 `browser.runtime` 和 Effect 的 `ManagedRuntime`。
 

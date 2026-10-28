@@ -1,13 +1,30 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/solid-query";
 
-import { createSignal, Show } from "solid-js";
+import { createMemo, createSignal, Show } from "solid-js";
 import { apiLibrariesQueryKey } from "../../../api-client";
 import { useAppServices } from "../../../app";
+import { DocumentFormat } from "../../../bookmarks/codec";
+import {
+	BookmarkRepresentation,
+	previewBookmarkUrls,
+	scopeBookmarkSelection,
+	supportsFileSeparators,
+} from "../../../bookmarks/representation";
+import {
+	BookmarkReadback,
+	compareBookmarkReadback,
+} from "../../../bookmarks/representation/readback";
+import {
+	type BookmarkWriteRisks,
+	bookmarkWriteRisks,
+	previewBookmarkWriteRisks,
+} from "../../../bookmarks/representation/write-risks";
+import { ConfirmDialog } from "../../../components/ui/dialog";
+import { Field } from "../../../components/ui/field";
 import { useI18n } from "../../../i18n";
 import {
 	type BookmarkTransferNode,
 	materializePeerTree,
-	sameOrderedBookmarks,
 	snapshotPeerTree,
 } from "../../../sync/peer-tree";
 import { parseSyncSelection, type SyncDirection } from "../../../sync/preset";
@@ -22,6 +39,8 @@ import { Exclusions, FolderField } from "../-transfer-parts";
 import type { BookmarkTree } from "./-tree-model";
 
 interface Props {
+	outputFormat: DocumentFormat;
+	suggestedTarget: BookmarkRepresentation;
 	libraryId: string;
 	peerId: string | null;
 	folderId: string;
@@ -50,6 +69,28 @@ export function PeerTreeTransfer(props: Props & { tree: BookmarkTree }) {
 				{(id) => <ScopedTransfer {...props} folderId={id} />}
 			</Show>
 		</section>
+	);
+}
+
+function WriteWarnings(props: { risks: BookmarkWriteRisks }) {
+	const { t } = useI18n();
+	return (
+		<div class="space-y-1 break-words" role="alert">
+			<Show when={props.risks.duplicateTitle !== null}>
+				<p>
+					{t("transfer.duplicateTitle", {
+						title: props.risks.duplicateTitle || t("syncPlan.untitled"),
+					})}
+				</p>
+			</Show>
+			<Show when={props.risks.movesToFavorites}>
+				<p>{t("transfer.favoritesRedirect")}</p>
+			</Show>
+			<Show when={props.risks.dropsSeparators}>
+				<p>{t("transfer.separatorLoss")}</p>
+			</Show>
+			<p>{t("transfer.preserveTree")}</p>
+		</div>
 	);
 }
 
@@ -104,6 +145,53 @@ function ScopedTransfer(props: Props) {
 			},
 		};
 	});
+	const [override, setOverride] = createSignal<BookmarkRepresentation | null>(
+		null,
+	);
+	const [unwrap, setUnwrap] = createSignal(false);
+	const planTarget = createMemo(
+		() =>
+			Object.values(BookmarkRepresentation).find(
+				(value) => value === current.data?.representationKey,
+			) ?? BookmarkRepresentation.Lossless,
+	);
+	const target = createMemo(() => {
+		const status = current.data?.status;
+		if (status === "applied") return planTarget();
+		return (
+			override() ??
+			(status === "draft" || status === "ready" || status === "acked"
+				? planTarget()
+				: props.suggestedTarget)
+		);
+	});
+	const preview = createMemo(() => {
+		const plan = current.data;
+		return (
+			plan &&
+			(plan.status === "draft" || plan.status === "ready") &&
+			previewBookmarkUrls({ plan, target: planTarget(), wholeTree: true })
+		);
+	});
+	const previewRisks = createMemo(() => {
+		const plan = preview();
+		return (
+			plan &&
+			plan.direction !== "push" &&
+			props.outputFormat === DocumentFormat.NetscapeHtml &&
+			previewBookmarkWriteRisks({ plan, target: planTarget() })
+		);
+	});
+	const [pendingDownload, setPendingDownload] = createSignal<{
+		nodes: BookmarkTransferNode[];
+		risks: BookmarkWriteRisks;
+	} | null>(null);
+	function fileRoots(nodes: BookmarkTransferNode[]) {
+		if (!unwrap()) return nodes;
+		if (nodes.length !== 1 || nodes[0].nodeType !== "folder")
+			throw new Error(t("transfer.invalidWrapper"));
+		return nodes[0].children;
+	}
 	const mutation = useMutation(() => ({
 		mutationFn: async (
 			action:
@@ -119,16 +207,40 @@ function ScopedTransfer(props: Props) {
 			const queryKey = key(),
 				localAnchorExternalId = anchor(),
 				{ peerId, libraryId, folderId, direction } = props;
-			const planId = current.data?.planId;
+			const planId = current.data?.planId,
+				savedTarget = planTarget();
 			if (action === "preview") {
-				const input = file();
+				const input = file(),
+					representationKey = target(),
+					previous = current.data;
 				if (!input && !pasted() && (peerId || direction !== "pull"))
 					throw new Error("Missing peer tree");
 				const content = input ? await input.text() : pasted();
-				const { nodes, warnings } = content
+				const { nodes: roots, warnings } = content
 					? await props.read(content)
 					: { nodes: [], warnings: [] };
 				setWarnings(warnings);
+				let nodes = content ? fileRoots(roots) : roots;
+				if (
+					peerId &&
+					previous?.status === "acked" &&
+					previous.representationKey === representationKey &&
+					representationKey !== BookmarkRepresentation.Lossless &&
+					!warnings.length &&
+					nodes.length
+				) {
+					const expected = materializePeerTree(
+						await api.getPeerTree({ planId: previous.planId }),
+					);
+					// File IDs expire on every read. Only a complete, unambiguous re-export can reuse the prior URLs.
+					const readback = compareBookmarkReadback({
+						expected,
+						observed: nodes,
+						target: representationKey,
+					});
+					if (readback.status === BookmarkReadback.Projected)
+						nodes = [...readback.nodes];
+				}
 				if (warnings.length && direction !== "bidirectional" && replace())
 					throw new Error(t("transfer.incompleteReplace"));
 				let selectedPeer = peerId ?? transientPeer();
@@ -158,20 +270,24 @@ function ScopedTransfer(props: Props) {
 					remoteSubtreeRootId: folderId,
 					localAnchorExternalId,
 					localAnchorTitle: input?.name ?? "Bookmarks",
-					localAnchorKind: "root",
 				});
 				const plan = await api.previewSyncPlan(
 					buildSyncPreviewRequest({
 						binding,
 						peerId: selectedPeer,
 						observationScopedIds: true,
-						canCreateSeparators: true,
 						directionOverride: direction,
-						selection: parseSyncSelection({
-							direction,
-							paths: excludePaths(),
-							titles: excludeTitles(),
-							replace: replace(),
+						representationKey,
+						selection: scopeBookmarkSelection({
+							supportsSeparators:
+								direction === "push" ||
+								supportsFileSeparators(representationKey),
+							selection: parseSyncSelection({
+								direction,
+								paths: excludePaths(),
+								titles: excludeTitles(),
+								replace: replace(),
+							}),
 						}),
 						...snapshotPeerTree({
 							nodes,
@@ -182,6 +298,7 @@ function ScopedTransfer(props: Props) {
 				);
 				cache.setQueryData(queryKey, plan);
 				setTransientPeer(null);
+				setUnwrap(false);
 				setFile(null);
 				setPasted("");
 				return;
@@ -206,16 +323,25 @@ function ScopedTransfer(props: Props) {
 			const output = await api.getPeerTree({ planId }),
 				nodes = materializePeerTree(output);
 			if (action === "download") {
-				props.write(nodes);
+				const risks =
+					props.outputFormat === DocumentFormat.NetscapeHtml &&
+					bookmarkWriteRisks({ target: savedTarget, nodes: output.nodes });
+				if (risks) setPendingDownload({ nodes, risks });
+				else props.write(nodes);
 				return;
 			}
 			const input = file();
 			if (!input) throw new Error(t("transfer.mismatch"));
 			const observation = await props.read(await input.text());
-			if (
-				observation.warnings.length ||
-				!sameOrderedBookmarks(nodes, observation.nodes)
-			)
+			if (observation.warnings.length) throw new Error(t("transfer.mismatch"));
+			const result = compareBookmarkReadback({
+				expected: nodes,
+				observed: fileRoots(observation.nodes),
+				target: savedTarget,
+			});
+			if (result.status === BookmarkReadback.Ambiguous)
+				throw new Error(t("transfer.ambiguous"));
+			if (result.status === BookmarkReadback.Mismatch)
 				throw new Error(t("transfer.mismatch"));
 			await api.ackSyncPlan({
 				planId,
@@ -241,6 +367,38 @@ function ScopedTransfer(props: Props) {
 			<Show when={current.error ?? mutation.error}>
 				{(err) => <p role="alert">{err().message}</p>}
 			</Show>
+			<Field label={t("transfer.target")} for="bookmark-target">
+				<select
+					id="bookmark-target"
+					class="select w-full"
+					value={target()}
+					disabled={current.data?.status === "applied"}
+					onChange={(event) => {
+						const choice = Object.values(BookmarkRepresentation).find(
+							(value) => value === event.currentTarget.value,
+						);
+						if (choice) setOverride(choice);
+					}}
+				>
+					<option value={BookmarkRepresentation.Lossless}>
+						{t("transfer.lossless")}
+					</option>
+					<option value={BookmarkRepresentation.Chromium}>
+						Chromium (Chrome, Edge)
+					</option>
+					<option value={BookmarkRepresentation.Firefox}>Firefox</option>
+					<option value={BookmarkRepresentation.Safari}>Safari</option>
+				</select>
+			</Field>
+			<Show
+				when={
+					(current.data?.status === "applied"
+						? current.data.direction
+						: props.direction) !== "push" && !supportsFileSeparators(target())
+				}
+			>
+				<p role="status">{t("transfer.skipSeparators")}</p>
+			</Show>
 			<label class="block">
 				{t(
 					current.data?.status === "applied"
@@ -253,6 +411,7 @@ function ScopedTransfer(props: Props) {
 					accept={props.accept}
 					onChange={(e) => {
 						setFile(e.currentTarget.files?.[0] ?? null);
+						setUnwrap(false);
 						setPasted("");
 					}}
 				/>
@@ -267,6 +426,16 @@ function ScopedTransfer(props: Props) {
 						setFile(null);
 					}}
 				/>
+			</Show>
+			<Show when={file() || pasted()}>
+				<label class="block">
+					<input
+						type="checkbox"
+						checked={unwrap()}
+						onChange={(e) => setUnwrap(e.currentTarget.checked)}
+					/>{" "}
+					{t("transfer.unwrapRoot")}
+				</label>
 			</Show>
 			<Exclusions
 				idPrefix="peer-tree"
@@ -302,39 +471,53 @@ function ScopedTransfer(props: Props) {
 			<Show when={current.data}>
 				{(plan) => (
 					<>
-						<Show when={plan().status === "draft" || plan().status === "ready"}>
-							<Show when={plan().wrapperRootSuggestion}>
-								{(s) => (
-									<WrapperRootCard
-										suggestion={s()}
+						<Show when={preview()}>
+							{(previewPlan) => (
+								<Show
+									when={target() === planTarget()}
+									fallback={<p role="status">{t("transfer.previewAgain")}</p>}
+								>
+									<Show when={plan().wrapperRootSuggestion}>
+										{(s) => (
+											<WrapperRootCard
+												suggestion={s()}
+												busy={mutation.isPending}
+												onReset={() =>
+													void run({ resetItemIds: [s().suggestionId] })
+												}
+												onDecide={(wrapperDecision) =>
+													void run({ wrapperDecision })
+												}
+											/>
+										)}
+									</Show>
+									<Show when={previewRisks()}>
+										{(risks) => <WriteWarnings risks={risks()} />}
+									</Show>
+									<MergePreviewTree
+										plan={previewPlan()}
 										busy={mutation.isPending}
-										onReset={() =>
-											void run({ resetItemIds: [s().suggestionId] })
+										onDecide={(item) => run({ itemResolutions: [item] })}
+										onBulk={(kind) =>
+											void run({
+												bulkAction: { kind, conflictKindFilter: null },
+											})
 										}
-										onDecide={(wrapperDecision) =>
-											void run({ wrapperDecision })
+										onClearResolutions={() =>
+											void run({ clearResolutions: true })
 										}
+										onReset={(id) => void run({ resetItemIds: [id] })}
 									/>
-								)}
-							</Show>
-							<MergePreviewTree
-								plan={plan()}
-								busy={mutation.isPending}
-								onDecide={(item) => run({ itemResolutions: [item] })}
-								onBulk={(kind) =>
-									void run({ bulkAction: { kind, conflictKindFilter: null } })
-								}
-								onClearResolutions={() => void run({ clearResolutions: true })}
-								onReset={(id) => void run({ resetItemIds: [id] })}
-							/>
-							<button
-								type="button"
-								class="btn btn-primary btn-sm"
-								disabled={plan().status !== "ready"}
-								onClick={() => void run("apply")}
-							>
-								{t("transfer.applyMerge")}
-							</button>
+									<button
+										type="button"
+										class="btn btn-primary btn-sm"
+										disabled={plan().status !== "ready"}
+										onClick={() => void run("apply")}
+									>
+										{t("transfer.applyMerge")}
+									</button>
+								</Show>
+							)}
 						</Show>
 						<Show when={plan().status === "applied"}>
 							<button
@@ -359,6 +542,21 @@ function ScopedTransfer(props: Props) {
 					</>
 				)}
 			</Show>
+			<ConfirmDialog
+				open={!!pendingDownload()}
+				title={t("transfer.writeRiskTitle")}
+				confirmLabel={t("transfer.downloadAnyway")}
+				onCancel={() => setPendingDownload(null)}
+				onConfirm={() => {
+					const pending = pendingDownload();
+					setPendingDownload(null);
+					if (pending) props.write(pending.nodes);
+				}}
+			>
+				<Show when={pendingDownload()}>
+					{(pending) => <WriteWarnings risks={pending().risks} />}
+				</Show>
+			</ConfirmDialog>
 		</fieldset>
 	);
 }

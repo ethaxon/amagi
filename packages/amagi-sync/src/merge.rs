@@ -47,6 +47,8 @@ impl AcknowledgedNodePair {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct MergeInputs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub representation_key: Option<String>,
     pub actor_spoke_id: Option<uuid::Uuid>,
     #[serde(default)]
     pub selection: crate::plan_model::TreeSelection,
@@ -67,7 +69,6 @@ pub(crate) struct MergeInputs {
     pub outside_remote: BTreeSet<String>,
     pub projection: Option<crate::plan_repository::ProjectionContext>,
     pub rules_hash: String,
-    pub can_pull_separators: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -224,26 +225,10 @@ fn rewrite_tree(
         .collect()
 }
 
-/// Browsers serialize HTTP(S) bookmark URLs when writing the native tree.
-pub(crate) fn same_bookmark_url(left: Option<&str>, right: Option<&str>) -> bool {
-    if left == right {
-        return true;
-    }
-    let (Some(left), Some(right)) = (left, right) else {
-        return false;
-    };
-    url::Url::parse(left).is_ok_and(|url| {
-        matches!(url.scheme(), "http" | "https")
-            && url::Url::parse(right).is_ok_and(|other| url == other)
-    })
-}
-
 fn diff_kind(base: &TreeNode, current: &TreeNode) -> Option<MergeConflictKind> {
     if base.parent != current.parent {
         Some(MergeConflictKind::DeleteVsMove)
-    } else if base.title != current.title
-        || !same_bookmark_url(base.url.as_deref(), current.url.as_deref())
-    {
+    } else if base.title != current.title || base.url != current.url {
         Some(MergeConflictKind::DeleteVsUpdate)
     } else {
         None
@@ -301,16 +286,14 @@ fn automatic(
                 ConcurrentUpdate,
                 &mut conflict,
             );
-            if !same_bookmark_url(local.url.as_deref(), remote.url.as_deref()) {
-                merged.url = merge_field(
-                    &base_local.url,
-                    &base_remote.url,
-                    &local.url,
-                    &remote.url,
-                    ConcurrentUpdate,
-                    &mut conflict,
-                );
-            }
+            merged.url = merge_field(
+                &base_local.url,
+                &base_remote.url,
+                &local.url,
+                &remote.url,
+                ConcurrentUpdate,
+                &mut conflict,
+            );
             merged.url_normalized = merged.url.as_deref().map(normalize_bookmark_url);
             merged.parent = merge_field(
                 &base_local.parent,
@@ -323,7 +306,7 @@ fn automatic(
             (Some(merged), conflict)
         }
         (_, Some(local), Some(remote)) => {
-            let hard = !same_bookmark_url(local.url.as_deref(), remote.url.as_deref())
+            let hard = local.url != remote.url
                 || (local.title != remote.title && matched.is_none_or(|m| m.confidence >= 0.90));
             (Some(remote.clone()), hard.then_some(ConcurrentUpdate))
         }
@@ -480,7 +463,7 @@ pub(crate) fn resolve_merge_conflicts(
                     .zip(item.remote_state.as_ref())
                     .is_some_and(|(left, right)| {
                         left.title != right.title
-                            && same_bookmark_url(left.url.as_deref(), right.url.as_deref())
+                            && left.url == right.url
                             && left.parent_path == right.parent_path
                     });
             let decision = match bulk.kind {
@@ -575,10 +558,14 @@ pub(crate) fn resolve_merge_conflicts(
 fn skipped_nodes(
     selection: &crate::plan_model::TreeSelection,
     trees: [&Tree; 2],
-) -> BTreeSet<String> {
+) -> (BTreeSet<String>, BTreeSet<String>) {
     let mut skipped = BTreeSet::new();
-    if selection.exclude_paths.is_empty() && selection.exclude_titles.is_empty() {
-        return skipped;
+    let mut protected = BTreeSet::new();
+    if selection.exclude_paths.is_empty()
+        && selection.exclude_titles.is_empty()
+        && selection.exclude_node_types.is_empty()
+    {
+        return (skipped, protected);
     }
     let titles = selection
         .exclude_titles
@@ -612,13 +599,16 @@ fn skipped_nodes(
             } else {
                 format!("{parent_path}/{title}")
             };
-            let exclude = inherited || titles.contains(&title) || paths.contains(&path);
+            let exclude = inherited
+                || selection.exclude_node_types.contains(&node.node_type)
+                || titles.contains(&title)
+                || paths.contains(&path);
             if exclude {
                 skipped.insert(id.to_owned());
                 if !inherited {
                     let mut ancestor = node.parent.as_ref();
                     while let Some(parent) = ancestor {
-                        skipped.insert(parent.clone());
+                        protected.insert(parent.clone());
                         ancestor = tree.get(parent).and_then(|n| n.parent.as_ref());
                     }
                 }
@@ -632,7 +622,7 @@ fn skipped_nodes(
             );
         }
     }
-    skipped
+    (skipped, protected)
 }
 
 pub(crate) fn build_merge_plan(
@@ -781,7 +771,7 @@ pub(crate) fn build_merge_plan(
         .chain(bases[REMOTE].keys())
         .cloned()
         .collect::<BTreeSet<_>>();
-    let skipped = skipped_nodes(&inputs.selection, [&local, &remote]);
+    let (skipped, protected_ancestors) = skipped_nodes(&inputs.selection, [&local, &remote]);
     let mut desired: Trees = Default::default();
     let mut outcomes = BTreeMap::<String, ItemOutcome>::new();
     let mut alignment_changed = inputs.base_at.is_none() || bases[LOCAL].len() != inputs.base.len();
@@ -948,6 +938,15 @@ pub(crate) fn build_merge_plan(
                 sides[LOCAL] = left.cloned();
             }
         }
+        // Keep containers of excluded nodes on their original side, but allow
+        // the folder itself and its included children to reach the other side.
+        if protected_ancestors.contains(key) {
+            for (target, original) in sides.iter_mut().zip([left, right]) {
+                if target.is_none() {
+                    *target = original.cloned();
+                }
+            }
+        }
         if skipped.contains(key) {
             sides = [left.cloned(), right.cloned()];
             conflict = None;
@@ -1010,6 +1009,9 @@ pub(crate) fn build_merge_plan(
             _ => continue,
         };
         for child in descendants(source_children, key) {
+            if skipped.contains(&child) {
+                continue;
+            }
             if let Some(node) = source
                 .get(&child)
                 .filter(|node| node.projection != Projection::Exclude)
@@ -1157,11 +1159,6 @@ pub(crate) fn build_merge_plan(
         }
     }
 
-    if !inputs.can_pull_separators {
-        desired[LOCAL].retain(|key, node| {
-            node.node_type != NodeType::Separator || physical_local.contains_key(key)
-        });
-    }
     order_children(
         &mut desired,
         [&local_children, &remote_children],
@@ -1702,9 +1699,7 @@ fn server_operations(old: &Tree, target: &Tree) -> Vec<TreeOperation> {
         let node = &target[id];
         match old.get(id) {
             Some(previous) => {
-                if node.title != previous.title
-                    || !same_bookmark_url(node.url.as_deref(), previous.url.as_deref())
-                {
+                if node.title != previous.title || node.url != previous.url {
                     phases[1].push(operation(id, node, LocalApplyKind::Update));
                 }
                 if node.parent != previous.parent || node.sort_key != previous.sort_key {
@@ -1918,10 +1913,9 @@ fn local_operations(old: &Tree, target: &Tree) -> Vec<TreeOperation> {
             let old_node = old.get(id);
             let needed = match kind {
                 LocalApplyKind::Create => old_node.is_none(),
-                LocalApplyKind::Update => old_node.is_some_and(|old| {
-                    old.title != node.title
-                        || !same_bookmark_url(old.url.as_deref(), node.url.as_deref())
-                }),
+                LocalApplyKind::Update => {
+                    old_node.is_some_and(|old| old.title != node.title || old.url != node.url)
+                }
                 LocalApplyKind::Move => old_node.is_some() && !stable.contains(id),
                 LocalApplyKind::Delete => unreachable!(),
             };
@@ -2070,6 +2064,36 @@ mod tests {
         }
     }
 
+    #[test]
+    fn excluded_node_types_preserve_siblings_and_protect_their_parent_on_replace() {
+        let mut remote = tree(&[
+            ("group", None),
+            ("divider", Some("group")),
+            ("child", Some("group")),
+        ]);
+        let divider = remote.get_mut("divider").unwrap();
+        divider.node_type = NodeType::Separator;
+        divider.title.clear();
+        remote.get_mut("child").unwrap().index = 1;
+        let mut input = inputs(Tree::new(), remote, vec![]);
+        input.selection.exclude_node_types = vec![NodeType::Separator];
+        let plan = build_merge_plan(
+            &input,
+            SyncDirection::Bidirectional,
+            &MergeResolutions::default(),
+        );
+        assert_eq!(plan.summary.local_creates, 2);
+        assert_eq!(plan.local_nodes["server:child"].index, 0);
+        assert!(!plan.local_nodes.contains_key("server:divider"));
+        assert!(plan.server_nodes.contains_key("server:divider"));
+        input.selection.replace_destination = true;
+        let replace = build_merge_plan(&input, SyncDirection::Push, &MergeResolutions::default());
+        assert_eq!(replace.summary.server_deletes, 1);
+        assert!(!replace.server_nodes.contains_key("server:child"));
+        assert!(replace.server_nodes.contains_key("server:group"));
+        assert!(replace.server_nodes.contains_key("server:divider"));
+    }
+
     fn base(id: &str, node: &TreeNode) -> AcknowledgedNodePair {
         AcknowledgedNodePair {
             server_node_id: id.to_owned(),
@@ -2118,10 +2142,10 @@ mod tests {
             outside_remote: BTreeSet::new(),
             projection: None,
             rules_hash: String::new(),
+            representation_key: None,
             actor_spoke_id: None,
             selection: Default::default(),
             create_metadata: Default::default(),
-            can_pull_separators: true,
             base_at: None,
             previous_applied_plan: None,
         }

@@ -11,9 +11,9 @@ use amagi_db::entities::{
     bookmark_nodes, sync_binding_observations, sync_merge_plans, sync_peer_bindings,
 };
 use amagi_sync::{
-    LocalAnchorKind, LocalApplyKind, LocalCreatedMapping, LocalNodeSnapshot,
-    LocalNodeSnapshotInput, MergeBulkAction, MergeBulkActionKind, MergeConflictKind,
-    MergeItemDecision, MergeItemResolution, MergeItemTier, MergePlanStatus, PutSyncBindingRequest,
+    LocalApplyKind, LocalCreatedMapping, LocalNodeSnapshot, LocalNodeSnapshotInput,
+    MergeBulkAction, MergeBulkActionKind, MergeConflictKind, MergeItemDecision,
+    MergeItemResolution, MergeItemTier, MergePlanStatus, PutSyncBindingRequest,
     RebuildMappingsRequest, SyncAckPlanRequest, SyncApplyRequest, SyncApplyResponse,
     SyncBindingsQuery, SyncDirection, SyncMergePlanResponse, SyncPeerBindingView,
     SyncPreviewRequest, SyncResolvePlanRequest, SyncService, WrapperRootDecision,
@@ -58,7 +58,6 @@ impl<'a> Peer<'a> {
                 profile_id: Some(client.default_profile.id),
                 remote_subtree_root_id: None,
                 local_anchor_external_id: "bar".to_owned(),
-                local_anchor_kind: LocalAnchorKind::Toolbar,
                 local_anchor_title: "Toolbar".to_owned(),
                 direction: None,
                 enabled: None,
@@ -110,9 +109,9 @@ impl<'a> Peer<'a> {
                     actor: None,
                     create_metadata: Default::default(),
                     expected_scope: None,
+                    representation_key: None,
                     observation_scoped_ids: false,
                     local_snapshot_complete: true,
-                    can_create_separators: false,
                     binding_id: binding.id.clone(),
                     profile_id: None,
                     direction_override: None,
@@ -336,9 +335,9 @@ async fn missing_items_require_evidence_and_rebinding_starts_a_fresh_alignment()
         actor: None,
         create_metadata: Default::default(),
         expected_scope: None,
+        representation_key: None,
         observation_scoped_ids: false,
         local_snapshot_complete: false,
-        can_create_separators: false,
         local_nodes: vec![],
         direction_override: None,
         profile_id: None,
@@ -1193,20 +1192,6 @@ async fn projection_and_direction_guard_cloud_writes_and_preserve_hidden_nodes()
             "V",
         )
         .await;
-    bookmarks
-        .create_node(
-            owner,
-            peer.library,
-            &CreateNodeRequest {
-                node_type: NodeType::Separator,
-                parent_id: Some(peer.root),
-                title: String::new(),
-                sort_key: Some("W".to_owned()),
-                url: None,
-            },
-        )
-        .await
-        .unwrap();
     for (matcher, action) in [(hidden, "exclude"), (readonly, "readonly")] {
         sync.create_profile_rule(
             owner,
@@ -1240,10 +1225,7 @@ async fn projection_and_direction_guard_cloud_writes_and_preserve_hidden_nodes()
             .all(|item| !item.merged_title.starts_with("Hidden"))
     );
     let applied = peer.apply(&initial).await;
-    assert!(
-        applied.local_apply_ops.is_empty(),
-        "Chromium cannot create native separators"
-    );
+    assert!(applied.local_apply_ops.is_empty());
     peer.ack(&applied, local.clone(), vec![]).await;
 
     local[1].title = "Changed locally".to_owned();
@@ -1262,9 +1244,9 @@ async fn projection_and_direction_guard_cloud_writes_and_preserve_hidden_nodes()
                 actor: None,
                 create_metadata: Default::default(),
                 expected_scope: None,
+                representation_key: None,
                 observation_scoped_ids: false,
                 local_snapshot_complete: true,
-                can_create_separators: false,
                 binding_id: binding.id.clone(),
                 profile_id: None,
                 direction_override: Some(SyncDirection::Pull),
@@ -1322,9 +1304,9 @@ async fn projection_and_direction_guard_cloud_writes_and_preserve_hidden_nodes()
                 actor: None,
                 create_metadata: Default::default(),
                 expected_scope: None,
+                representation_key: None,
                 observation_scoped_ids: false,
                 local_snapshot_complete: true,
-                can_create_separators: false,
                 binding_id: binding.id,
                 profile_id: None,
                 direction_override: Some(SyncDirection::Push),
@@ -1341,11 +1323,11 @@ async fn projection_and_direction_guard_cloud_writes_and_preserve_hidden_nodes()
 }
 
 #[tokio::test]
-async fn ack_accepts_a_skipped_separator_and_still_requires_other_creates() {
+async fn ack_requires_all_planned_nodes_in_order_with_exact_urls() {
     let (_postgres, _admin, database, sync, bookmarks) = rls_services().await;
     let owner = Uuid::now_v7();
     insert_user(&database, owner).await;
-    let peer = Peer::new(&sync, &bookmarks, owner, "Chromium separators").await;
+    let peer = Peer::new(&sync, &bookmarks, owner, "Ordered tree").await;
     let binding = peer.bind().await;
     let separator = bookmarks
         .create_node(
@@ -1365,85 +1347,51 @@ async fn ack_accepts_a_skipped_separator_and_still_requires_other_creates() {
     peer.cloud(folder, "Article", Some("https://article.test"), "A")
         .await;
 
-    let plan = sync
-        .preview(
-            owner,
-            &SyncPreviewRequest {
-                binding_id: binding.id.clone(),
-                local_anchor_external_id: binding.local_anchor_external_id.clone(),
-                profile_id: None,
-                direction_override: None,
-                local_nodes: vec![],
-                selection: Default::default(),
-                actor: None,
-                create_metadata: Default::default(),
-                expected_scope: None,
-                observation_scoped_ids: false,
-                local_snapshot_complete: true,
-                can_create_separators: true,
-            },
-        )
-        .await
-        .unwrap();
+    let plan = peer.preview(&binding, &[]).await;
     assert_eq!(plan.summary.local_creates, 3);
-    let mut applied = peer.apply(&plan).await;
+    let applied = peer.apply(&plan).await;
     assert!(
         applied
             .local_apply_ops
             .iter()
             .any(|op| { op.kind == LocalApplyKind::Create && op.server_node_id == separator.id })
     );
-    let invalid = |mappings, nodes| SyncAckPlanRequest {
-        applied_clock: applied.new_clock,
-        local_created_mappings: mappings,
-        final_local_nodes: nodes,
-    };
-    assert_eq!(
-        sync.ack_plan(owner, &applied.plan_id, &invalid(vec![], vec![]))
-            .await
-            .unwrap_err()
-            .code(),
-        "final_local_snapshot_invalid"
-    );
-
-    applied
-        .local_apply_ops
-        .retain(|op| op.node_type != NodeType::Separator);
     let mut nodes = Vec::new();
     let mappings = browser_apply(&mut nodes, &applied);
-    assert_eq!(mappings.len(), 2);
-    let mut missing_bookmark = nodes.clone();
-    missing_bookmark.retain(|node| node.node_type != NodeType::Bookmark);
-    let request = SyncAckPlanRequest {
-        applied_clock: applied.new_clock,
-        local_created_mappings: mappings.clone(),
-        final_local_nodes: missing_bookmark,
-    };
-    assert_eq!(
-        sync.ack_plan(owner, &applied.plan_id, &request)
-            .await
-            .unwrap_err()
-            .code(),
-        "final_local_snapshot_invalid"
-    );
-    let bookmark = nodes
+    let mut missing = nodes.clone();
+    missing.retain(|n| n.node_type != NodeType::Separator);
+    let mut partial = mappings.clone();
+    partial.retain(|m| m.server_node_id != separator.id);
+    let mut changed = nodes.clone();
+    changed
         .iter_mut()
-        .find(|node| node.node_type == NodeType::Bookmark)
-        .unwrap();
-    bookmark.url = Some("https://article.test/other".to_owned());
-    let wrong_url = invalid(mappings.clone(), nodes.clone());
-    assert_eq!(
-        sync.ack_plan(owner, &applied.plan_id, &wrong_url)
-            .await
-            .unwrap_err()
-            .code(),
-        "final_local_snapshot_invalid"
-    );
-    nodes
-        .iter_mut()
-        .find(|node| node.node_type == NodeType::Bookmark)
+        .find(|n| n.node_type == NodeType::Bookmark)
         .unwrap()
         .url = Some("https://article.test/".to_owned());
+    let mut reordered = nodes.clone();
+    for node in &mut reordered {
+        if node.parent_client_external_id == binding.local_anchor_external_id {
+            node.index = 1 - node.index;
+        }
+    }
+    for (local_created_mappings, final_local_nodes) in [
+        (partial, missing),
+        (mappings.clone(), changed),
+        (mappings.clone(), reordered),
+    ] {
+        let request = SyncAckPlanRequest {
+            applied_clock: applied.new_clock,
+            local_created_mappings,
+            final_local_nodes,
+        };
+        assert_eq!(
+            sync.ack_plan(owner, &applied.plan_id, &request)
+                .await
+                .unwrap_err()
+                .code(),
+            "final_local_snapshot_invalid"
+        );
+    }
     peer.ack(&applied, nodes.clone(), mappings).await;
     let next = peer.preview(&binding, &nodes).await;
     assert_eq!(next.summary.local_updates + next.summary.server_updates, 0);

@@ -1,17 +1,17 @@
 import {
+	type LocalMergePlan,
+	type LocalMergePlanItem,
 	MergeBulkActionKind,
 	MergeConflictKind,
 	MergeItemDecision,
 	type MergeItemStateView,
 	MergeItemTier,
-	type MergePlanItemView,
 	MergePlanStatus,
-	type SyncMergePlanResponse,
 	WrapperRootResolution,
 } from "../../../sync";
 
 export interface MergePlanRow {
-	item: MergePlanItemView;
+	item: LocalMergePlanItem;
 	/** Below its nearest ancestor of the same tier. */
 	depth: number;
 	/** Titles of the folders that will hold it, outermost first. */
@@ -24,12 +24,12 @@ export interface MergePlanRow {
 
 /** One tier's items as a tree; what its folders in other tiers hold moves up. */
 export function mergePlanRows(
-	items: readonly MergePlanItemView[],
+	items: readonly LocalMergePlanItem[],
 	tier: MergeItemTier,
 ): MergePlanRow[] {
 	const byId = new Map(items.map((item) => [item.itemId, item]));
-	const ancestorsOf = (item: MergePlanItemView): MergePlanItemView[] => {
-		const ancestors: MergePlanItemView[] = [];
+	const ancestorsOf = (item: LocalMergePlanItem): LocalMergePlanItem[] => {
+		const ancestors: LocalMergePlanItem[] = [];
 		// An unresolved move cycle has no outermost folder.
 		const seen = new Set([item.itemId]);
 		let parent = byId.get(item.mergedParentItemId ?? "");
@@ -115,12 +115,13 @@ export function searchMergePlanRows(
 }
 
 function buildRowSearchText(
-	item: MergePlanItemView,
+	item: LocalMergePlanItem,
 	path: readonly string[],
 ): string {
 	const parts: Array<string | null | undefined> = [
 		item.mergedTitle,
 		item.mergedUrl,
+		item.projectedLocalUrl,
 		...path,
 	];
 	for (const state of [item.baseState, item.localState, item.remoteState]) {
@@ -154,7 +155,7 @@ export function adjacentConflict(options: {
 
 /** How many items a bulk action would decide. Decided ones are left alone. */
 export function bulkActionCount(
-	items: readonly MergePlanItemView[],
+	items: readonly LocalMergePlanItem[],
 	kind: MergeBulkActionKind,
 ): number {
 	const decision = bulkDecisions[kind];
@@ -186,7 +187,7 @@ const bulkDecisions: Record<MergeBulkActionKind, MergeItemDecision> = {
 		MergeItemDecision.KeepLocal,
 };
 
-function differsInTitleOnly(item: MergePlanItemView): boolean {
+function differsInTitleOnly(item: LocalMergePlanItem): boolean {
 	return (
 		item.conflictKind === MergeConflictKind.ConcurrentUpdate &&
 		item.localState !== null &&
@@ -204,7 +205,7 @@ export type MergeSide = (typeof MergeSide)[keyof typeof MergeSide];
  * or, where they never did, not what the other side has.
  */
 export function isChangedField(
-	item: MergePlanItemView,
+	item: LocalMergePlanItem,
 	side: MergeSide,
 	field: keyof MergeItemStateView,
 ): boolean {
@@ -214,7 +215,7 @@ export function isChangedField(
 	return own !== null && compared !== null && own[field] !== compared[field];
 }
 
-export function unresolvedConflictCount(plan: SyncMergePlanResponse): number {
+export function unresolvedConflictCount(plan: LocalMergePlan): number {
 	return Math.max(
 		0,
 		plan.summary.hardConflictCount - plan.summary.resolvedConflictCount,
@@ -232,7 +233,7 @@ export const ApplyBlocker = {
 export type ApplyBlocker = (typeof ApplyBlocker)[keyof typeof ApplyBlocker];
 
 /** Why the plan cannot be applied; `null` when it can. */
-export function applyBlocker(plan: SyncMergePlanResponse): ApplyBlocker | null {
+export function applyBlocker(plan: LocalMergePlan): ApplyBlocker | null {
 	if (unresolvedConflictCount(plan) > 0) {
 		return ApplyBlocker.Conflicts;
 	}

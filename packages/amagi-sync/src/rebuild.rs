@@ -167,17 +167,14 @@ fn plan_rebuild<'a>(
             continue;
         };
         if mapping.library_id != library_id {
-            // The peer external ID is unique across all libraries for this browser.
+            // The peer external ID is unique across all libraries for this peer.
             unavailable_local.insert(id);
             occupied_elsewhere.insert(id);
         } else if visible.get(&mapping.server_node_id).is_some_and(|node| {
             node.node_type == local_node.node_type
                 && (node.node_type != "bookmark"
                     || node.title == local_node.title
-                    || crate::merge::same_bookmark_url(
-                        node.url.as_deref(),
-                        local_node.url.as_deref(),
-                    ))
+                    || node.url == local_node.url)
         }) {
             matches.insert(mapping.server_node_id, id);
             unavailable_local.insert(id);

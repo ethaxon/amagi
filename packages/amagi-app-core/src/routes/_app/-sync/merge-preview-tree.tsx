@@ -19,12 +19,12 @@ import {
 } from "solid-js";
 import { useI18n } from "../../../i18n";
 import {
+	type LocalMergePlan,
+	type LocalMergePlanItem,
 	type MergeBulkActionKind,
 	MergeItemDecision,
 	MergeItemTier,
-	type MergePlanItemView,
 	type SyncItemResolutionInput,
-	type SyncMergePlanResponse,
 } from "../../../sync";
 import { CustomEditForm, ThreeWayComparison } from "./merge-item-detail";
 import {
@@ -51,7 +51,7 @@ const SEARCH_DEBOUNCE_MS = 150;
 interface RowControls {
 	busy: () => boolean;
 	isCurrent: (itemId: string) => boolean;
-	isExpanded: (item: MergePlanItemView) => boolean;
+	isExpanded: (item: LocalMergePlanItem) => boolean;
 	setExpanded: (itemId: string, expanded: boolean) => void;
 	/** Resolves to whether the decision was saved. */
 	decide: (resolution: SyncItemResolutionInput) => Promise<boolean>;
@@ -60,7 +60,7 @@ interface RowControls {
 
 /** A merge plan in its three tiers, the ones waiting for the reader first. */
 export function MergePreviewTree(props: {
-	plan: SyncMergePlanResponse;
+	plan: LocalMergePlan;
 	busy: boolean;
 	onDecide: (resolution: SyncItemResolutionInput) => Promise<boolean>;
 	onReset: (itemId: string) => void;
@@ -221,6 +221,19 @@ export function MergePreviewTree(props: {
 					tier={tier()}
 				/>
 			</Show>
+			<For
+				each={props.plan.items.filter((item) => item.projectedLocalUrl)}
+				keyed={(item) => item.itemId}
+			>
+				{(item) => (
+					<p class="break-all text-[0.8125rem]">
+						{t("syncPlan.projectedLocalUrl", {
+							original: item().mergedUrl ?? "",
+							url: item().projectedLocalUrl ?? "",
+						})}
+					</p>
+				)}
+			</For>
 			<Show when={conflicts().length > 0}>
 				<Tier
 					count={String(props.plan.summary.hardConflictCount)}
@@ -613,7 +626,7 @@ function DecisionButton(props: {
 	);
 }
 
-function ItemTitle(props: { item: MergePlanItemView }) {
+function ItemTitle(props: { item: LocalMergePlanItem }) {
 	const { t } = useI18n();
 	return (
 		<span class="inline-flex min-w-0 items-center gap-1.5">

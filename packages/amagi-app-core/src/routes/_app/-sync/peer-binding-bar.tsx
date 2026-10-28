@@ -68,7 +68,7 @@ export function PeerBindingBar(props: {
 			props.anchors.find((candidate) => candidate.id === anchorId) ??
 			props.anchors.find((candidate) => linkedIds.has(candidate.id)) ??
 			props.anchors.find(
-				(candidate) => candidate.rootKind === LocalBookmarkAnchorKind.Toolbar,
+				(candidate) => candidate.preferred && candidate.canWriteChildren,
 			) ??
 			props.anchors.find((candidate) => candidate.canWriteChildren) ??
 			null
@@ -158,7 +158,6 @@ export function PeerBindingBar(props: {
 						profileId: linked?.profileId ?? null,
 						remoteSubtreeRootId: remoteRootId(),
 						localAnchorExternalId: chosenAnchor.id,
-						localAnchorKind: chosenAnchor.rootKind,
 						localAnchorTitle: chosenAnchor.title,
 						direction: direction(),
 						enabled: true,

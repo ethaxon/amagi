@@ -115,10 +115,7 @@ function setup(
 	}));
 	const applyLocalPlan = vi.fn(async () => ({ localCreatedMappings: [] }));
 	const adapter: LocalBookmarkAdapter = {
-		getCapabilities: () => ({
-			canReadBookmarks: true,
-			canWriteBookmarks: true,
-		}),
+		scopeSelection: (selection) => selection,
 		loadBookmarkTree: async () => structuredClone(tree),
 		loadSubtree: async () => [],
 		applyLocalPlan,
@@ -134,11 +131,13 @@ function setup(
 				adapter,
 				storage,
 				registration: {
+					capabilities: {},
 					localStoreKey: "browser-bookmarks",
 					installationId: "ext-1",
 				},
 				api: {
 					registerPeer,
+					listSyncBindings: async () => ({ bindings: [] }),
 					startSession: async () => ({
 						peer,
 						selectedProfile: profile,

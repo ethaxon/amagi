@@ -16,6 +16,24 @@ export const zhCnTransfer = {
 	"transfer.previewMerge": "预览合并",
 	"transfer.applyMerge": "应用合并并生成文件",
 	"transfer.downloadMerged": "下载合并后的书签",
+	"transfer.target": "目标书签表示",
+	"transfer.lossless": "保留原值",
+	"transfer.duplicateTitle":
+		"Safari 可能合并同一目录下名为“{title}”的同名文件夹或同名书签。书签可能只保留最后一个地址，建议在导入前分别改名。",
+	"transfer.favoritesRedirect":
+		"Safari 可能将“Bookmarks Bar”文件夹中的内容移入个人收藏。",
+	"transfer.separatorLoss": "目标端可能丢弃文件中的分隔符。",
+	"transfer.preserveTree":
+		"可下载书签树 JSON 保留完整输出。目标端改变书签树后将无法通过核对。",
+	"transfer.writeRiskTitle": "目标端可能改变这些书签",
+	"transfer.downloadAnyway": "仍然下载 HTML",
+	"transfer.skipSeparators": "此目标不参与分隔符同步，已有分隔符保留在原侧。",
+	"transfer.unwrapRoot": "只使用唯一外层文件夹中的内容",
+	"transfer.invalidWrapper":
+		"文件顶层必须恰好有一个文件夹，请检查文件或取消外层文件夹选项。",
+	"transfer.ambiguous":
+		"不同地址转换后无法区分。请为这些书签设置不同的标题并重新预览。",
+	"transfer.previewAgain": "目标已更改，请重新载入输入并生成预览。",
 	"transfer.newObservation": "选择对端重新导出的文件",
 	"transfer.verify": "核对导出的树",
 	"transfer.mismatch":
@@ -26,7 +44,6 @@ export const zhCnTransfer = {
 	"transfer.profileLabel": "Profile 标签",
 	"transfer.deviceLabel": "设备标签",
 	"transfer.notes": "备注",
-	"transfer.peer": "同步对端",
 	"transfer.oneTimeFile": "一次性文件",
 	"transfer.createPeer": "创建对端",
 	"transfer.peerTemplate": "对端模板",

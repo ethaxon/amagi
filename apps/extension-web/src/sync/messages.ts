@@ -117,7 +117,6 @@ export function isLocalSyncMessage(value: unknown): value is LocalSyncMessage {
 			return (
 				typeof options.libraryId === "string" &&
 				typeof options.localAnchorExternalId === "string" &&
-				typeof options.localAnchorKind === "string" &&
 				typeof options.localAnchorTitle === "string"
 			);
 		case SyncMessageType.DeleteBinding:

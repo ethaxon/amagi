@@ -7,6 +7,7 @@ import type { SyncBindingRef, SyncDirection, SyncSelection } from "./preset";
 import type {
 	AmagiSyncApi,
 	DeleteSyncBindingResponse,
+	MergePlanItemView,
 	SyncMergePlanResponse,
 	SyncPeerBindingView,
 	SyncResolvePlanRequest,
@@ -18,22 +19,30 @@ export interface LocalSyncDependencies extends OpenSyncSessionOptions {
 	api: Omit<AmagiSyncApi, "rebuildMappings">;
 	adapter: Pick<
 		LocalBookmarkAdapter,
-		"getCapabilities" | "loadSubtree" | "applyLocalPlan"
+		"scopeSelection" | "loadSubtree" | "applyLocalPlan"
 	>;
 }
 
-/** How the last sync in this browser ended. */
+/** How the last sync on this peer ended. */
 export interface LocalSyncStatusView {
 	code?: string;
 	status: import("./storage").LocalSyncStatus;
 	message: string;
 }
 
+/** Display hints supplied by the local adapter never become part of the wire plan. */
+export interface LocalMergePlanItem extends MergePlanItemView {
+	projectedLocalUrl?: string;
+}
+export interface LocalMergePlan extends SyncMergePlanResponse {
+	items: LocalMergePlanItem[];
+}
+
 /** Every method rejects with a message to show. */
 export interface LocalBookmarkSyncClient {
 	bindLocalPeer?(peerId: string): Promise<string>;
 	readStatus?(): Promise<LocalSyncStatusView>;
-	/** The browser folders that can be linked, parents first. */
+	/** The local folders that can be linked, parents first. */
 	listLocalAnchors(): Promise<LocalBookmarkAnchor[]>;
 	listBindings(options?: {
 		libraryId?: string | null;
@@ -46,11 +55,11 @@ export interface LocalBookmarkSyncClient {
 		binding: SyncBindingRef;
 		directionOverride?: SyncDirection | null;
 		selection?: SyncSelection;
-	}): Promise<SyncMergePlanResponse>;
+	}): Promise<LocalMergePlan>;
 	resolve(options: {
 		planId: string;
 		request: SyncResolvePlanRequest;
-	}): Promise<SyncMergePlanResponse>;
+	}): Promise<LocalMergePlan>;
 	/** Safe to repeat: it finishes what an earlier attempt left undone. */
 	applyAndAck(options: {
 		planId: string;

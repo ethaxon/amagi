@@ -44,8 +44,11 @@ function mappingNodes({
 	});
 }
 export interface RebuildPeerMappingsOptions extends OpenSyncSessionOptions {
-	adapter: Pick<LocalBookmarkAdapter, "getCapabilities" | "loadBookmarkTree">;
-	api: Pick<AmagiSyncApi, "registerPeer" | "startSession" | "rebuildMappings">;
+	adapter: Pick<LocalBookmarkAdapter, "loadBookmarkTree">;
+	api: Pick<
+		AmagiSyncApi,
+		"registerPeer" | "startSession" | "listSyncBindings" | "rebuildMappings"
+	>;
 	dryRun?: boolean;
 	now?: () => Temporal.Instant;
 }
@@ -59,7 +62,7 @@ export interface RebuildMappingsResult {
 }
 
 /**
- * Matches this browser's tree to the library again. Never touches either tree;
+ * Matches the local tree to the library again. Never touches either tree;
  * a dry run leaves the pending plans alone too.
  */
 export async function rebuildPeerMappings(
@@ -81,12 +84,18 @@ export async function rebuildPeerMappings(
 				"Create a normal library included by the profile before rebuilding mappings.",
 		});
 	}
+	const { bindings } = await options.api.listSyncBindings({
+		peerId,
+		libraryId: selectedLibrary.id,
+	});
 	const response = await options.api.rebuildMappings({
 		peerId,
 		libraryId: selectedLibrary.id,
 		profileId: session.selectedProfile.id,
 		dryRun,
-		localNodes: mappingNodes(await options.adapter.loadBookmarkTree()),
+		localNodes: mappingNodes(
+			await options.adapter.loadBookmarkTree({ bindings }),
+		),
 	});
 
 	if (!dryRun) {

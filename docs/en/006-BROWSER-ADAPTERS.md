@@ -19,7 +19,7 @@ Do not assume all platforms can directly read and write the native bookmark tree
 
 ### 2.2 Shared Core Logic, Minimal Adapters
 
-Place diff, projection, preview parsing, and other logic in shared packages. Platform adapters are only responsible for interacting with the browser API.
+Dashboard and extension share bookmark codecs and pure target representation rules in app-core. The extension adapter owns native API access, permissions, node IDs and write records. The server merges ordered trees within the supplied scope.
 
 ### 2.3 WXT as Extension Shell, Not Core Layer
 
@@ -52,9 +52,11 @@ Safari is a special case. The first stage should not promise full bidirectional 
 Shared sync operations live in `packages/amagi-app-core/src/sync`:
 
 ```typescript
+type LocalBookmarkScope = Pick<SyncBindingRef, "id" | "localAnchorExternalId" | "remoteSubtreeRootId">;
+
 interface LocalApplyOptions {
   ops: readonly LocalApplyOp[];
-  localAnchorExternalId: string;
+  binding: LocalBookmarkScope;
   knownMappings?: readonly LocalCreatedMapping[];
   completedMappings?: readonly LocalCreatedMapping[];
 }
@@ -64,11 +66,11 @@ interface LocalApplyResult {
 }
 
 interface LocalBookmarkAdapter {
-  getCapabilities(): Promise<LocalBookmarkCapabilities> | LocalBookmarkCapabilities;
-  loadBookmarkTree(): Promise<LocalBookmarkSnapshot>;
-  loadSubtree(options: {
-    localAnchorExternalId: string;
-  }): Promise<LocalNodeSnapshot[]>;
+  scopeSelection(selection?: SyncSelection): SyncSelection | undefined;
+  loadBookmarkTree(options: {
+    bindings: readonly LocalBookmarkScope[];
+  }): Promise<LocalBookmarkSnapshot>;
+  loadSubtree(binding: LocalBookmarkScope): Promise<LocalNodeSnapshot[]>;
   applyLocalPlan(options: LocalApplyOptions): Promise<LocalApplyResult>;
 }
 ```
@@ -77,7 +79,7 @@ interface LocalBookmarkAdapter {
 - In `amagi-app-core/src/sync`, `protocol.ts` defines the wire types and `api-client.ts` sends requests. `session.ts` registers peers and opens or renews sessions. `binding.ts` manages folder bindings.
 - `preset.ts` defines the binding, direction and selection for a saved preset. `preview.ts` reads the bound subtree for both manual and scheduled previews. `scheduled-sync.ts` controls whether to report counts or apply a conflict-free plan. `storage.ts` keeps pending plans and recovery progress per binding.
 - `plan-execution.ts` checks the subtree digest from `snapshot.ts` before committing, applies local operations and acknowledges the result. `local-operation-order.ts` orders those operations. `mapping-rebuild.ts` derives folder paths for mapping repair.
-- The WXT / WebExtension adapter only handles real browser API calls, capability probing, and local state persistence.
+- The WXT / WebExtension adapter calls browser APIs, detects capabilities, converts between native bookmarks and domain snapshots, and persists local state.
 - `loadBookmarkTree` reads the whole browser tree, which only a mapping rebuild needs. Syncing reads and writes linked folders only.
 - User actions and scheduled tasks trigger previews. Bookmark change events do not directly trigger sync.
 
@@ -99,8 +101,8 @@ Topological local apply:
 
 Separators:
 
-- Firefox declares `BookmarkTreeNodeType.SEPARATOR` and gets separators. Chrome and other Chromium browsers have none and would make a folder, so a separator create is skipped there without an error and the following indexes close the gap.
-- A skipped separator has no mapping. The acknowledgement leaves it out of `localCreatedMappings` and `finalLocalNodes`. The server accepts that for separators only and keeps its separator.
+- The extension checks `BookmarkTreeNodeType.SEPARATOR` for native separator support. When unavailable, `scopeSelection` excludes `separator` before manual or scheduled previews. The plan computes indexes for the representable tree and preserves cloud separators.
+- If the plan requires a node the adapter can no longer create, it rejects with `invalid_local_plan` before the first local write. A fresh preview uses the current capabilities.
 
 Acknowledgement: after the local half, the anchor's subtree is read again and sent as `finalLocalNodes`, under the anchor the plan moved to if it was `reanchor_to_inner_root`. Only an accepted acknowledgement advances the server cursor, forgets the pending plan, and records the sync as done.
 
@@ -130,7 +132,7 @@ Considered the primary platform, targeting support for:
 The WXT extension uses the following WebExtension capabilities:
 
 - `apps/extension-web/src/bookmarks`
-  - `createBookmarkAdapter({ browser })`
+  - `createBookmarkAdapter({ browser, storage })`
   - `bookmarkCapabilities(browser)`
   - `listLocalBookmarkAnchors(browser)`
   - `browser.bookmarks.getTree()` → `LocalBookmarkSnapshot` with a root ID and parent-first `LocalNodeSnapshot[]`
@@ -150,7 +152,10 @@ Adapter and subtree transfer conventions:
 
 - Select sync source and target subtrees by native browser folder id / path; do not default to whole-tree sync.
 - The extension identifies bookmark folders (`LocalBookmarkAnchor`) by native ID and ancestry. Only direct children of the root can have special roles. Read `folderType` first and match exact built-in Chromium or Firefox IDs only when it is absent. Treat unknown folders as ordinary folders. Never infer a role from the title or UI language. Managed folders and their descendants are read-only.
-- Bindings preserve the browser title, including an empty string. The UI builds paths from parent links and localizes the root label and fallbacks for empty titles. Missing `browser.bookmarks` access and unwritable targets produce typed errors.
+- Both hosts annotate previews and resolved plans with the URL predicted by the target representation. Browsers may serialize `https://example.test` as `https://example.test/`. Chrome also stores `about:example` as `chrome://example/` while preserving `about:blank` and `about:srcdoc`. These hints are local to the view and do not affect merging.
+- When a create or update returns the expected conversion, the extension persists the completed batch (including partial writes on interruption) with the original URL, native URL and available creation time by binding, remote subtree root and native node ID. Acknowledgements, retries and later previews recover the original only while the native URL and creation time match. A rename preserves the record. Observed URL edits, removals and ID reuse invalidate it. Native URLs without a record stay intact. Deleting a binding removes its records.
+- Mapping rebuilds use records only under the corresponding bound folders for the current peer and library. File verification uses the representation saved with its plan and has no access to native write records. Only the Chromium representation applies Chrome URL conversions.
+- The extension supplies its local store key, access capabilities and preferred folder. Native folder roles stay in the local picker. Bindings preserve the browser title, including an empty string. The UI builds paths from parent links and localizes the root label and fallbacks for empty titles. Missing `browser.bookmarks` access and unwritable targets produce typed errors.
 - The extension reads the selected native folder into node snapshots and applies the confirmed plan through the bookmarks API. Manual one-way transfers and two-way sync use the same binding, preview, conflict resolution and application. Exclusions are evaluated against both trees.
 
 Planned follow-ups (outside the current core loop): real-browser sideload E2E for Firefox / Safari.
@@ -270,6 +275,8 @@ Feature parity with Chromium version where possible:
 ### 6.1 Basic Position
 
 Safari is not a first-stage "full bidirectional native bookmark tree sync" platform.
+
+The Safari file preset retains the original URL spelling, including host case and explicit ports. Re-exported URLs must match exactly. Safari HTML import can discard separators, retain only the last URL among identically titled sibling bookmarks, or combine sibling folders with identical names. Contents of a folder named `Bookmarks Bar` may move into Favorites. The preflight check compares parent identity, node type and case-sensitive title. These warnings do not change node identity or merge rules.
 
 ### 6.2 First-Stage Support Goals
 

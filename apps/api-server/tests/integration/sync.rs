@@ -30,13 +30,13 @@ async fn registration_and_reconciliation_routes_require_bearer_credentials() {
         (
             "PUT",
             "bindings",
-            json!({"peerId":"b","libraryId":"l","localAnchorExternalId":"bar","localAnchorKind":"toolbar","localAnchorTitle":"Toolbar"}),
+            json!({"peerId":"b","libraryId":"l","localAnchorExternalId":"bar","localAnchorTitle":"Toolbar"}),
         ),
         ("DELETE", "bindings/b", json!(null)),
         (
             "POST",
             "preview",
-            json!({"bindingId":"b","localSnapshotComplete":true,"canCreateSeparators":false,"localAnchorExternalId":"bar","localNodes":[]}),
+            json!({"bindingId":"b","localSnapshotComplete":true,"localAnchorExternalId":"bar","localNodes":[]}),
         ),
         ("GET", "plans/p", json!(null)),
         (
@@ -245,7 +245,6 @@ async fn sync_routes_support_reconciliation_and_mapping_rebuild() {
             "libraryId": library_id,
             "remoteSubtreeRootId": root_id,
             "localAnchorExternalId": "bar",
-            "localAnchorKind": "toolbar",
             "localAnchorTitle": "Toolbar",
         }),
         StatusCode::OK,
@@ -269,11 +268,11 @@ async fn sync_routes_support_reconciliation_and_mapping_rebuild() {
         "index": 0
     }]);
     let mut observation = json!({
+        "representationKey": "example.target",
         "bindingId": binding["id"],
         "localAnchorExternalId": "bar",
         "localNodes": nodes,
         "localSnapshotComplete": true,
-        "canCreateSeparators": true,
     });
     let inspection = call(
         "POST",
@@ -298,6 +297,7 @@ async fn sync_routes_support_reconciliation_and_mapping_rebuild() {
     let plan_path = format!("/api/v1/sync/plans/{plan_id}");
     let plan = call("GET", &plan_path, Value::Null, StatusCode::OK).await;
     assert_eq!(plan["status"], "ready");
+    assert_eq!(plan["representationKey"], "example.target");
     assert_eq!(plan["summary"]["serverCreates"], 1);
     let resolved = call(
         "POST",
@@ -310,6 +310,7 @@ async fn sync_routes_support_reconciliation_and_mapping_rebuild() {
     )
     .await;
     assert_eq!(resolved["status"], "ready");
+    assert_eq!(resolved["representationKey"], plan["representationKey"]);
 
     let applied = call(
         "POST",

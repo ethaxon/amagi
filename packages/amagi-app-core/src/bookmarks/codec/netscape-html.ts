@@ -1,6 +1,5 @@
-import { SyncClientError } from "./errors";
-import type { BookmarkTransferNode } from "./peer-tree";
-import { LocalNodeType } from "./protocol";
+import type { BookmarkTransferNode } from "../../sync/peer-tree";
+import { LocalNodeType } from "../../sync/protocol";
 export function serializeNetscapeBookmarks(
 	nodes: BookmarkTransferNode[],
 ): string {
@@ -19,17 +18,19 @@ export function serializeNetscapeBookmarks(
 export function parseNetscapeBookmarksForWeb(
 	html: string,
 ): BookmarkTransferNode[] {
-	const Parser = globalThis.DOMParser;
-	if (!Parser) {
-		throw new SyncClientError("DOMParser is required to parse bookmark HTML");
-	}
-	const document = new Parser().parseFromString(html, "text/html");
-	const roots = Array.from(document.querySelectorAll("dl")).filter(
-		(dl) => !dl.parentElement?.closest("dl"),
-	);
-	if (roots.length !== 1)
-		throw new SyncClientError("bookmark HTML must contain exactly one DL root");
-	return parseDl(roots[0]);
+	const document = new DOMParser().parseFromString(html, "text/html");
+	// A rootless export can have one empty favorites DL followed by loose links.
+	// Count entries across the document so no partial tree can authorize a replacement.
+	const remaining = new Set(document.querySelectorAll("dl,dt,a,h3,hr"));
+	const root = document.body.querySelector(":scope > dt")
+		? document.body
+		: document.body.querySelector("dl");
+	if (!root)
+		throw new Error("bookmark HTML must contain a list or top-level entries");
+	const nodes = parseEntries(root, remaining);
+	if (remaining.size)
+		throw new Error("bookmark HTML contains entries outside the bookmark tree");
+	return nodes;
 }
 
 function serializeNodes(
@@ -56,31 +57,24 @@ function serializeNodes(
 	}
 }
 
-function parseDl(dl: Element): BookmarkTransferNode[] {
+function parseEntries(
+	container: Element,
+	remaining: Set<Element>,
+): BookmarkTransferNode[] {
+	remaining.delete(container);
 	const nodes: BookmarkTransferNode[] = [];
-	const children = Array.from(dl.children);
+	const children = Array.from(container.children);
 	for (let index = 0; index < children.length; index += 1) {
 		const child = children[index];
 		const tagName = child.tagName.toLowerCase();
-		if (tagName !== "dt") {
+		if (tagName !== "dt" && tagName !== "hr") {
 			continue;
 		}
-		// An unclosed DT holds its folder's whole DL, so a separator further down
-		// must not be taken for this entry.
-		const hr = directChild(child, "hr");
-		if (hr) {
-			nodes.push({
-				nodeType: LocalNodeType.Separator,
-				title: "",
-				url: null,
-				children: [],
-			});
-			continue;
-		}
-		const heading = directOrDescendent(child, "h3");
+		const heading = child.querySelector("h3");
 		if (heading) {
+			remaining.delete(heading);
 			const nested =
-				directChild(child, "dl") ??
+				child.querySelector(":scope > dl") ??
 				(children[index + 1]?.tagName.toLowerCase() === "dl"
 					? children[index + 1]
 					: null);
@@ -91,22 +85,20 @@ function parseDl(dl: Element): BookmarkTransferNode[] {
 				nodeType: LocalNodeType.Folder,
 				title: textContent(heading),
 				url: null,
-				children: nested ? parseDl(nested) : [],
+				children: nested ? parseEntries(nested, remaining) : [],
 			});
-			continue;
 		}
-		const anchor = directOrDescendent(child, "a");
+		const anchor = !heading && child.querySelector("a");
 		if (anchor) {
+			remaining.delete(anchor);
 			const url = anchor.getAttribute("href")?.trim() ?? "";
 			if (!url) {
-				throw new SyncClientError("bookmark HTML contains an empty URL");
+				throw new Error("bookmark HTML contains an empty URL");
 			}
 			try {
 				new URL(url);
 			} catch {
-				throw new SyncClientError(
-					`bookmark HTML contains an invalid URL: ${url}`,
-				);
+				throw new Error("bookmark HTML contains an invalid URL");
 			}
 			nodes.push({
 				nodeType: LocalNodeType.Bookmark,
@@ -115,20 +107,23 @@ function parseDl(dl: Element): BookmarkTransferNode[] {
 				children: [],
 			});
 		}
+		// A bare HR following an unclosed DT belongs after its entry. Never count a nested folder's HR here.
+		const separators =
+			tagName === "hr"
+				? [child]
+				: Array.from(child.children).filter((c) => c.localName === "hr");
+		if (heading || anchor || separators.length) remaining.delete(child);
+		for (const separator of separators) {
+			remaining.delete(separator);
+			nodes.push({
+				nodeType: LocalNodeType.Separator,
+				title: "",
+				url: null,
+				children: [],
+			});
+		}
 	}
 	return nodes;
-}
-
-function directChild(element: Element, tagName: string): Element | null {
-	return (
-		Array.from(element.children).find(
-			(child) => child.tagName.toLowerCase() === tagName,
-		) ?? null
-	);
-}
-
-function directOrDescendent(element: Element, tagName: string): Element | null {
-	return directChild(element, tagName) ?? element.querySelector(tagName);
 }
 
 function textContent(element: Element): string {

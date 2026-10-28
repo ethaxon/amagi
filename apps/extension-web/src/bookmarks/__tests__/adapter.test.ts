@@ -1,11 +1,35 @@
+import { createMemoryStorageArea } from "@ethaxon/amagi-app-core/storage";
 import { describe, expect, it } from "vitest";
 
 import { createBookmarkAdapter, listLocalBookmarkAnchors } from "../adapter";
 import type { BookmarkAccess, BrowserBookmarkNode } from "../api";
 
 describe("createBookmarkAdapter", () => {
+	it("adds only unavailable node types to the requested scope without changing the preset", () => {
+		const browser = fakeBrowser({ id: "0", children: [] });
+		const adapter = createBookmarkAdapter({
+			browser,
+			storage: createMemoryStorageArea(),
+		});
+		const preset = {
+			excludePaths: ["Archive"],
+			excludeTitles: ["Private"],
+			replaceDestination: true,
+			excludeNodeTypes: ["bookmark" as const],
+		};
+		expect(adapter.scopeSelection(preset)).toEqual({
+			...preset,
+			excludeNodeTypes: ["bookmark", "separator"],
+		});
+		if (!browser.bookmarks) throw new Error("Missing fake bookmarks");
+		browser.bookmarks.BookmarkTreeNodeType = { SEPARATOR: "separator" };
+		expect(adapter.scopeSelection(preset)?.excludeNodeTypes).toEqual([
+			"bookmark",
+		]);
+	});
 	it("loads bookmark tree without the browser root wrapper", async () => {
 		const adapter = createBookmarkAdapter({
+			storage: createMemoryStorageArea(),
 			browser: {
 				bookmarks: {
 					async getTree() {
@@ -46,7 +70,7 @@ describe("createBookmarkAdapter", () => {
 			},
 		});
 
-		expect(await adapter.loadBookmarkTree()).toMatchObject({
+		expect(await adapter.loadBookmarkTree({ bindings: [] })).toMatchObject({
 			rootId: "0",
 			nodes: [
 				{

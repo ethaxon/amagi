@@ -5,15 +5,12 @@ import {
 	apiSyncPeersQueryKey,
 } from "../../../api-client";
 import { useAppServices } from "../../../app";
+import { bookmarkCodecsForWeb, DocumentFormat } from "../../../bookmarks/codec";
+import { representationForBrowser } from "../../../bookmarks/representation";
 import { Field } from "../../../components/ui/field";
 import { SegmentedControl } from "../../../components/ui/segmented-control";
 import { type SimpleMessageKey, useI18n } from "../../../i18n";
 import { SyncDirection } from "../../../sync";
-import { parseBookmarkTreeJson } from "../../../sync/bookmark-json";
-import {
-	parseNetscapeBookmarksForWeb,
-	serializeNetscapeBookmarks,
-} from "../../../sync/netscape-html";
 import { PeerTemplate, peerFromTemplate } from "../../../sync-peer";
 import { peerLabels } from "../-peer-labels";
 import { PeerTreeTransfer } from "./-peer-tree-transfer";
@@ -24,11 +21,6 @@ const directionOptions = [
 	{ value: SyncDirection.Pull, label: "libraries.export" },
 ] as const;
 
-const DocumentFormat = {
-	NetscapeHtml: "netscape_html",
-	TreeJson: "tree_json",
-} as const;
-type DocumentFormat = (typeof DocumentFormat)[keyof typeof DocumentFormat];
 const ImportFormat = {
 	...DocumentFormat,
 	...AppCoreExternalImportFormat,
@@ -47,12 +39,12 @@ const importFormats: Record<
 	[ImportFormat.TreeJson]: {
 		label: "transfer.treeJson",
 		hint: "transfer.treeJsonHint",
-		accept: ".json,application/json",
+		accept: bookmarkCodecsForWeb.tree_json.accept,
 	},
 	[ImportFormat.NetscapeHtml]: {
 		label: "libraries.formatNetscapeHtml",
 		hint: "libraries.netscapeHtmlHint",
-		accept: ".html,.htm,text/html",
+		accept: bookmarkCodecsForWeb.netscape_html.accept,
 	},
 	[ImportFormat.RaindropCsv]: {
 		label: "libraries.formatRaindropCsv",
@@ -158,7 +150,7 @@ export function FileTransfer(props: FileTransferProps) {
 
 	return (
 		<div class="space-y-4">
-			<Field label={t("transfer.peer")} for="file-transfer-peer">
+			<Field label={t("sync.peer")} for="file-transfer-peer">
 				<select
 					id="file-transfer-peer"
 					class="select w-full"
@@ -402,37 +394,36 @@ export function FileTransfer(props: FileTransferProps) {
 							</select>
 						</Field>
 						<PeerTreeTransfer
+							outputFormat={outputFormat()}
 							peerId={peer === "file" ? null : peer}
 							direction={direction()}
 							accept={importFormats[selectedFormat()].accept}
 							read={async (text) => {
 								const format = selectedFormat();
-								if (format === ImportFormat.TreeJson)
-									return { nodes: parseBookmarkTreeJson(text), warnings: [] };
-								if (format === ImportFormat.NetscapeHtml)
+								if (
+									format === ImportFormat.TreeJson ||
+									format === ImportFormat.NetscapeHtml
+								)
 									return {
-										nodes: parseNetscapeBookmarksForWeb(text),
+										nodes: bookmarkCodecsForWeb[format].decode(text),
 										warnings: [],
 									};
 								const client = services.apiClient();
 								if (!client) throw new Error("API client unavailable");
 								return client.decodeBookmarks({ format, content: text });
 							}}
-							write={(nodes) =>
-								presentation.downloadText(
-									outputFormat() === DocumentFormat.TreeJson
-										? {
-												filename: "amagi-bookmarks.json",
-												text: JSON.stringify(nodes, null, 2),
-												contentType: "application/json",
-											}
-										: {
-												filename: "amagi-bookmarks.html",
-												text: serializeNetscapeBookmarks(nodes),
-												contentType: "text/html;charset=utf-8",
-											},
-								)
-							}
+							suggestedTarget={representationForBrowser(
+								peers.data?.find((candidate) => candidate.id === peer)?.metadata
+									.declaredBrowser,
+							)}
+							write={(nodes) => {
+								const codec = bookmarkCodecsForWeb[outputFormat()];
+								presentation.downloadText({
+									filename: codec.filename,
+									text: codec.encode(nodes),
+									contentType: codec.contentType,
+								});
+							}}
 							libraryId={props.libraryId}
 							folderId={props.folderId}
 							tree={props.tree}

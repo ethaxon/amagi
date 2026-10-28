@@ -31,6 +31,10 @@ import { loadBackgroundConnection } from "../auth/connection";
 import { createBookmarkAdapter } from "../bookmarks/adapter";
 import type { BookmarkAccess } from "../bookmarks/api";
 import { bookmarkCapabilities } from "../bookmarks/capabilities";
+import {
+	BookmarkUrlProjections,
+	previewBookmarkUrls,
+} from "../bookmarks/url-projection";
 import { idleLocalSyncStatus } from "./local-status";
 import {
 	isLocalSyncMessage,
@@ -80,9 +84,14 @@ export function createSyncMessageHandler(options: {
 				bearerToken: stripBearerPrefix(authorizationHeader),
 				oidcSource,
 			}),
-			adapter: createBookmarkAdapter({ browser: options.browser }),
+			adapter: createBookmarkAdapter({
+				browser: options.browser,
+				storage: storage.local,
+			}),
 			storage: syncStorage,
 			registration: {
+				localStoreKey: "browser-bookmarks",
+				capabilities,
 				installationId: installation.installationId,
 				hostProfileName: null,
 			},
@@ -148,6 +157,12 @@ export function createSyncMessageHandler(options: {
 					}
 					if (isLocalSyncMessage(message)) {
 						const response = await runLocalSyncMessage(message, sync);
+						if (message.type === SyncMessageType.DeleteBinding) {
+							await BookmarkUrlProjections.forget(
+								storage.local,
+								message.options.bindingId,
+							);
+						}
 						if (message.type === SyncMessageType.ApplyPlan) {
 							void scheduler.refreshAfterSync().catch(() => undefined);
 						}
@@ -215,12 +230,16 @@ async function runLocalSyncMessage(
 		case SyncMessageType.PreviewPlan:
 			return {
 				ok: true,
-				result: await previewLocalSyncPlan({ ...message.options, ...options }),
+				result: previewBookmarkUrls(
+					await previewLocalSyncPlan({ ...message.options, ...options }),
+				),
 			};
 		case SyncMessageType.ResolvePlan:
 			return {
 				ok: true,
-				result: await options.api.resolveSyncPlan(message.options),
+				result: previewBookmarkUrls(
+					await options.api.resolveSyncPlan(message.options),
+				),
 			};
 		case SyncMessageType.ApplyPlan:
 			return {

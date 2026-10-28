@@ -120,8 +120,10 @@ Main workspace, laid out as tree, list, and inspector. The page toolbar holds th
 
 Import / Export in the page toolbar opens the transfer dialog, shared by every host:
 
-- Select a peer or a one-time file, choose the scope and direction, then preview and resolve the shared plan. The file adapter accepts pasted text or a file. Netscape HTML supports read/write and external imports retain metadata on newly created bookmarks. Export downloads the confirmed peer tree.
-- Failures stay inside the dialog, because a toast would be covered by the modal. A successful apply closes the dialog and refreshes the library tree and search data.
+- Select a peer or a one-time file, choose the scope and direction, then preview and resolve the shared plan. The file adapter accepts pasted text or a file. Netscape HTML and ordered bookmark tree JSON support read/write and external imports retain metadata on newly created bookmarks. Export downloads the confirmed peer tree.
+- Choose the input format, output format and target representation independently. Choose original values, Chromium, Firefox or Safari. Changing the target requires another preview. Resuming an applied plan verifies a fresh export with its saved rules. Selecting the contents of an extra outer folder requires an explicit choice.
+- Pull and two-way previews surface HTML writeback risks. Before downloading, the client checks the actual output. If the target may merge, move or discard entries, users can cancel and choose bookmark tree JSON or confirm an HTML download retaining the original entries. This confirmation applies only to the download.
+- Failures stay inside the dialog. Applying refreshes the library tree and search data and leaves the dialog open for download and verification.
 
 Metadata:
 
@@ -253,6 +255,7 @@ Magic Wand Toolbar, above the tree and kept in view on wide layouts:
 3-Way Diff and Custom Edit:
 
 - A row's title opens the comparison: Last synced (`Base`), This browser (`Local`) and Cloud (`Remote`), side by side from 40rem and stacked below that, as in the popup. Each shows title, address and folder, or that the item is not present. Undecided conflicts start open.
+- When a local write converts an address, the preview shows both addresses outside the collapsed rows. Both addresses are searchable.
 - A value is marked when it differs from the base or, without a base, from the other side. The mark is also announced to screen readers.
 - Edit manually appears where `custom_edit` is allowed, except on separators. The form starts from the merged title and, for a bookmark, the address. A title is required, and the address must be one that Libraries would accept. It submits `custom_edit` with `customTitle` and `customUrl` (`null` for a folder), stays open with the draft if refused, and closes once saved.
 

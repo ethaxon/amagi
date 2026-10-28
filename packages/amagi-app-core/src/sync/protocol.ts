@@ -12,17 +12,6 @@ export const LocalNodeType = {
 
 export type LocalNodeType = (typeof LocalNodeType)[keyof typeof LocalNodeType];
 
-export const LocalBookmarkAnchorKind = {
-	Toolbar: "toolbar",
-	Other: "other",
-	Mobile: "mobile",
-	Root: "root",
-	Folder: "folder",
-} as const;
-
-export type LocalBookmarkAnchorKind =
-	(typeof LocalBookmarkAnchorKind)[keyof typeof LocalBookmarkAnchorKind];
-
 export interface SpokeRegistrationRequest {
 	installationId: string;
 	spokeId: string | null;
@@ -217,7 +206,6 @@ export interface SyncPeerBindingView {
 	profileId: string | null;
 	remoteSubtreeRootId: string;
 	localAnchorExternalId: string;
-	localAnchorKind: LocalBookmarkAnchorKind;
 	localAnchorTitle: string;
 	direction: SyncDirection;
 	enabled: boolean;
@@ -242,7 +230,6 @@ export interface UpsertSyncBindingRequest {
 	/** Defaults to the library's own root. */
 	remoteSubtreeRootId?: string | null;
 	localAnchorExternalId: string;
-	localAnchorKind: LocalBookmarkAnchorKind;
 	localAnchorTitle: string;
 	direction?: SyncDirection;
 	enabled?: boolean;
@@ -263,12 +250,12 @@ export interface LocalNodeSnapshot {
 }
 
 export interface SyncPreviewRequest {
+	representationKey?: string;
 	expectedScope?: { peerId: string; remoteSubtreeRootId: string };
 	observationScopedIds?: boolean;
 	selection?: SyncSelection;
 	createMetadata?: Record<string, BookmarkMetadataPatch>;
 	localSnapshotComplete: boolean;
-	canCreateSeparators: boolean;
 	bindingId: string;
 	profileId?: string | null;
 	directionOverride?: SyncDirection | null;
@@ -333,6 +320,7 @@ export interface MergePlanItemView {
 }
 
 export interface SyncMergePlanResponse {
+	representationKey?: string;
 	planId: string;
 	bindingId: string;
 	libraryId: string;
@@ -380,7 +368,7 @@ export interface LocalApplyOp {
 	kind: LocalApplyOpKind;
 	phase: number;
 	serverNodeId: string;
-	/** `null` for a node this browser does not have yet. */
+	/** `null` for a node the peer does not have yet. */
 	clientExternalId: string | null;
 	parentServerNodeId: string | null;
 	parentClientExternalId: string | null;

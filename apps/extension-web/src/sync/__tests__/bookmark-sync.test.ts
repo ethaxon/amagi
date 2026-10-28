@@ -2,6 +2,7 @@ import {
 	createCryptoServiceForStd,
 	ensureCrypto,
 } from "@ethaxon/amagi-app-core/crypto";
+import { createMemoryStorageArea } from "@ethaxon/amagi-app-core/storage";
 import {
 	applyAndAckSyncPlan,
 	bindLocalPeer,
@@ -22,13 +23,14 @@ import {
 	type SyncState,
 	upsertSyncBinding,
 } from "@ethaxon/amagi-app-core/sync";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	bookmark,
 	FakeBookmarks,
 	folder,
 } from "../../bookmarks/__tests__/fake-bookmarks.fixture";
 import { createBookmarkAdapter } from "../../bookmarks/adapter";
+import { previewBookmarkUrls } from "../../bookmarks/url-projection";
 
 const binding: SyncPeerBindingView = {
 	id: "binding-1",
@@ -37,7 +39,6 @@ const binding: SyncPeerBindingView = {
 	profileId: null,
 	remoteSubtreeRootId: "root",
 	localAnchorExternalId: "1",
-	localAnchorKind: "toolbar",
 	localAnchorTitle: "Bar",
 	direction: "bidirectional",
 	enabled: true,
@@ -198,17 +199,22 @@ function setup(
 		),
 	} satisfies LocalSyncDependencies["api"];
 	const storage = createMemorySyncStorage(options.state);
+	const area = createMemoryStorageArea();
 	const sync = {
 		crypto: createCryptoServiceForStd(),
 		api,
-		adapter: createBookmarkAdapter({ browser: fake.browser }),
+		adapter: createBookmarkAdapter({
+			storage: area,
+			browser: fake.browser,
+		}),
 		storage,
 		registration: {
+			capabilities: { canReadBookmarks: true, canWriteBookmarks: true },
 			localStoreKey: "browser-bookmarks",
 			installationId: "ext-1",
 		},
 	} satisfies LocalSyncDependencies;
-	return { api, fake, storage, sync };
+	return { api, fake, storage, sync, area };
 }
 
 describe("sync bindings", () => {
@@ -239,7 +245,6 @@ describe("sync bindings", () => {
 			binding: {
 				libraryId: "library-1",
 				localAnchorExternalId: "1",
-				localAnchorKind: "toolbar",
 				localAnchorTitle: "Bar",
 			},
 		});
@@ -257,7 +262,6 @@ describe("sync bindings", () => {
 			peerId: "peer-1",
 			libraryId: "library-1",
 			localAnchorExternalId: "1",
-			localAnchorKind: "toolbar",
 			localAnchorTitle: "Bar",
 		});
 	});
@@ -319,7 +323,6 @@ describe("sync session", () => {
 			binding: {
 				libraryId: "library-1",
 				localAnchorExternalId: "1",
-				localAnchorKind: "toolbar",
 				localAnchorTitle: "Bar",
 			},
 		});
@@ -429,6 +432,189 @@ describe("scheduled merge policy", () => {
 	});
 });
 
+describe("native bookmark URL round trips", () => {
+	afterEach(() => vi.unstubAllEnvs());
+
+	it("annotates local writes only, keeping the received plan intact", () => {
+		const input: SyncMergePlanResponse = {
+			...plan,
+			items: [
+				"about:example",
+				"about:blank#section",
+				"about:srcdoc",
+				"chrome://example/",
+			].map((mergedUrl) => ({
+				itemId: mergedUrl,
+				tier: "auto_resolved",
+				action: "pull_create",
+				nodeType: "bookmark",
+				conflictKind: null,
+				serverNodeId: null,
+				clientExternalId: null,
+				mergedParentItemId: null,
+				mergedTitle: "Page",
+				mergedUrl,
+				confidence: 1,
+				matchReason: null,
+				evidence: [],
+				baseState: null,
+				localState: null,
+				remoteState: null,
+				resolution: null,
+				allowedResolutions: [],
+			})),
+		};
+		vi.stubEnv("BROWSER", "firefox");
+		expect(previewBookmarkUrls(input)).toEqual(input);
+		vi.stubEnv("BROWSER", "chrome");
+		expect(previewBookmarkUrls({ ...input, direction: "push" }).items).toEqual(
+			input.items,
+		);
+		expect(
+			previewBookmarkUrls(input).items.map((item) => item.projectedLocalUrl),
+		).toEqual(["chrome://example/", undefined, undefined, undefined]);
+		expect(input.items[0]).not.toHaveProperty("projectedLocalUrl");
+	});
+
+	it("only decodes a serialized HTTP URL on the node the adapter wrote", async () => {
+		vi.stubEnv("BROWSER", "firefox");
+		const original = "https://EXAMPLE.test:443";
+		const native = "https://example.test/";
+		const { api, fake, sync } = setup({
+			applied: {
+				...applied,
+				localApplyOps: [{ ...applied.localApplyOps[0], url: original }],
+			},
+		});
+		const create = fake.create.bind(fake);
+		vi.spyOn(fake, "create").mockImplementation((details) =>
+			create({ ...details, url: new URL(details.url ?? "").href }),
+		);
+		await fake.update("11", { url: native });
+		await previewLocalSyncPlan({ ...sync, binding });
+		await applyAndAckSyncPlan({ ...sync, binding, planId: plan.planId });
+		expect(
+			api.ackSyncPlan.mock.calls[0][0].request.finalLocalNodes.map(
+				(node) => node.url,
+			),
+		).toEqual([null, original, native]);
+		await previewLocalSyncPlan({ ...sync, binding });
+		expect(api.previewSyncPlan.mock.calls.at(-1)?.[0].localNodes[1].url).toBe(
+			original,
+		);
+	});
+
+	it("acknowledges the original URL after a retry and keeps native edits distinct", async () => {
+		vi.stubEnv("BROWSER", "chrome");
+		const original = "about:EXAMPLE/path?q=1#section";
+		const native = "chrome://example/path?q=1#section";
+		const { api, fake, sync, area } = setup({
+			applied: {
+				...applied,
+				localApplyOps: [
+					{ ...applied.localApplyOps[0], url: original },
+					{
+						...applied.localApplyOps[0],
+						opId: "op:2",
+						kind: "update",
+						serverNodeId: "other",
+						clientExternalId: "11",
+						url: native,
+					},
+				],
+			},
+		});
+		const create = fake.create.bind(fake);
+		const write = vi.spyOn(fake, "create").mockImplementation((details) =>
+			create({
+				...details,
+				url: details.url === original ? native : details.url,
+			}),
+		);
+		await fake.update("11", { url: native });
+		await previewLocalSyncPlan({ ...sync, binding });
+		api.ackSyncPlan.mockRejectedValueOnce(new Error("offline"));
+		const apply = () =>
+			applyAndAckSyncPlan({ ...sync, binding, planId: plan.planId });
+		fake.failOn = "update 11";
+		await expect(apply()).rejects.toThrow("browser refused");
+		expect(api.ackSyncPlan).not.toHaveBeenCalled();
+		fake.failOn = null;
+		await expect(apply()).rejects.toThrow("offline");
+		sync.adapter = createBookmarkAdapter({
+			browser: fake.browser,
+			storage: area,
+		});
+		await apply();
+		expect(write).toHaveBeenCalledTimes(1);
+		for (const [call] of api.ackSyncPlan.mock.calls) {
+			expect(call.request.finalLocalNodes.map((node) => node.url)).toEqual([
+				null,
+				original,
+				native,
+			]);
+		}
+		const read = async (scope = binding) =>
+			(await sync.adapter.loadSubtree(scope))[1];
+		expect((await read({ ...binding, id: "other" })).url).toBe(native);
+		expect((await read({ ...binding, remoteSubtreeRootId: "other" })).url).toBe(
+			native,
+		);
+		const rebuilt = await sync.adapter.loadBookmarkTree({
+			bindings: [binding],
+		});
+		expect(
+			rebuilt.nodes.find((node) => node.clientExternalId === "900")?.url,
+		).toBe(original);
+		await fake.update("900", { title: "Renamed" });
+		await previewLocalSyncPlan({ ...sync, binding });
+		expect(
+			api.previewSyncPlan.mock.calls.at(-1)?.[0].localNodes[1],
+		).toMatchObject({ title: "Renamed", url: original });
+		await fake.update("900", { url: "https://edited.example/" });
+		expect((await read()).url).toBe("https://edited.example/");
+		await fake.update("900", { url: native });
+		expect((await read()).url).toBe(native);
+	});
+
+	it("restores only a verified rewrite of the same bookmark after an update", async () => {
+		vi.stubEnv("BROWSER", "chrome");
+		const { fake, sync } = setup();
+		const update = fake.update.bind(fake);
+		const write = vi
+			.spyOn(fake, "update")
+			.mockImplementation(async (id, changes) => {
+				const node = await update(id, {
+					...changes,
+					url: "chrome://example/?q=1",
+				});
+				node.dateAdded = 1;
+				return node;
+			});
+		const apply = (url: string) =>
+			sync.adapter.applyLocalPlan({
+				binding,
+				ops: [
+					{
+						...applied.localApplyOps[0],
+						kind: "update",
+						clientExternalId: "11",
+						url,
+					},
+				],
+			});
+		const read = async () => (await sync.adapter.loadSubtree(binding))[1].url;
+		await apply("about:other");
+		expect(await read()).toBe("chrome://example/?q=1");
+		await apply("about:example?q=1");
+		expect(await read()).toBe("about:example?q=1");
+		write.mockRestore();
+		const reused = await fake.update("11", {});
+		reused.dateAdded = 2;
+		expect(await read()).toBe("chrome://example/?q=1");
+	});
+});
+
 describe("merge plans", () => {
 	it("previews only the linked folder", async () => {
 		const { api, sync } = setup();
@@ -439,7 +625,12 @@ describe("merge plans", () => {
 				remoteSubtreeRootId: binding.remoteSubtreeRootId,
 			},
 			localSnapshotComplete: true,
-			canCreateSeparators: false,
+			selection: {
+				excludePaths: [],
+				excludeTitles: [],
+				replaceDestination: false,
+				excludeNodeTypes: ["separator"],
+			},
 			bindingId: "binding-1",
 			profileId: "profile-1",
 			directionOverride: "pull",
@@ -519,39 +710,31 @@ describe("merge plans", () => {
 		);
 	});
 
-	it("acknowledges without the separators Chrome cannot create", async () => {
+	it("refuses the whole write before any change if the plan contains an unsupported node", async () => {
 		const [create] = applied.localApplyOps;
-		const { api, fake, storage, sync } = setup({
+		const { api, fake, sync } = setup({
 			applied: {
 				...applied,
 				localApplyOps: [
+					create,
 					{
 						...create,
 						opId: "op:line",
 						serverNodeId: "line",
 						nodeType: "separator",
-						title: "",
 						url: null,
-						targetIndex: 0,
+						title: "",
+						targetIndex: 1,
 					},
-					// Counts on the separator before it.
-					{ ...create, targetIndex: 1 },
 				],
 			},
 		});
 		await previewLocalSyncPlan({ ...sync, binding });
-		await applyAndAckSyncPlan({ ...sync, planId: "plan-1", binding });
-		expect(fake.outline("1")).toBe("Dev[New],11");
-		const ack = api.ackSyncPlan.mock.calls[0]?.[0].request;
-		expect(ack?.localCreatedMappings).toEqual([
-			{ serverNodeId: "new", clientExternalId: "900" },
-		]);
-		expect(ack?.finalLocalNodes.map((node) => node.nodeType)).toEqual([
-			"folder",
-			"bookmark",
-			"bookmark",
-		]);
-		expect((await storage.loadState()).pendingPlans).toEqual({});
+		await expect(
+			applyAndAckSyncPlan({ ...sync, planId: plan.planId, binding }),
+		).rejects.toMatchObject({ code: SyncErrorCode.InvalidLocalPlan });
+		expect(fake.calls).toEqual([]);
+		expect(api.ackSyncPlan).not.toHaveBeenCalled();
 	});
 
 	it("applies nothing when the bookmarks changed after the preview", async () => {

@@ -19,8 +19,8 @@ import {
 import type {
 	LocalBookmarkAnchor,
 	LocalBookmarkSyncClient,
-	MergePlanItemView,
-	SyncMergePlanResponse,
+	LocalMergePlan,
+	LocalMergePlanItem,
 	SyncPeerBindingView,
 } from "../sync";
 import { renderApp, testLibrary } from "../testing/app.fixture";
@@ -84,7 +84,6 @@ const binding: SyncPeerBindingView = {
 	profileId: null,
 	remoteSubtreeRootId: "root",
 	localAnchorExternalId: "1",
-	localAnchorKind: "toolbar",
 	localAnchorTitle: "Bookmarks bar",
 	direction: "bidirectional",
 	enabled: true,
@@ -93,8 +92,8 @@ const binding: SyncPeerBindingView = {
 };
 
 function item(
-	overrides: Partial<MergePlanItemView> & { itemId: string },
-): MergePlanItemView {
+	overrides: Partial<LocalMergePlanItem> & { itemId: string },
+): LocalMergePlanItem {
 	return {
 		tier: "auto_resolved",
 		action: "unchanged",
@@ -118,9 +117,9 @@ function item(
 }
 
 function planOf(
-	items: MergePlanItemView[],
-	overrides: Partial<SyncMergePlanResponse> = {},
-): SyncMergePlanResponse {
+	items: LocalMergePlanItem[],
+	overrides: Partial<LocalMergePlan> = {},
+): LocalMergePlan {
 	const conflicts = items.filter((entry) => entry.tier === "hard_conflict");
 	const resolvedConflictCount = conflicts.filter(
 		(entry) => entry.resolution !== null,
@@ -158,7 +157,7 @@ function planOf(
 	};
 }
 
-function syncClient(plan: SyncMergePlanResponse = planOf([])) {
+function syncClient(plan: LocalMergePlan = planOf([])) {
 	return {
 		listLocalAnchors: vi.fn<LocalBookmarkSyncClient["listLocalAnchors"]>(
 			async () => anchors,
@@ -258,7 +257,6 @@ describe("Peer binding bar", () => {
 				expect.objectContaining({
 					localAnchorExternalId: "empty",
 					localAnchorTitle: "",
-					localAnchorKind: "folder",
 				}),
 			),
 		);
@@ -307,7 +305,6 @@ describe("Peer binding bar", () => {
 			profileId: null,
 			remoteSubtreeRootId: "rust",
 			localAnchorExternalId: "1",
-			localAnchorKind: "toolbar",
 			localAnchorTitle: "Bookmarks bar",
 			direction: "push",
 			enabled: true,
@@ -432,7 +429,7 @@ describe("Scenario A: a wrapped root", () => {
 			...wrapped,
 			wrapperRootSuggestion: {
 				...(wrapped.wrapperRootSuggestion as NonNullable<
-					SyncMergePlanResponse["wrapperRootSuggestion"]
+					LocalMergePlan["wrapperRootSuggestion"]
 				>),
 				resolution: "reanchor_to_inner_root",
 			},
@@ -638,7 +635,7 @@ describe("Scenario B: a suggested match", () => {
 		expect(
 			await within(preview).findByText("Kept as separate items"),
 		).toBeTruthy();
-		expect(within(preview).getByText("Add to this browser")).toBeTruthy();
+		expect(within(preview).getByText("Add to the peer")).toBeTruthy();
 		expect(within(preview).getByText("Add to the cloud")).toBeTruthy();
 	});
 
@@ -736,7 +733,7 @@ describe("Scenario C: hard conflicts", () => {
 		expect(apply.disabled).toBe(true);
 		expect(within(preview).getByText("1 of 2 resolved")).toBeTruthy();
 
-		fireEvent.click(await enabledButton(tier, "Keep browser: Archive"));
+		fireEvent.click(await enabledButton(tier, "Keep peer version: Archive"));
 		await waitFor(() => expect(apply.disabled).toBe(false));
 		expect(
 			client.resolve.mock.calls.map(
@@ -829,8 +826,8 @@ describe("Scenario C: hard conflicts", () => {
 });
 
 function conflict(
-	overrides: Partial<MergePlanItemView> & { itemId: string },
-): MergePlanItemView {
+	overrides: Partial<LocalMergePlanItem> & { itemId: string },
+): LocalMergePlanItem {
 	return item({
 		tier: "hard_conflict",
 		action: "conflict",
@@ -906,11 +903,11 @@ function rowOf(container: HTMLElement, itemId: string) {
 describe("Magic wand", () => {
 	it.each([
 		["Accept all suggested matches 1", "accept_all_suggested"],
-		["Keep browser for all 2", "resolve_conflicts_keep_local"],
+		["Keep peer version for all 2", "resolve_conflicts_keep_local"],
 		["Keep cloud for all 2", "resolve_conflicts_keep_remote"],
 		["Keep both for all 2", "resolve_conflicts_keep_both"],
 		["Keep the cloud’s titles 1", "resolve_title_conflicts_keep_remote"],
-		["Keep this browser’s titles 1", "resolve_title_conflicts_keep_local"],
+		["Keep peer titles 1", "resolve_title_conflicts_keep_local"],
 	])("sends “%s” as one bulk action", async (name, kind) => {
 		const client = syncClient(planOf([titleConflict, urlConflict, suggestion]));
 		const { app, preview } = await openPreview(client);
@@ -1166,6 +1163,26 @@ describe("Conflict navigator and filters", () => {
 });
 
 describe("3-way comparison and custom edit", () => {
+	it("shows the planned browser address alongside the original address", async () => {
+		const { preview } = await openPreview(
+			syncClient(
+				planOf([
+					item({
+						itemId: "page",
+						action: "pull_create",
+						mergedUrl: "custom:example",
+						projectedLocalUrl: "native://example/",
+					}),
+				]),
+			),
+		);
+		expect(
+			await within(preview).findByText(
+				"The target may save custom:example as native://example/.",
+			),
+		).toBeTruthy();
+	});
+
 	it("sets the versions side by side and marks what changed", async () => {
 		const { app, preview } = await openPreview(
 			syncClient(planOf([titleConflict, suggestion])),
@@ -1179,7 +1196,7 @@ describe("3-way comparison and custom edit", () => {
 			[base, local, remote].map((version) =>
 				version.getAttribute("aria-label"),
 			),
-		).toEqual(["Last synced", "This browser", "Cloud"]);
+		).toEqual(["Last synced", "Sync peer", "Cloud"]);
 		const marked = (version: HTMLElement) =>
 			[...version.querySelectorAll("mark")].map((mark) => mark.textContent);
 		expect(marked(base)).toEqual([]);
