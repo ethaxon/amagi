@@ -155,11 +155,8 @@ export function Passkeys(props: {
 	};
 
 	return (
-		<section
-			aria-label={t("vault.passkeys")}
-			class="surface mx-4 mb-6 p-4 @min-[40rem]/page:mx-6 @min-[40rem]/page:p-5"
-		>
-			<div class="flex flex-wrap items-center justify-between gap-2">
+		<section aria-label={t("vault.passkeys")} class="surface panel-padding">
+			<div class="section-heading">
 				<h2 class="section-title">{t("vault.passkeys")}</h2>
 				<Show
 					when={
@@ -193,7 +190,7 @@ export function Passkeys(props: {
 					</button>
 				</Show>
 			</div>
-			<p class="muted mt-1 max-w-2xl text-[0.8125rem]">
+			<p class="caption max-w-2xl">
 				{t("vault.eachThemUnlocksAnyVaults")}
 				<Show when={props.credentials.length > 0}>
 					{" "}
@@ -397,7 +394,7 @@ export function Passkeys(props: {
 				open={!props.checksElsewhere && props.canUseTotp && deleting() !== null}
 				title={t("common.deleteName", { name: passkeyName(deleting(), t) })}
 			>
-				<div class="space-y-4">
+				<div class="form-stack">
 					<p class="muted text-[0.875rem]">
 						{props.credentials.length === 1
 							? t("vault.onlyPasskeyNoVaultCan")

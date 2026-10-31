@@ -76,7 +76,7 @@ Routes and navigation must be gated by client configuration and login state:
 - When server meta is loaded but there is no current authenticated source, only `Welcome` and `Client Settings` are shown; protected entries such as Libraries, Search, Sync, Transfers, and Native must not appear.
 - “Logged in” does not mean `selectedAuthSource` is non-null, and it does not mean a token field exists. It must be expressed by `AuthService` deriving the current selected source authenticated predicate and valid authorization header from the SecurityDept registry/service.
 - After login, Dashboard defaults to Libraries, while the extension popup defaults to the Sync / Export primary workspace.
-- Once signed in, Welcome leaves the navigation. Libraries, Search, Capture, Sync, Conflicts, Spokes, and Vault are the primary navigation. The compact bottom bar holds Libraries, Search, Sync, and Settings; Capture is an icon in the top strip, and the rest sit under More.
+- Once signed in, Welcome leaves the navigation. Libraries, Search, Capture, Sync, Conflicts, Spokes, and Vault are the primary navigation. The compact bottom bar holds Libraries, Search, Sync, and Settings; Capture is an icon in the top strip, and the rest sit under More. The rail and More set the primary navigation in three runs by space alone: collecting (Libraries, Search, Capture), syncing (Sync, Conflicts, Spokes), and Vault.
 - Protected route loaders / beforeLoad handlers / wrappers consume `AuthService`. When SecurityDept provides a matching TanStack Router guard, use that guard first; non-component contexts not covered by SecurityDept fetch the service directly from the host’s typed services and return to Welcome when the requirement is not met.
 
 The app shell needs at minimum:
@@ -107,7 +107,7 @@ Behavior:
 
 ### 4.1 Libraries Page
 
-Main workspace, laid out as tree, list, and inspector. The page toolbar holds the library switcher, Duplicates, Import / Export, library settings, library creation, and reload.
+Main workspace, laid out as tree, list, and inspector. In the page toolbar, library settings and library creation sit right beside the library switcher, since all three are about which library. Duplicates and Import / Export, which act on its contents, sit at the other end, with reload set apart. The list toolbar works the same way: folder details beside the folder's name, then filters and Add at the other end.
 
 - The URL carries `libraryId`, `folderId`, `nodeId`, `deleted`, and `starred`. Missing or stale values fall back by derivation; the page never writes defaults back to the URL.
 - The list shows one folder at a time. Opening a folder changes `folderId`; selecting an item sets `nodeId` and opens the inspector.
@@ -121,7 +121,9 @@ Main workspace, laid out as tree, list, and inspector. The page toolbar holds th
 Import / Export in the page toolbar opens the transfer dialog, shared by every host:
 
 - Select a peer or a one-time file, choose the scope and direction, then preview and resolve the shared plan. The file adapter accepts pasted text or a file. Netscape HTML and ordered bookmark tree JSON support read/write and external imports retain metadata on newly created bookmarks. Export downloads the confirmed peer tree.
-- Choose the input format, output format and target representation independently. Choose original values, Chromium, Firefox or Safari. Changing the target requires another preview. Resuming an applied plan verifies a fresh export with its saved rules. Selecting the contents of an extra outer folder requires an explicit choice.
+- Choose input format, output format and target compatibility independently. Pull and two-way sync offer generic, Chrome, Edge, Firefox, Safari and custom targets. Options protect marked folders, block new entries at the root, skip separators and recognize URL conversions where supported. Native restrictions are read-only.
+- When a file lacks a toolbar marker, select an optional top-level folder by position. Changing the input, format or scope clears the choice.
+- Preview distinguishes excluded counts, protected folders, write conflicts and import risks. A changed direction or policy requires a fresh preview. Applied plans lock their policy. Output availability and verification are separate states. Verify with a fresh export of the target tree. Explicitly select the contents of any extra wrapper folder.
 - Pull and two-way previews surface HTML writeback risks. Before downloading, the client checks the actual output. If the target may merge, move or discard entries, users can cancel and choose bookmark tree JSON or confirm an HTML download retaining the original entries. This confirmation applies only to the download.
 - Failures stay inside the dialog. Applying refreshes the library tree and search data and leaves the dialog open for download and verification.
 
@@ -165,13 +167,13 @@ The server searches (`GET /api/v1/search`); the page neither matches nor ranks.
 
 - The URL carries `q`, `libraryId`, `tags` (comma-separated), and `starred` (`true`). Typing reaches the URL after a short pause, and results on their way never overwrite what is being typed.
 - Nothing is requested until there is a query, a tag, or the star filter; a library alone does not start a search.
-- The filter bar holds the query, tags, a normal library, and `Starred`. Controls answer at once while the previous results stay until the new ones arrive.
-- A result shows its type, title, star, up to three tags, one line of notes, the address, and its path, and links to the item in Libraries. The total count is shown, and `Load more` appends the next `nextCursor` page. When a later page fails, the earlier ones stay and Retry sits below them.
+- The filter bar holds the query, a normal library, tags, `Starred`, and `Include unlocked vault`. The query has its own line. The rest share one from 60rem of page width and wrap below that. Controls answer at once while the previous results stay until the new ones arrive.
+- A result shows its type, title, star, up to three tags, one line of notes, the address, and its path, and links to the item in Libraries. From 44rem of page width the path and tags move to a column on the right, and below that they follow the address. The total count is shown, and `Load more` appends the next `nextCursor` page. When a later page fails, the earlier ones stay and Retry sits below them.
 - `Include unlocked vault` is off by default and kept in the URL as `includeVault`. Results from a vault carry a lock mark and link to Vault. On `vault_unlock_required` every result goes and an inline notice links to `/vault` and offers to search without it. These results are not cached once off screen.
 
 ### 4.3 Spokes Page
 
-This page lists spokes, their bound sync peers and recent activity.
+This page lists spokes, their bound sync peers and recent activity. From 64rem of page width recent activity sits to the right of the spokes.
 
 - A spoke shows its name, platform, spoke type, trust level, and last seen time.
 - A peer shows its resolved name, available browser and profile information, bookmark access and last seen time. The list, projection simulator and file transfer picker distinguish peers with identical names by a short ID suffix.
@@ -199,6 +201,7 @@ Profile management exposes profiles, targets and rules. Show the API error code 
 - A profile is Manual or Scheduled. Scheduled adds `Schedule interval (minutes)` (whole, 5–1440, default 30), and the list and profile heading show the interval. The profile sets the default scan interval. Local scheduled sync settings control automatic application separately. The only enabled manual profile cannot become scheduled and the page says why; a refusal from the server shows the same reason.
 - Simulate projection asks the server where every item of a library lands under the saved rules (`POST /sync-profiles/{id}/simulate`). It takes a library, vaults included, and optionally a sync peer. The result shows the Included, Readonly and Excluded counts, whether the chosen peer matches and uses this profile, and the nested items, each with its projection and the rule that decided, or that none matched. For a vault it explains why it is left out and lists nothing. When the profile changes afterwards, the result is marked as outdated. Failures stay in the section.
 - Where the host supplies local bookmark sync, so only in the extension, one Folder sync section above the profiles holds the whole sync: linking, preview, decisions, apply, and mapping rebuild (section 4.4.1). Dashboard Web shows the profiles and the history without it.
+- The page has three parts: this browser's own sync (Folder sync with Scheduled sync close below it), profiles, and Recent previews. New profile, and the profile switcher on narrow pages, sit on the profile part's own heading line. Wide pages put a profile's settings beside its targets, with rules and simulation at full width.
 - Recent previews lists the last 15 merge plans across peers: time, peer name snapshot and available browser information, library, status, and the counts to the peer, to the cloud, and of open conflicts. A preview, a decision, an apply, or a rebuild reads it again. Its loading, empty and error states stay inside the section, so profiles remain usable.
 - The extension sync page shares one status query for the preset, interval (5–1440 minutes), automatic application switch and last outcome. Scan now is always read-only. Only scheduled tasks with automatic application enabled may commit a conflict-free plan.
 - Folder sync accepts push, pull or bidirectional bindings and supports path and title exclusions.
@@ -225,11 +228,12 @@ Shared UI requirements:
 
 - The section title carries Rebuild mappings where the host can rebuild them. The dialog opens with a dry run and shows the links kept, added and removed and what stays unmatched on each side. Only an explicit confirmation applies it, which also drops the plan on screen, since it was made from the old mappings.
 - A warning says when the last sync reached the cloud but is not finished in this browser, as after the page was closed half-way. Previewing the link again finishes it. A plan that is still on screen says itself what is left and can be applied again.
-- Apply asks for confirmation. The counts of creates, updates, moves and deletes in both directions stand beside it, and so does the reason while it is blocked.
+- Apply asks for confirmation, with saving as the scheduled preset next to it. The counts of creates, updates, moves and deletes in both directions stand beside it, and so does the reason while it is blocked.
 
 Peer Binding Bar:
 
-- It names one browser folder, one library and folder, and a direction: both ways, cloud to browser, or browser to cloud. Only normal libraries are offered. The browser's root takes no bookmarks, so it can only be pushed from.
+- New links default to all bookmarks in this browser and the normal library root. Existing links take precedence. A browser root with writable folders supports two-way sync and pull. Choose a writable folder in the conflict row for a new top-level cloud item. Read-only folders allow push only.
+- The fields read as a sentence: browser folder, direction, then Amagi library and folder. From 64rem of page width they share one line. Narrower pages move the direction to the next line, and the narrowest stack them while library and folder stay side by side. Exclusions and the replace option for this run follow, then a last line with the link's state on the left and its actions on the right.
 - A link shows Not linked yet, Initial Reconcile, or the clock and time of its last sync. A changed link is saved before it can be previewed, and the change drops a preview it outdates. Unlink removes the link only.
 - An initial reconcile says that nothing will be deleted.
 
@@ -263,12 +267,12 @@ Magic Wand Toolbar, above the tree and kept in view on wide layouts:
 
 Private libraries unlocked with a passkey or authenticator app (TOTP / single-use recovery codes). Behavior is in section 8.
 
-- The URL carries `libraryId`, `folderId`, `nodeId`, `deleted`, and `starred`, as in Libraries. The toolbar switches and creates vaults.
+- The URL carries `libraryId`, `folderId`, `nodeId`, `deleted`, and `starred`, as in Libraries. The toolbar switches and creates vaults. While locked, unlocking comes first and Passkeys and TOTP follow. From 64rem of page width they sit side by side.
 - The Passkeys section lists, registers (optional nickname; extension origins default to extension-bound Scheme A and can optionally pick Dashboard-shared Scheme B), and deletes passkeys. Every listed passkey shows its status on the current page (`Available`, `Available (shared with Dashboard)`, or `Unavailable`) along with the exact reason when unavailable (different domain, different extension, disallowed origin, or WebAuthn unsupported).
 - The Authenticator app (TOTP) section shows active status, remaining recovery codes, a vector-SVG QR setup wizard, copy/download recovery codes, regeneration, and disable controls.
 - Sidecar setup and strong recommendation: initiating passkey registration while TOTP is disabled prompts the user first to set up TOTP (explaining the domain-change lockout risk and seamlessly handing the returned `stepUpToken` straight into passkey registration after saving recovery codes), with an option to skip. Whenever passkeys exist without TOTP, a strong warning banner stays visible and a dismissible reminder modal pops up once per browser session (`storageService.session`).
 - A locked vault shows the methods available here: `Unlock with passkey` when a compatible passkey exists on the current origin, a TOTP / recovery-code form whenever TOTP is enabled, or both setup actions when no factor exists yet.
-- An unlocked vault shows a status strip (displaying Passkey, TOTP, or Recovery code plus remaining time) and the Libraries workspace, without HTML import, export, or Duplicates. The toolbar still opens Vault security (Passkeys & TOTP), and renames or deletes the vault.
+- An unlocked vault shows a status strip (displaying Passkey, TOTP, or Recovery code plus remaining time) and the Libraries workspace, without HTML import, export, or Duplicates. Beside the vault switcher, the toolbar still opens Vault security (Passkeys & TOTP), and renames or deletes the vault.
 - Failed creation, registration, TOTP setup, and unlock stay where they happened. Loading, empty, and failed lists each have their own state with Retry.
 
 ### 4.6 Conflicts Page
@@ -277,7 +281,7 @@ Lists recorded sync conflicts. Conflicts of a merge plan are decided in its prev
 
 - The URL carries `state` (`open`, `resolved`, `all`; default `open`) and an optional `libraryId`. Invalid values fall back by derivation.
 - Each row shows a readable type name, the library, the peer name and available browser information, the time, the summary, and expandable monospace `details`. Unknown types get readable text from the type name.
-- Open conflicts offer Keep server, Keep local, Duplicate both, Skip or exclude, and Mark resolved. Each is confirmed in a `ConfirmDialog` with an optional note, which survives a failed request.
+- Open conflicts offer Keep server, Keep local, Duplicate both, Skip or exclude, and Mark resolved. The first three pick a version and form one group. The last two step around the conflict and form a second, quieter one. Each is confirmed in a `ConfirmDialog` with an optional note, which survives a failed request.
 - `Execute resolution action` is checked by default, with one line on what the choice does: reset the sync position of this browser on the server, clear its stale link, put a copy in the `Amagi Conflicts` folder, or add an exclude rule for the folder. Unchecked, the dialog says that this only records the choice. Mark resolved has nothing to execute and shows no checkbox.
 - Resolved conflicts are read only and show when, how, and with what note they were resolved, and `executedAction` as a sentence with its expandable record.
 - Resolving invalidates the conflict and device queries whether or not it succeeds, because the conflict may have been resolved elsewhere. Executing also invalidates libraries and sync profiles.
@@ -312,7 +316,7 @@ Client Settings must follow this structure:
 
 ### 4.8 Capture Page
 
-`/capture` saves one page, on one sheet.
+`/capture` saves one page, on one sheet. Its fields form three groups: what it is (address, title, star), where it goes (library, folder, tags), and notes. From 52rem of page width the destination sits beside the other two.
 
 - The URL carries `url`, `title`, and `text`, the Web Share Target parameters. Without `url`, the first `http(s)://` address in `text` is used and the surrounding text becomes the note. Sharing again into an open window starts over.
 - Only `http(s)` addresses are accepted, because any page can link here. Nothing is saved without a submit.
@@ -462,11 +466,11 @@ Responsibilities:
 
 ### 7.2 List View
 
-Rows show the type, title, tags, star, host, and last change. Columns drop out by container width. Use TanStack Table when a view needs column models or multi-row selection.
+Rows show the type, title, tags, star, host, and last change. Under 34rem of list width the title has its own line with the host and tags below it, and a folder's item count stays on the right of the same line. From 34rem the host or count lines up as a column, and from 42rem the date does too. Use TanStack Table when a view needs column models or multi-row selection.
 
 ### 7.3 Details Inspector
 
-Shows title, address, folder, star, tags, notes, reading state, sort key, dates, and the number of contained items. Drafts are keyed by saved value, so a background refetch does not discard typing; a field the server did change takes the server's value. Bookmarks also have the page info section of 4.1.
+Shows title, address, folder, star, tags, notes, reading state, sort key, dates, and the number of contained items. Fields are grouped by question: what it is (title, address), where it is filed (folder, sort key), and what you made of it (reading state, star, tags, notes). With unsaved changes, Save and Discard appear in the fixed footer and Delete shrinks to its icon. Drafts are keyed by saved value, so a background refetch does not discard typing; a field the server did change takes the server's value. Bookmarks also have the page info section of 4.1.
 
 ### 7.4 Diff / Preview Viewer
 
@@ -588,6 +592,26 @@ System fonts supply CJK glyphs. Based on the document’s `lang`, `theme.css` se
 **Page icons.** No favicon is ever requested from another server or a favicon service, and the client never downloads image blobs in JS to wrap as `object URL`s. Within one signed-in connection, `ResourceGrantService` coalesces `POST /api/v1/auth/resource-grants` to hold an in-memory primary Macaroon grant (proactively renewed five minutes before expiry while views are active and the page is visible, and cleared immediately on server/source change or sign-out). When a bookmark tile nears the viewport, it locally attenuates the grant with HMAC-SHA256 into a short-lived (`<= 300s`) `?resource_token=...` URL bound to `assets/{assetId}` and passes it directly to a native `<img crossorigin="anonymous" referrerpolicy="no-referrer" loading="lazy" decoding="async">` so the browser handles fetching, decoding, and HTTP revalidation natively. Routine primary renewals never rewrite already-loaded `<img>` URLs; an initial load error triggers one forced-renewal retry on a fresh `<img>` element before falling back to the host initial. Libraries, the inspector, and Search share this path; Vault bookmarks always show the character, so no icon outlives the lock.
 
 **Surfaces.** A sheet (`surface`, `workspace-sheet`) sits on paper with a hairline and a faint warm shadow. Sheets never nest, and list rows never get their own box. Group with alignment, spacing, and tone before adding a line. Radii are 12px for sheets and overlays, 8px for controls and rows, and 5px for small parts. Do not use gradients, textures, glass, uppercase eyebrow labels, card grids, metric tiles, badge clusters, dashed placeholders, floating pill navigation, or copy that explains the implementation.
+
+**Spacing and composition.** Choose a block by function and a control by action priority. Use a 4px step expressed in rem. At 40rem of page width only the outer spacing and the gaps between groups grow. Spacing inside a group stays. Parents own spacing between siblings and children own their internal padding. Leave each gap once.
+
+| Relationship | Shared style or component | Narrow / wide |
+| --- | --- | --- |
+| Align titles, toolbars and content | Use `page-gutter` on a container or `page-inset` on a single sheet placed straight on the page, once per edge | 16 / 24px |
+| Independent tasks or settings groups | `section-stack` spaces siblings, `page-sections` clears the scroll end | 24 / 32px |
+| A main task and what it is checked against | `page-columns`. From 64rem of page width the reference becomes a 22rem side column | Same |
+| Field groups in one form that answer different questions | `field-groups` | 24px |
+| Separate clusters of controls on one line | `cluster-row`, and the `actions` of `Page` | 12 / 20px |
+| Bounded content | Pair `surface` with `panel-padding`. In lists, pad each entry | 16 / 20px |
+| Fields in a task, closely related controls | `form-stack` and `control-stack`. Use `divided-section` for a subgroup needing a rule | 16 and 12px respectively |
+| Related actions, heading with actions | `action-group` and `section-heading` wrap as needed. Use `cluster` for icon buttons that act on one thing | 8px, 4px for `cluster` |
+| Labels and supporting text | `Field` and `caption`. Preserve error tone and alert semantics | 4px |
+
+Distance states the relationship. A control sits closest to what it acts on: 4–8px within a cluster, 12–20px within a task, 24–32px between tasks, with neighbouring steps easy to tell apart. Group by distance first, and add a rule or a heading only where distance is not enough. Wide pages absorb extra width with columns rather than by stretching one control. Narrow pages move secondary facts under the primary one rather than truncating both.
+
+Forms and control groups use grid `gap` for vertical spacing. Use `CheckboxField` for standalone options with a clickable label. Check the gap between conditional options and the next field in both extension bookmark sync and file sync.
+
+Use `section-title` for task headings, `btn-primary` for the main action, `btn-tint` for a secondary commit and plain or ghost buttons for cancellation or supporting actions. Confirmations use `dialog-actions`, stacked below 22rem of dialog content width. Tree indentation, touch targets, sticky toolbars and full-bleed workspaces have dedicated layouts. Keep those exceptions local.
 
 ### 10.0.1 Foundation and Boundaries
 

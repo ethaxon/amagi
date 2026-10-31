@@ -170,7 +170,7 @@ export function MergeToolbar(props: {
 					</div>
 				</Show>
 			</div>
-			<div class="flex flex-wrap items-center gap-2">
+			<div class="action-group">
 				<fieldset class="flex flex-wrap gap-1">
 					<legend class="sr-only">{t("syncPlan.filterByTier")}</legend>
 					<For each={tierFilterOrder}>

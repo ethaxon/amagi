@@ -166,9 +166,9 @@ function SearchRoute() {
 	return (
 		<Page layout="fill" title={t("common.search")}>
 			<div class="flex h-full flex-col">
-				{/* Filters answer a change at once; `latest` keeps them ahead of the results. */}
-				<search class="grid flex-none grid-cols-2 gap-2 px-4 pb-3 @min-[40rem]/page:grid-cols-[minmax(0,1fr)_14rem_auto] @min-[40rem]/page:px-6">
-					<label class="input input-lg col-span-2 w-full @min-[40rem]/page:col-span-3">
+				{/* Where, then what, then switches. Filters answer a change at once; `latest` keeps them ahead of the results. */}
+				<search class="grid flex-none grid-flow-dense grid-cols-[minmax(0,1fr)_auto] gap-2 page-gutter pb-4 @min-[40rem]/page:grid-cols-[14rem_minmax(0,1fr)_auto] @min-[40rem]/page:pb-5 @min-[60rem]/page:grid-cols-[14rem_minmax(0,1fr)_auto_auto]">
+					<label class="input input-lg col-span-full w-full">
 						<Search aria-hidden="true" class="size-4 flex-none opacity-60" />
 						<span class="sr-only">{t("search.searchBookmarksAndFolders")}</span>
 						<input
@@ -182,24 +182,6 @@ function SearchRoute() {
 							value={text()}
 						/>
 					</label>
-					<label class="sr-only" for="search-tags">
-						{t("common.tags")}
-					</label>
-					<TagInput
-						class="col-span-2 @min-[40rem]/page:col-span-1"
-						id="search-tags"
-						onChange={(update) =>
-							void navigate({
-								replace: true,
-								search: (current) => ({
-									...current,
-									tags: update(parseTags(current.tags)).join(",") || undefined,
-								}),
-							})
-						}
-						placeholder={t("search.filterByTag")}
-						tags={latest(tags)}
-					/>
 					<label class="sr-only" for="search-library">
 						{t("common.library")}
 					</label>
@@ -225,6 +207,24 @@ function SearchRoute() {
 							)}
 						</For>
 					</select>
+					<label class="sr-only" for="search-tags">
+						{t("common.tags")}
+					</label>
+					<TagInput
+						class="col-span-2 @min-[40rem]/page:col-span-1"
+						id="search-tags"
+						onChange={(update) =>
+							void navigate({
+								replace: true,
+								search: (current) => ({
+									...current,
+									tags: update(parseTags(current.tags)).join(",") || undefined,
+								}),
+							})
+						}
+						placeholder={t("search.filterByTag")}
+						tags={latest(tags)}
+					/>
 					<StarToggle
 						label={t("common.starred")}
 						onChange={(next) =>
@@ -239,7 +239,7 @@ function SearchRoute() {
 						pressed={latest(starred)}
 						size="md"
 					/>
-					<label class="col-span-full flex w-fit items-center gap-2 text-[0.8125rem]">
+					<label class="col-span-full flex w-fit items-center gap-2 text-[0.8125rem] @min-[60rem]/page:col-span-1 @min-[60rem]/page:pl-3">
 						<input
 							checked={latest(includeVault)}
 							class="toggle toggle-sm"
@@ -506,37 +506,42 @@ function ResultEntry(props: {
 					type={node().nodeType}
 					url={node().url}
 				/>
-				<span class="min-w-0 flex-1">
-					<span class="flex items-center gap-2">
-						<span class="min-w-0 truncate font-medium">
-							{displayTitle(node(), t)}
+				<span class="result-line">
+					<span class="min-w-0">
+						<span class="entry-name">
+							<span class="min-w-0 truncate font-medium">
+								{displayTitle(node(), t)}
+							</span>
+							<StarMark node={node()} />
+							<Show when={props.inVault}>
+								<span
+									class="flex-none text-secondary"
+									title={t("search.inAVault")}
+								>
+									<LockKeyhole aria-hidden="true" class="size-3.5" />
+									<span class="sr-only">{t("search.inAVault")}</span>
+								</span>
+							</Show>
 						</span>
-						<Show when={props.inVault}>
-							<span
-								class="flex-none text-secondary"
-								title={t("search.inAVault")}
-							>
-								<LockKeyhole aria-hidden="true" class="size-3.5" />
-								<span class="sr-only">{t("search.inAVault")}</span>
-							</span>
+						<Show when={node().meta?.description}>
+							{(description) => (
+								<span class="mt-0.5 block truncate text-[0.8125rem]">
+									{description()}
+								</span>
+							)}
 						</Show>
-						<StarMark node={node()} />
-						<TagLine class="max-w-[45%] flex-none" node={node()} />
-					</span>
-					<Show when={node().meta?.description}>
-						{(description) => (
-							<span class="mt-0.5 block truncate text-[0.8125rem]">
-								{description()}
-							</span>
-						)}
-					</Show>
-					<span class="muted mt-0.5 flex gap-3 text-xs">
 						<Show when={node().url}>
-							{(url) => <span class="min-w-0 truncate font-mono">{url()}</span>}
+							{(url) => (
+								<span class="muted mt-0.5 block truncate font-mono text-xs">
+									{url()}
+								</span>
+							)}
 						</Show>
-						<span class="max-w-[55%] flex-none truncate">
-							{props.item.path.join(" / ")}
-						</span>
+					</span>
+					{/* Where it is filed: below what it is, or beside it when wide. */}
+					<span class="result-place">
+						<span class="truncate">{props.item.path.join(" / ")}</span>
+						<TagLine node={node()} />
 					</span>
 				</span>
 			</Link>

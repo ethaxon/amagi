@@ -19,7 +19,7 @@
 	},
 	"scripts": {
 		"postinstall": "wxt prepare",
-		"dev:chrome": "playwright install chromium --no-shell && wxt -b chrome --mv3",
+		"dev:chrome": "playwright install chromium --no-shell && node scripts/dev-chrome.ts",
 		"dev:firefox": "wxt -b firefox --mv3",
 		"dev:safari": "wxt -b safari",
 		"build": "pnpm run build:chrome && pnpm run build:firefox",

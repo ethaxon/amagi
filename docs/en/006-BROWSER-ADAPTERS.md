@@ -47,31 +47,38 @@ Safari is a special case. The first stage should not promise full bidirectional 
 
 ---
 
-## 3. Adapter Abstract Interface
+## 3. Bookmark tree access
 
-Shared sync operations live in `packages/amagi-app-core/src/sync`:
+The shared sync workflow uses `BookmarkTreeAccess` in `bookmark-tree-access.ts` to read and write bookmark trees. The binding picker uses `BookmarkAnchor` in `bookmark-anchor.ts` to display folders and their read and write capabilities.
+
+The extension implements the contract in `tree-access.ts`. `tree-reader.ts` reads folders and snapshots. `tree-writer.ts` uses `tree-index.ts` to validate and apply operations. `node-metadata.ts` identifies managed nodes, built-in folders and the native root. Snapshot reads and pre-write validation share `bookmarks/write-policy/constraints.ts` in app-core.
 
 ```typescript
-type LocalBookmarkScope = Pick<SyncBindingRef, "id" | "localAnchorExternalId" | "remoteSubtreeRootId">;
+type BookmarkTreeScope = Pick<SyncBindingRef, "id" | "localAnchorExternalId" | "remoteSubtreeRootId">;
 
-interface LocalApplyOptions {
+interface ApplyBookmarkOperationsOptions {
   ops: readonly LocalApplyOp[];
-  binding: LocalBookmarkScope;
+  binding: BookmarkTreeScope;
   knownMappings?: readonly LocalCreatedMapping[];
   completedMappings?: readonly LocalCreatedMapping[];
 }
 
-interface LocalApplyResult {
+interface ApplyBookmarkOperationsResult {
   localCreatedMappings: LocalCreatedMapping[];
 }
 
-interface LocalBookmarkAdapter {
-  scopeSelection(selection?: SyncSelection): SyncSelection | undefined;
-  loadBookmarkTree(options: {
-    bindings: readonly LocalBookmarkScope[];
-  }): Promise<LocalBookmarkSnapshot>;
-  loadSubtree(binding: LocalBookmarkScope): Promise<LocalNodeSnapshot[]>;
-  applyLocalPlan(options: LocalApplyOptions): Promise<LocalApplyResult>;
+interface BookmarkSubtreeSnapshot {
+  nodes: LocalNodeSnapshot[];
+  writeConstraints?: { fixedNodeIds: string[]; lockedParentIds: string[] };
+}
+
+interface BookmarkTreeAccess {
+  constrainSelection(selection?: SyncSelection): SyncSelection | undefined;
+  readTree(options: {
+    bindings: readonly BookmarkTreeScope[];
+  }): Promise<BookmarkTreeSnapshot>;
+  readSubtree(binding: BookmarkTreeScope): Promise<BookmarkSubtreeSnapshot>;
+  applyOperations(options: ApplyBookmarkOperationsOptions): Promise<ApplyBookmarkOperationsResult>;
 }
 ```
 
@@ -80,20 +87,21 @@ interface LocalBookmarkAdapter {
 - `preset.ts` defines the binding, direction and selection for a saved preset. `preview.ts` reads the bound subtree for both manual and scheduled previews. `scheduled-sync.ts` controls whether to report counts or apply a conflict-free plan. `storage.ts` keeps pending plans and recovery progress per binding.
 - `plan-execution.ts` checks the subtree digest from `snapshot.ts` before committing, applies local operations and acknowledges the result. `local-operation-order.ts` orders those operations. `mapping-rebuild.ts` derives folder paths for mapping repair.
 - The WXT / WebExtension adapter calls browser APIs, detects capabilities, converts between native bookmarks and domain snapshots, and persists local state.
-- `loadBookmarkTree` reads the whole browser tree, which only a mapping rebuild needs. Syncing reads and writes linked folders only.
+- `readTree` reads the whole browser tree, which only a mapping rebuild needs. Syncing reads and writes linked folders only.
 - User actions and scheduled tasks trigger previews. Bookmark change events do not directly trigger sync.
 
 ### 3.1 Linked folders
 
 Subtree snapshots:
 
-- `loadSubtree` finds the anchor by its browser id and lists everything below it, parents first, each with its parent's id and its index among its siblings. The anchor itself is left out, and nothing outside it is read into the snapshot or sent. An id that is gone or is not a folder rejects with `local_anchor_not_found`.
+- `readSubtree` finds the anchor by its browser id and lists everything below it, parents first, each with its parent's id and its index among its siblings. The anchor itself is left out, and nothing outside it is read into the snapshot or sent. An id that is gone or is not a folder rejects with `local_anchor_not_found`.
+- The browser root cannot accept new entries directly. Its immediate children are fixed, but their writable contents participate in sync. Managed branches protect both nodes and children. The pre-commit digest covers the snapshot and its write constraints. The adapter rechecks the whole operation batch before writing.
 - A node with children is a folder. One that the browser calls a separator, or that has no URL, is a separator with `url: null`, because Firefox gives separators a placeholder URL.
 - The Amagi client keeps a SHA-256 digest per pending plan. `applyAndAckSyncPlan` refuses a plan that this browser did not preview, and one whose folder changed since, with `local_tree_changed`, before the cloud is asked to apply anything.
 
 Topological local apply:
 
-- `applyLocalPlan` runs the server's `localApplyOps` as creates, updates, moves, then deletes. Within each kind a parent comes before what goes into it, and otherwise the server's order stands, because every target index counts on the operations before it. Operations that put folders inside each other are refused with `invalid_local_plan`.
+- `applyOperations` runs the server's `localApplyOps` as creates, updates, moves, then deletes. Within each kind a parent comes before what goes into it, and otherwise the server's order stands, because every target index counts on the operations before it. Operations that put folders inside each other are refused with `invalid_local_plan`.
 - The whole plan is checked against the browser's current tree first. A parent or bookmark that is missing means that nothing is written.
 - Parents are found through the folders the plan just created, then the named browser id, then the mappings the plan returned; what names no parent goes into the anchor. Indexes are limited to the folder's size, and Chrome's index rule for moves down within one folder is corrected.
 - A folder is deleted once with its contents, and what went with it is passed over. Moves come before deletes, so flattening a wrapper saves its contents first.
@@ -101,7 +109,7 @@ Topological local apply:
 
 Separators:
 
-- The extension checks `BookmarkTreeNodeType.SEPARATOR` for native separator support. When unavailable, `scopeSelection` excludes `separator` before manual or scheduled previews. The plan computes indexes for the representable tree and preserves cloud separators.
+- The extension checks `BookmarkTreeNodeType.SEPARATOR` for native separator support. When unavailable, `constrainSelection` excludes `separator` before manual or scheduled previews. The plan computes indexes for the representable tree and preserves cloud separators.
 - If the plan requires a node the adapter can no longer create, it rejects with `invalid_local_plan` before the first local write. A fresh preview uses the current capabilities.
 
 Acknowledgement: after the local half, the anchor's subtree is read again and sent as `finalLocalNodes`, under the anchor the plan moved to if it was `reanchor_to_inner_root`. Only an accepted acknowledgement advances the server cursor, forgets the pending plan, and records the sync as done.
@@ -132,10 +140,10 @@ Considered the primary platform, targeting support for:
 The WXT extension uses the following WebExtension capabilities:
 
 - `apps/extension-web/src/bookmarks`
-  - `createBookmarkAdapter({ browser, storage })`
+  - `createBookmarkTreeAccessForWebExtension({ browser, storage })`
   - `bookmarkCapabilities(browser)`
-  - `listLocalBookmarkAnchors(browser)`
-  - `browser.bookmarks.getTree()` → `LocalBookmarkSnapshot` with a root ID and parent-first `LocalNodeSnapshot[]`
+  - `listBookmarkAnchors(browser)`
+  - `browser.bookmarks.getTree()` → `BookmarkTreeSnapshot` with a root ID and parent-first `LocalNodeSnapshot[]`
   - `LocalApplyOp[]` -> `browser.bookmarks.create/update/move/remove/removeTree`
   - Server-created local node create -> local created mapping delta
 - `apps/extension-web`
@@ -151,7 +159,7 @@ The WXT extension uses the following WebExtension capabilities:
 Adapter and subtree transfer conventions:
 
 - Select sync source and target subtrees by native browser folder id / path; do not default to whole-tree sync.
-- The extension identifies bookmark folders (`LocalBookmarkAnchor`) by native ID and ancestry. Only direct children of the root can have special roles. Read `folderType` first and match exact built-in Chromium or Firefox IDs only when it is absent. Treat unknown folders as ordinary folders. Never infer a role from the title or UI language. Managed folders and their descendants are read-only.
+- The extension identifies bookmark folders (`BookmarkAnchor`) by native ID and ancestry. Only direct children of the root can have special roles. Read `folderType` first and match exact built-in Chromium or Firefox IDs only when it is absent. Treat unknown folders as ordinary folders. Never infer a role from the title or UI language. Managed folders and their descendants are read-only.
 - Both hosts annotate previews and resolved plans with the URL predicted by the target representation. Browsers may serialize `https://example.test` as `https://example.test/`. Chrome also stores `about:example` as `chrome://example/` while preserving `about:blank` and `about:srcdoc`. These hints are local to the view and do not affect merging.
 - When a create or update returns the expected conversion, the extension persists the completed batch (including partial writes on interruption) with the original URL, native URL and available creation time by binding, remote subtree root and native node ID. Acknowledgements, retries and later previews recover the original only while the native URL and creation time match. A rename preserves the record. Observed URL edits, removals and ID reuse invalidate it. Native URLs without a record stay intact. Deleting a binding removes its records.
 - Mapping rebuilds use records only under the corresponding bound folders for the current peer and library. File verification uses the representation saved with its plan and has no access to native write records. Only the Chromium representation applies Chrome URL conversions.
@@ -203,7 +211,7 @@ See Section 9 for the local state model.
 - The host capability `AppCoreTabCaptureClient` reads the active tab and this window's tabs, leaving out everything but `http(s)` pages
 - The context menu items `Save page to Amagi` and `Save link to Amagi` are created on install using localized titles resolved from stored preferences (or browser language when set to `system`), and update dynamically via `storage.onChanged` without bundling full UI catalogs into the background worker. A click keeps the address in session storage for at most ten minutes and opens the popup on `/capture`, which takes it once. Both start before anything is awaited, because Firefox opens a popup only within the click; where it cannot be opened, `options.html?capture` opens in a tab
 - When the server allows the extension client in `[clients.<key>]` and references it from `vault.webauthn.allow_clients` (or `vault.webauthn.additional_origins`), extension pages (`chrome-extension://<id>`, `moz-extension://<internal_uuid>` with Firefox 150+ `moz-extension://<webauthn_origin_hash>`) natively register and verify passkeys: Scheme A (bound to the extension origin) is the default, and Scheme B (sharing Dashboard `vault.webauthn.rp_id` when host permissions allow) coexists with automatic Scheme A-first fallback. When `GET /api/v1/vault/config` reports `callerOriginAllowed = false`, the Vault view disables passkey registration/unlock on the extension origin and guides the user to TOTP or Dashboard. Each listed passkey displays its usability on the current extension origin and exact unavailability reason. Extensions also support cross-domain TOTP and single-use recovery codes for vault unlock and step-up, in addition to sharing account-scoped unlock sessions opened in the Dashboard
-- WXT dev runner should keep persistent browser profiles under `temp/chrome-user-data` and `temp/firefox-user-data` so local extension options and test bookmark trees survive `just dev` restarts. These directories are local-only and ignored by git.
+- `just dev` and `just dev-extension-chrome` start WXT through `pnpm dev:chrome`. Chrome for Testing uses the dedicated persistent directory `apps/extension-web/.wxt/chrome-for-testing-data`. Reopening the browser keeps its executable and profile. Each launch has a distinct development worker URL and readiness callback. The extension directory and ID stay stable. The current worker reports readiness after its services initialize, so waking a cached worker cannot satisfy the check. If the browser fails to open after a successful build or the worker does not report readiness within 15 seconds of opening, the launcher closes that instance and retries once. Build failures and a failed second attempt surface directly.
 
 ### 4.5 Things Not Recommended
 
@@ -231,7 +239,7 @@ A failed scan keeps the counts and badge it had. The host capability `ScheduledS
 
 ### 4.7 Sync messages
 
-- The page calls `LocalBookmarkSyncClient`. A host without a browser's bookmarks passes `null` instead. `listLocalAnchors` reads the folder list in the page; every other call is one message to the background worker, which holds the session and the sync state.
+- The page calls `LocalBookmarkSyncClient`. A host without a browser's bookmarks passes `null` instead. `listBookmarkAnchors` reads the folder list in the page; every other call is one message to the background worker, which holds the session and the sync state.
 - Binding and plan messages are `{ type, options }`, answered with `{ ok: true, result }`: `amagi.sync.bindings.list`, `.bindings.upsert`, `.bindings.delete`, `amagi.sync.preview`, `amagi.sync.resolve`, and `amagi.sync.apply`. `isLocalSyncMessage` rejects an incomplete one before it runs, including a `resolve` whose `clearResolutions` is not a boolean or whose `resetItemIds` is not a list of strings.
 - `resolve` hands the whole request to `POST /sync/plans/{planId}/resolve`: item decisions with their custom title and address, the wrapper decision, a bulk action, `clearResolutions`, and `resetItemIds`.
 - Failures return `{ status: "error", code?, message }`. The page translates known codes and otherwise shows the diagnostic message. `apply` covers the cloud apply, the local apply, and the acknowledgement in one message, and refreshes the background scan afterwards.

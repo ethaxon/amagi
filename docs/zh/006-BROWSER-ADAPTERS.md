@@ -47,31 +47,38 @@ Safari 是特例。首阶段不应承诺完整原生书签树双向同步。
 
 ---
 
-## 3. 适配器抽象接口
+## 3. 书签树访问契约
 
-共享同步操作位于 `packages/amagi-app-core/src/sync`：
+共享同步流程通过 `bookmark-tree-access.ts` 中的 `BookmarkTreeAccess` 按需读取和写入书签树。`bookmark-anchor.ts` 中的 `BookmarkAnchor` 描述可选目录及其读写能力，供绑定选择器使用。
+
+扩展在 `tree-access.ts` 组装访问契约。`tree-reader.ts` 读取目录和快照，`tree-writer.ts` 使用 `tree-index.ts` 预检并执行操作。`node-metadata.ts` 从原生节点读取受管理状态、内置目录及根目录信息。快照和写入前校验共用 app-core 的 `bookmarks/write-policy/constraints.ts`。
 
 ```typescript
-type LocalBookmarkScope = Pick<SyncBindingRef, "id" | "localAnchorExternalId" | "remoteSubtreeRootId">;
+type BookmarkTreeScope = Pick<SyncBindingRef, "id" | "localAnchorExternalId" | "remoteSubtreeRootId">;
 
-interface LocalApplyOptions {
+interface ApplyBookmarkOperationsOptions {
   ops: readonly LocalApplyOp[];
-  binding: LocalBookmarkScope;
+  binding: BookmarkTreeScope;
   knownMappings?: readonly LocalCreatedMapping[];
   completedMappings?: readonly LocalCreatedMapping[];
 }
 
-interface LocalApplyResult {
+interface ApplyBookmarkOperationsResult {
   localCreatedMappings: LocalCreatedMapping[];
 }
 
-interface LocalBookmarkAdapter {
-  scopeSelection(selection?: SyncSelection): SyncSelection | undefined;
-  loadBookmarkTree(options: {
-    bindings: readonly LocalBookmarkScope[];
-  }): Promise<LocalBookmarkSnapshot>;
-  loadSubtree(binding: LocalBookmarkScope): Promise<LocalNodeSnapshot[]>;
-  applyLocalPlan(options: LocalApplyOptions): Promise<LocalApplyResult>;
+interface BookmarkSubtreeSnapshot {
+  nodes: LocalNodeSnapshot[];
+  writeConstraints?: { fixedNodeIds: string[]; lockedParentIds: string[] };
+}
+
+interface BookmarkTreeAccess {
+  constrainSelection(selection?: SyncSelection): SyncSelection | undefined;
+  readTree(options: {
+    bindings: readonly BookmarkTreeScope[];
+  }): Promise<BookmarkTreeSnapshot>;
+  readSubtree(binding: BookmarkTreeScope): Promise<BookmarkSubtreeSnapshot>;
+  applyOperations(options: ApplyBookmarkOperationsOptions): Promise<ApplyBookmarkOperationsResult>;
 }
 ```
 
@@ -80,20 +87,21 @@ interface LocalBookmarkAdapter {
 - `preset.ts` 定义预设的绑定、方向和筛选条件。`preview.ts` 为手动预览和定时扫描读取绑定的子树。`scheduled-sync.ts` 决定仅报告计数，还是自动应用无冲突的计划。`storage.ts` 按绑定保存待处理计划和中断恢复进度。
 - `plan-execution.ts` 在提交前核对 `snapshot.ts` 计算的子树摘要，执行本地操作并发送回执。`local-operation-order.ts` 决定本地操作顺序。`mapping-rebuild.ts` 从快照提取文件夹路径以重建映射。
 - WXT / WebExtension 适配器负责浏览器 API 调用、能力探测、原生书签与领域快照之间的转换和本地状态持久化。
-- `loadBookmarkTree` 读取整棵浏览器树，只有重建映射需要它。同步只读写已关联的文件夹。
+- `readTree` 读取整棵浏览器树，只有重建映射需要它。同步只读写已关联的文件夹。
 - 预览由用户操作或定时任务触发。浏览器书签变更事件不会直接触发同步。
 
 ### 3.1 已关联的文件夹
 
 子树快照：
 
-- `loadSubtree` 按浏览器 id 找到锚点，列出其下的全部节点，父节点在前，每个节点带父节点 id 与同级索引。锚点自身不包含在内，锚点之外的内容既不进入快照也不发送。id 已不存在或不是文件夹时以 `local_anchor_not_found` 拒绝。
+- `readSubtree` 按浏览器 id 找到锚点，列出其下的全部节点，父节点在前，每个节点带父节点 id 与同级索引。锚点自身不包含在内，锚点之外的内容既不进入快照也不发送。id 已不存在或不是文件夹时以 `local_anchor_not_found` 拒绝。
+- 浏览器根目录不能直接新增子项，但可同步可写后代。根的直属节点不可移动、重命名或删除，其可写内容仍参与合并。受管理分支的节点和子项均受保护。写入限制与快照一起参与提交前的摘要核对，执行前再检查全部操作。
 - 有子项的节点是文件夹。浏览器标为 separator 或没有 URL 的节点是分隔符，`url` 为 `null`，因为 Firefox 会给分隔符一个占位 URL。
 - Amagi 客户端按关联保存待执行预览的 SHA-256 摘要。计划不是此浏览器预览的，或文件夹在预览后已变化时，`applyAndAckSyncPlan` 在请求云端应用之前就以 `local_tree_changed` 拒绝。
 
 按拓扑顺序的本地应用：
 
-- `applyLocalPlan` 依次执行服务端 `localApplyOps` 中的 create、update、move、delete。同类操作中父节点先于放入其中的内容，其余保持服务端顺序，因为每个目标索引都以此前的操作为前提。会让文件夹互相包含的操作以 `invalid_local_plan` 拒绝。
+- `applyOperations` 依次执行服务端 `localApplyOps` 中的 create、update、move、delete。同类操作中父节点先于放入其中的内容，其余保持服务端顺序，因为每个目标索引都以此前的操作为前提。会让文件夹互相包含的操作以 `invalid_local_plan` 拒绝。
 - 整个计划先与浏览器当前的树核对。缺少父文件夹或书签时不写入任何内容。
 - 父节点依次取自本计划刚创建的文件夹、操作给出的浏览器 id、计划返回的映射；没有指定父节点的内容放入锚点。索引不超过文件夹大小，并修正 Chrome 在同一文件夹内向下移动时的索引规则。
 - 文件夹连同内容只删除一次，随之消失的内容直接跳过。move 先于 delete，因此展平包裹目录时先移出其内容。
@@ -101,7 +109,7 @@ interface LocalBookmarkAdapter {
 
 分隔符：
 
-- 扩展通过 `BookmarkTreeNodeType.SEPARATOR` 判断原生分隔符支持。没有该能力时，`scopeSelection` 在预览和后台扫描前将 `separator` 加入本次排除列表。计划按实际写入的节点计算索引，保留云端分隔符。
+- 扩展通过 `BookmarkTreeNodeType.SEPARATOR` 判断原生分隔符支持。没有该能力时，`constrainSelection` 在预览和后台扫描前将 `separator` 加入本次排除列表。计划按实际写入的节点计算索引，保留云端分隔符。
 - 如果执行时发现计划要求创建无法表示的节点，适配器在首次写入之前以 `invalid_local_plan` 拒绝。重新预览时按当前能力确定范围。
 
 回执：本地部分完成后重新读取锚点子树，作为 `finalLocalNodes` 发送；`reanchor_to_inner_root` 时使用计划移到的新锚点。只有回执被接受，才推进服务端的 cursor、清除待处理计划，并把这次同步记为完成。
@@ -132,10 +140,10 @@ interface LocalBookmarkAdapter {
 WXT 扩展使用以下 WebExtension 能力：
 
 - `apps/extension-web/src/bookmarks`
-  - `createBookmarkAdapter({ browser, storage })`
+  - `createBookmarkTreeAccessForWebExtension({ browser, storage })`
   - `bookmarkCapabilities(browser)`
-  - `listLocalBookmarkAnchors(browser)`
-  - `browser.bookmarks.getTree()` → `LocalBookmarkSnapshot`，包含根 ID 和父节点在前的 `LocalNodeSnapshot[]`
+  - `listBookmarkAnchors(browser)`
+  - `browser.bookmarks.getTree()` → `BookmarkTreeSnapshot`，包含根 ID 和父节点在前的 `LocalNodeSnapshot[]`
   - `LocalApplyOp[]` -> `browser.bookmarks.create/update/move/remove/removeTree`
   - server-created local node create -> local created mapping delta
 - `apps/extension-web`
@@ -151,7 +159,7 @@ WXT 扩展使用以下 WebExtension 能力：
 适配器与子树传输约定：
 
 - 支持按浏览器原生 folder id / path 选择同步源与目标子树，不默认整棵树同步。
-- 扩展用原生 ID 和父子关系标识书签文件夹（`LocalBookmarkAnchor`）。仅在根的直接子目录上识别特殊角色，优先读取 `folderType`，缺失时精确匹配已知的 Chromium 或 Firefox 内置 ID。未知目录按普通文件夹处理，不用标题或界面语言推断角色。受管理目录及其子目录标记为只读。
+- 扩展用原生 ID 和父子关系标识书签文件夹（`BookmarkAnchor`）。仅在根的直接子目录上识别特殊角色，优先读取 `folderType`，缺失时精确匹配已知的 Chromium 或 Firefox 内置 ID。未知目录按普通文件夹处理，不用标题或界面语言推断角色。受管理目录及其子目录标记为只读。
 - 两端按选定的目标表示生成预览和冲突解决后的地址提示。浏览器可能把 `https://example.test` 序列化为 `https://example.test/`。Chrome 还会把 `about:example` 保存为 `chrome://example/`，保留 `about:blank` 和 `about:srcdoc`。提示只属于本地视图，不参与合并。
 - 原生创建或更新返回预期的转换结果后，扩展在本地写入完成或中断时，按绑定、云端子树根和原生节点 ID 批量保存原始地址、原生地址和可用的创建时间。回执、重试和后续预览只在原生地址与创建时间仍匹配时还原原始地址。改名保留记录，读到改址、删除或 ID 复用时清除失效记录。没有写入记录的原生地址原样保留。删除绑定时清除该绑定的记录。
 - 重建映射时仅在当前同步对端和书签库的绑定文件夹内使用相应记录。文件校验按本次计划选择的目标表示预测地址，不访问原生写入记录。只有 Chromium 表示使用 Chrome 地址转换规则。
@@ -203,7 +211,7 @@ WXT 只用于：
 - 宿主能力 `AppCoreTabCaptureClient` 读取当前标签页和本窗口的标签页，只保留 `http(s)` 页面
 - 右键菜单项（英文 `Save page to Amagi` / `Save link to Amagi`，中文对应本地化标题）在安装时按已存语言偏好（`system` 时按浏览器语言）创建，并在 `storage.onChanged` 时动态更新，同时避免向后台 worker 打包全量 UI 词典。点击后地址在 session storage 中至多保留十分钟，并打开 popup 的 `/capture`，由它取用一次。两者都在任何 await 之前启动，因为 Firefox 只允许在点击内打开 popup；无法打开时在标签页打开 `options.html?capture`
 - 当服务端在 `[clients.<key>]` 中声明扩展客户端并将其加入 `vault.webauthn.allow_clients`（或 `vault.webauthn.additional_origins`）时，扩展页面（`chrome-extension://<id>`，以及 Firefox 150+ 结合 `internal_uuid` 与 `webauthn_origin_hash` 的 `moz-extension://`）可直接原生注册和验证 Passkey：默认采用绑定当前扩展 origin 的方案 A，也支持在具备对应 host permission 时与 Dashboard 共享 `vault.webauthn.rp_id` 的方案 B（认证自动优先方案 A、回退方案 B）。当 `GET /api/v1/vault/config` 返回 `callerOriginAllowed = false` 时，Vault 页面会隐藏当前扩展页的 Passkey 注册与解锁入口，并引导使用 TOTP 或前往 Dashboard；Passkey 列表会逐条展示在当前扩展页的可用性与不可用原因。扩展同时支持跨域名 TOTP 验证码与一次性恢复码解锁 Vault 及完成 step-up，也可继续在 Dashboard 解锁并共享账户级解锁会话
-- WXT dev runner 应将浏览器 profile 持久化到 `temp/chrome-user-data` 与 `temp/firefox-user-data`，保证本地 extension options 和测试书签树在 `just dev` 重启后不被清空。这些目录只属于本地开发，已被 git 忽略。
+- `just dev` 和 `just dev-extension-chrome` 通过 `pnpm dev:chrome` 启动 WXT。Chrome for Testing 使用独立的持久化目录 `apps/extension-web/.wxt/chrome-for-testing-data`，重开浏览器时仍使用相同的可执行文件和目录。每次启动使用独立的开发后台脚本地址和就绪回调地址，扩展目录及 ID 保持稳定。只有本次构建的后台服务初始化完成后才回报就绪，避免持久化目录唤醒旧后台时误判。浏览器打开后 15 秒内未收到回报，或构建完成后启动浏览器失败，命令会关闭本次实例并重试一次。再次失败时报告错误。构建失败直接报告。
 
 ### 4.5 不建议做的事情
 
@@ -231,7 +239,7 @@ WXT 只用于：
 
 ### 4.7 同步消息
 
-- 页面调用 `LocalBookmarkSyncClient`；无法访问浏览器书签的宿主传 `null`。`listLocalAnchors` 在页面内读取文件夹列表，其余调用各为一条发往 background worker 的消息，会话与同步状态都由 worker 持有。
+- 页面调用 `LocalBookmarkSyncClient`；无法访问浏览器书签的宿主传 `null`。`listBookmarkAnchors` 在页面内读取文件夹列表，其余调用各为一条发往 background worker 的消息，会话与同步状态都由 worker 持有。
 - 关联与计划消息形如 `{ type, options }`，回答为 `{ ok: true, result }`：`amagi.sync.bindings.list`、`.bindings.upsert`、`.bindings.delete`、`amagi.sync.preview`、`amagi.sync.resolve` 与 `amagi.sync.apply`。`isLocalSyncMessage` 在执行前拒绝不完整的消息，包括 `clearResolutions` 不是布尔值、`resetItemIds` 不是字符串列表的 `resolve`。
 - `resolve` 把整个请求交给 `POST /sync/plans/{planId}/resolve`：逐项裁决及其自定义标题与网址、包裹目录的裁决、批量操作、`clearResolutions` 与 `resetItemIds`。
 - 失败时返回 `{ status: "error", code?, message }`。页面按已知错误码翻译，其余情况显示诊断消息。`apply` 在一条消息内完成云端应用、本地应用与回执，随后刷新后台扫描。

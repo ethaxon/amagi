@@ -47,11 +47,11 @@ export function ScheduledSyncControls(props: {
 	return (
 		<section
 			aria-label={t("sync.scheduledSync")}
-			class="surface mx-4 mb-4 flex flex-wrap items-center gap-x-6 gap-y-3 p-4 @min-[40rem]/page:mx-6"
+			class="surface panel-padding flex flex-wrap items-center gap-x-8 gap-y-4"
 		>
 			<div class="min-w-0 flex-1 basis-64">
 				<h2 class="section-title">{t("sync.scheduledSync")}</h2>
-				<p class="muted text-[0.8125rem]">{t("sync.scheduledDescription")}</p>
+				<p class="caption">{t("sync.scheduledDescription")}</p>
 				<p aria-live="polite" class="mt-1 text-[0.8125rem]">
 					<Show
 						fallback={
@@ -66,7 +66,7 @@ export function ScheduledSyncControls(props: {
 				</p>
 			</div>
 			<form
-				class="flex flex-wrap items-center gap-x-4 gap-y-2"
+				class="cluster-row"
 				onSubmit={(event) => {
 					event.preventDefault();
 					const intervalMinutes = parseInterval(interval());
@@ -80,26 +80,57 @@ export function ScheduledSyncControls(props: {
 					}
 				}}
 			>
-				<label class="flex items-center gap-2.5">
-					<input
-						checked={enabled()}
-						class="toggle toggle-sm"
-						disabled={busy()}
-						onChange={(event) => {
-							const next = event.currentTarget.checked;
-							setEnabled(next);
-							run({
-								preset: snapshot(status()?.preset),
-								autoApply: status()?.autoApply,
-								enabled: next,
-								intervalMinutes: Number(savedInterval()),
-							});
-						}}
-						type="checkbox"
-					/>
-					{t("sync.scanInTheBackground")}
-				</label>
-				<label class="flex items-center gap-2.5">
+				{/* How often belongs to whether; applying and scanning now stand apart. */}
+				<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+					<label class="flex items-center gap-2">
+						<input
+							checked={enabled()}
+							class="toggle toggle-sm"
+							disabled={busy()}
+							onChange={(event) => {
+								const next = event.currentTarget.checked;
+								setEnabled(next);
+								run({
+									preset: snapshot(status()?.preset),
+									autoApply: status()?.autoApply,
+									enabled: next,
+									intervalMinutes: Number(savedInterval()),
+								});
+							}}
+							type="checkbox"
+						/>
+						{t("sync.scanInTheBackground")}
+					</label>
+					<div class="flex items-center gap-2">
+						<label class="muted text-[0.8125rem]" for="scheduled-sync-interval">
+							{t("sync.everyMinutes")}
+						</label>
+						<input
+							aria-describedby={
+								intervalInvalid() ? "scheduled-sync-error" : undefined
+							}
+							aria-invalid={intervalInvalid() ? "true" : undefined}
+							class="input input-sm w-20 tabular-nums"
+							disabled={busy()}
+							id="scheduled-sync-interval"
+							max={ScheduleIntervalMinutes.Max}
+							min={ScheduleIntervalMinutes.Min}
+							onInput={(event) => setInterval(event.currentTarget.value)}
+							type="number"
+							value={interval()}
+						/>
+						<Show when={interval() !== savedInterval()}>
+							<button
+								class="btn btn-tint btn-sm"
+								disabled={busy() || intervalInvalid()}
+								type="submit"
+							>
+								{t("sync.save")}
+							</button>
+						</Show>
+					</div>
+				</div>
+				<label class="flex items-center gap-2">
 					<input
 						type="checkbox"
 						class="toggle toggle-sm"
@@ -116,34 +147,6 @@ export function ScheduledSyncControls(props: {
 					/>
 					{t("sync.autoApply")}
 				</label>
-				<div class="flex items-center gap-2">
-					<label class="muted text-[0.8125rem]" for="scheduled-sync-interval">
-						{t("sync.everyMinutes")}
-					</label>
-					<input
-						aria-describedby={
-							intervalInvalid() ? "scheduled-sync-error" : undefined
-						}
-						aria-invalid={intervalInvalid() ? "true" : undefined}
-						class="input input-sm w-20 tabular-nums"
-						disabled={busy()}
-						id="scheduled-sync-interval"
-						max={ScheduleIntervalMinutes.Max}
-						min={ScheduleIntervalMinutes.Min}
-						onInput={(event) => setInterval(event.currentTarget.value)}
-						type="number"
-						value={interval()}
-					/>
-					<Show when={interval() !== savedInterval()}>
-						<button
-							class="btn btn-tint btn-sm"
-							disabled={busy() || intervalInvalid()}
-							type="submit"
-						>
-							{t("sync.save")}
-						</button>
-					</Show>
-				</div>
 				<button
 					class="btn btn-sm"
 					disabled={busy()}

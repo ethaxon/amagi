@@ -49,7 +49,7 @@ export function RebuildMappings(props: {
 	});
 
 	return (
-		<div class="space-y-4">
+		<div class="form-stack">
 			<p class="muted">{t("sync.matchesBookmarksBrowserLibraryAgain")}</p>
 			<Show when={plan()}>
 				{(current) => (
@@ -96,7 +96,7 @@ export function RebuildMappings(props: {
 					</Notice>
 				)}
 			</Show>
-			<div class="grid gap-2 @min-[22rem]/dialog:flex @min-[22rem]/dialog:justify-end">
+			<div class="dialog-actions">
 				<button class="btn" onClick={() => props.onCancel()} type="button">
 					{t("common.cancel")}
 				</button>

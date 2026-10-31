@@ -25,11 +25,11 @@ export const ExtensionLocalBookmarkSyncLive = Layer.effect(
 				requestRebuildMappings(browserApi, {
 					dryRun: options?.dryRun ?? false,
 				}),
-			listLocalAnchors: async () => {
-				const { listLocalBookmarkAnchors } = await import(
-					"../bookmarks/adapter"
+			listBookmarkAnchors: async () => {
+				const { listBookmarkAnchors } = await import(
+					"../bookmarks/tree-reader"
 				);
-				return listLocalBookmarkAnchors(browserApi);
+				return listBookmarkAnchors(browserApi);
 			},
 			listBindings: (options) =>
 				requestLocalSync<typeof SyncMessageType.ListBindings>(browserApi, {

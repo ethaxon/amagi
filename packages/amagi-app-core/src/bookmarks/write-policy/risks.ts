@@ -4,7 +4,8 @@ import {
 	MergeItemAction,
 	type SyncMergePlanResponse,
 } from "../../sync/protocol";
-import { BookmarkRepresentation, supportsFileSeparators } from "./index";
+import { BookmarkRepresentation } from "../representation";
+import { supportsFileSeparators } from "./index";
 
 export interface BookmarkWriteRisks {
 	duplicateTitle: string | null;

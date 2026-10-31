@@ -65,7 +65,7 @@ export function LibrarySettings(props: {
 					name={props.library.name}
 					onRename={(name) => props.onRename(props.library.id, name)}
 				/>
-				<div class="mt-6 border-hairline border-t pt-4">
+				<div class="mt-4 divided-section">
 					<p class="muted text-[0.8125rem]" id="library-delete-hint">
 						{props.lastNormal
 							? t(LAST_LIBRARY)
@@ -147,7 +147,7 @@ function RenameForm(props: {
 
 	return (
 		<form
-			class="space-y-4"
+			class="form-stack"
 			onSubmit={async (event) => {
 				event.preventDefault();
 				const name = next();

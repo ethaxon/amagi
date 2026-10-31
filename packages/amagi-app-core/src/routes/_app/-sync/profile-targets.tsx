@@ -92,7 +92,7 @@ export function ProfileTargets(props: {
 				title={t("sync.addTarget")}
 			>
 				<form
-					class="space-y-3"
+					class="control-stack"
 					onSubmit={async (event) => {
 						event.preventDefault();
 						const input = Object.fromEntries(
@@ -126,7 +126,7 @@ export function ProfileTargets(props: {
 							</Field>
 						)}
 					</For>
-					<div class="flex justify-end gap-2 pt-2">
+					<div class="action-group justify-end">
 						<button
 							class="btn btn-sm"
 							onClick={() => setAdding(false)}

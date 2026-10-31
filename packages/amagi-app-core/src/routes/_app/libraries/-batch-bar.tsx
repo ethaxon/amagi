@@ -277,7 +277,7 @@ export function BatchBar(props: {
 					})}
 				</p>
 				<ActionError message={error()} />
-				<div class="mt-5 flex flex-wrap gap-2">
+				<div class="mt-4 dialog-actions">
 					<button
 						class="btn btn-primary btn-sm"
 						disabled={props.busy}
@@ -384,7 +384,7 @@ function MoveForm(props: {
 		>
 			{(target) => (
 				<form
-					class="space-y-4"
+					class="form-stack"
 					onSubmit={(event) => {
 						event.preventDefault();
 						props.onMove(target());
@@ -451,7 +451,7 @@ function TagsForm(props: {
 
 	return (
 		<form
-			class="space-y-4"
+			class="form-stack"
 			onSubmit={(event) => {
 				event.preventDefault();
 				const tags = [

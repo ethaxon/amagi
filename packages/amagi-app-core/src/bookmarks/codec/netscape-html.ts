@@ -27,7 +27,7 @@ export function parseNetscapeBookmarksForWeb(
 		: document.body.querySelector("dl");
 	if (!root)
 		throw new Error("bookmark HTML must contain a list or top-level entries");
-	const nodes = parseEntries(root, remaining);
+	const nodes = parseEntries(root, remaining, true);
 	if (remaining.size)
 		throw new Error("bookmark HTML contains entries outside the bookmark tree");
 	return nodes;
@@ -41,7 +41,13 @@ function serializeNodes(
 	const indent = "    ".repeat(depth);
 	for (const node of nodes) {
 		if (node.nodeType === LocalNodeType.Folder) {
-			lines.push(`${indent}<DT><H3>${escapeHtmlText(node.title)}</H3></DT>`);
+			const role =
+				depth === 1 && node.folderRole === "toolbar"
+					? ' PERSONAL_TOOLBAR_FOLDER="true"'
+					: "";
+			lines.push(
+				`${indent}<DT><H3${role}>${escapeHtmlText(node.title)}</H3></DT>`,
+			);
 			lines.push(`${indent}<DL><p>`);
 			serializeNodes(node.children, depth + 1, lines);
 			lines.push(`${indent}</DL><p>`);
@@ -60,6 +66,7 @@ function serializeNodes(
 function parseEntries(
 	container: Element,
 	remaining: Set<Element>,
+	topLevel = false,
 ): BookmarkTransferNode[] {
 	remaining.delete(container);
 	const nodes: BookmarkTransferNode[] = [];
@@ -84,6 +91,11 @@ function parseEntries(
 			nodes.push({
 				nodeType: LocalNodeType.Folder,
 				title: textContent(heading),
+				...(topLevel &&
+				heading.getAttribute("personal_toolbar_folder")?.toLowerCase() ===
+					"true"
+					? { folderRole: "toolbar" as const }
+					: {}),
 				url: null,
 				children: nested ? parseEntries(nested, remaining) : [],
 			});

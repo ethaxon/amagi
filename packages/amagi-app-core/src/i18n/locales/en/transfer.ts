@@ -15,8 +15,24 @@ export const enTransfer = {
 	"transfer.previewMerge": "Merge preview",
 	"transfer.applyMerge": "Apply merge",
 	"transfer.downloadMerged": "Download merged bookmarks",
-	"transfer.target": "Target representation",
-	"transfer.lossless": "Preserve original values",
+	"transfer.inspectFolders": "Choose a toolbar folder from the file",
+	"transfer.toolbarDetected": "The file already identifies the toolbar folder.",
+	"transfer.toolbarFolder": "Top-level folder to use as the bookmarks toolbar",
+	"transfer.unspecifiedToolbar": "Leave folders unassigned",
+	"transfer.target": "Target compatibility",
+	"transfer.generic": "Generic bookmark tree",
+	"transfer.protectedNames": "Folders protected in this preview — {names}",
+	"transfer.protectFolders": "Protect folders marked as special in the file",
+	"transfer.lockRoot": "Prevent new entries at the root",
+	"transfer.omitSeparators": "Exclude separators from sync",
+	"transfer.projectUrls":
+		"Recognize browser URL conversions during preview and verification",
+	"transfer.appendWarning":
+		"Importing HTML may append bookmarks in another folder instead of updating existing entries. Check the imported tree before verifying.",
+	"transfer.outputReady":
+		"The output is ready. Downloading a file does not verify the target tree.",
+	"transfer.nativeProtection":
+		"Browser restrictions apply automatically. Built-in folders are fixed and managed bookmarks are read-only.",
 	"transfer.duplicateTitle":
 		"Safari may combine sibling folders or bookmarks named “{title}”. For bookmarks, only the last address may survive. Rename the duplicates before importing.",
 	"transfer.favoritesRedirect":
@@ -34,7 +50,7 @@ export const enTransfer = {
 	"transfer.ambiguous":
 		"Different addresses became indistinguishable. Give the bookmarks distinct titles and preview again.",
 	"transfer.previewAgain":
-		"The target changed. Load the input again and create a new preview.",
+		"The input or target changed. Create a new preview before applying.",
 	"transfer.newObservation": "Select a new export from the peer",
 	"transfer.verify": "Verify exported tree",
 	"transfer.mismatch":

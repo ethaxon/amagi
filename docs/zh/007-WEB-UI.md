@@ -76,7 +76,7 @@ Dashboard Web 与 Extension Web 应共享同一套功能信息架构，只按容
 - 已取得 server meta 但没有当前已认证 source 时，只显示 `Welcome` 与 `Client Settings`；不得展示 Libraries / Search / Sync / Transfers / Native 等受保护功能入口。
 - “已登录”不是 `selectedAuthSource` 非空，也不是某个 token 字段存在；它必须由 `AuthService` 基于 SecurityDept registry/service 派生的当前选中 source authenticated predicate 与有效 authorization header 表达。
 - 已登录后，Dashboard 默认进入 Libraries，Extension popup 默认进入 Sync / Export 主操作面。
-- 登录后导航不再显示 Welcome。Libraries、Search、Capture、Sync、Conflicts、Spokes、Vault 属于主导航。窄屏底栏放 Libraries、Search、Sync、Settings；Capture 是顶条上的图标，其余收进 More。
+- 登录后导航不再显示 Welcome。Libraries、Search、Capture、Sync、Conflicts、Spokes、Vault 属于主导航。窄屏底栏放 Libraries、Search、Sync、Settings；Capture 是顶条上的图标，其余收进 More。侧栏与 More 用留白把主导航分成三段：收集（Libraries、Search、Capture）、同步（Sync、Conflicts、Spokes）、Vault，不加分段标题。
 - 受保护 route 的 loader / beforeLoad / route wrapper 必须统一消费 `AuthService`。如果 SecurityDept 已提供对应 TanStack Router guard，优先使用 SecurityDept guard；覆盖不到的非组件上下文直接从宿主的 `AppServices` 取服务，未通过时回到 Welcome。
 
 应用 shell 至少需要：
@@ -107,7 +107,7 @@ Welcome 是状态引导页，不是 marketing landing page。
 
 ### 4.1 Libraries 页面
 
-主工作区，由树、列表、inspector 组成。页面工具栏放库切换、Duplicates、Import / Export、库设置、新建库和重新加载。
+主工作区，由树、列表、inspector 组成。页面工具栏左侧紧邻库切换放库设置和新建库，因为它们都针对“哪个库”；右侧是作用于内容的 Duplicates 与 Import / Export，再隔开一段放重新加载。列表工具栏同理：文件夹名旁放文件夹详情，另一端依次是过滤和 Add。
 
 - URL 承载 `libraryId`、`folderId`、`nodeId`、`deleted`、`starred`。缺失或过期的值通过派生回退，页面不会把默认值写回 URL。
 - 列表一次显示一个文件夹。打开文件夹改变 `folderId`；选中条目设置 `nodeId` 并打开 inspector。
@@ -121,7 +121,9 @@ Welcome 是状态引导页，不是 marketing landing page。
 页面工具栏的 Import / Export 打开传输对话框，所有宿主共用：
 
 - 选择已有对端或一次性文件，指定范围和方向后，通过共享计划预览、裁决、确认。可以粘贴文档或选择文件。Netscape HTML 和有序书签树 JSON 支持读写，外部格式导入保留新建书签的元数据。导出下载已确认计划的对端树。
-- 文件输入格式、输出格式与目标表示可分别选择。目标表示可选保留原值、Chromium、Firefox 或 Safari。改变目标后重新预览。恢复已应用计划时，按计划保存的规则校验目标重新导出的文件。额外的外层文件夹须显式选取其内容。
+- 文件输入格式、输出格式与目标兼容性独立选择。拉取和双向同步展示通用书签树、Chrome、Edge、Firefox、Safari 和自定义选项。可选择保护已标记的目录、禁止根下新增条目、跳过分隔符，以及在支持时识别网址转换。原生写入限制只读。
+- 文件未标记书签栏时，可按位置指定一个顶层文件夹。更换文件、输入格式或范围后重新选择。
+- 预览区分跳过数量、受保护目录、写入冲突和导入风险。改变方向或兼容性设置后需重新预览。已应用的计划锁定写入策略。文件可下载和目标树已验证是两个状态，用户须重新导出并核对目标树才能确认。额外的外层文件夹须显式选取其内容。
 - 拉取和双向同步的预览会提示 HTML 写回风险。下载前再次检查实际输出，若目标端可能合并、移动或丢弃条目，用户可以取消并改用书签树 JSON，或确认下载保留原始条目的 HTML。此确认仅用于下载。
 - 失败留在对话框内显示。应用成功后刷新库树与搜索数据，对话框保留下载和核对入口。
 
@@ -165,13 +167,13 @@ Duplicates 对话框（`GET /libraries/{id}/duplicates`，仅在打开时读取�
 
 - URL 承载 `q`、`libraryId`、`tags`（逗号分隔）和 `starred`（`true`）。输入短暂停顿后才写入 URL，在途结果不会覆盖正在输入的文字。
 - 没有搜索词、标签或星标过滤时不发请求；只选择库不会开始搜索。
-- 过滤栏包含搜索词、标签、普通库和 `Starred`。控件立即响应，新结果到达前保留之前的结果。
-- 结果显示类型、标题、星标、至多三个标签、一行备注、地址和路径，并链接到 Libraries 中的条目。页面显示总数，`Load more` 按 `nextCursor` 追加下一页。后续页失败时保留已加载的页，Retry 放在其下方。
+- 过滤栏包含搜索词、普通库、标签、`Starred` 和 `Include unlocked vault`。搜索词独占一行，其余页面宽度达到 60rem 时排成一行，较窄时换行。控件立即响应，新结果到达前保留之前的结果。
+- 结果显示类型、标题、星标、至多三个标签、一行备注、地址和路径，并链接到 Libraries 中的条目。页面宽度达到 44rem 时路径与标签移到右侧一栏，否则在地址下方。页面显示总数，`Load more` 按 `nextCursor` 追加下一页。后续页失败时保留已加载的页，Retry 放在其下方。
 - `Include unlocked vault` 默认关闭，在 URL 中为 `includeVault`。来自 vault 的结果带锁形标记并链接到 Vault。遇到 `vault_unlock_required` 时移除全部结果，原位提示给出 `/vault` 链接，也可改为不含 vault 搜索。这些结果离开屏幕后不再缓存。
 
 ### 4.3 Spokes 页面
 
-页面列出接入端、绑定的同步对端和近期活动。
+页面列出接入端、绑定的同步对端和近期活动。页面宽度达到 64rem 时近期活动在接入端右侧。
 
 - 接入端显示名称、平台、接入端类型、信任等级和最近活跃时间。
 - 同步对端显示服务端解析的名称、可用的浏览器与配置文件信息、书签读写能力和最近活跃时间。列表、策略模拟器和文件传输选择器均用短 ID 区分同名对端。
@@ -199,6 +201,7 @@ Duplicates 对话框（`GET /libraries/{id}/duplicates`，仅在打开时读取�
 - Profile 分为 Manual 与 Scheduled。Scheduled 另有 `Schedule interval (minutes)`（整数，5–1440，默认 30），列表与 profile 标题显示间隔。配置决定默认扫描间隔。自动应用由本地定时同步设置单独控制。唯一启用的 manual profile 不能改为 scheduled 并说明原因；服务端拒绝时显示同样的说明。
 - Simulate projection 询问服务端：按已保存的规则，库中每个条目会落在哪里（`POST /sync-profiles/{id}/simulate`）。可选择库（包括 vault），也可指定同步对端。结果显示 Included、Readonly、Excluded 数量，所选对端是否匹配并使用此 profile，以及按层级缩进的条目；每个条目给出投影和起决定作用的规则，或说明没有规则命中。对 vault 只说明为何排除，不列出任何内容。之后 profile 有变化时，结果标为过期。失败留在该区块内。
 - 宿主提供本地书签同步时（即仅扩展），profile 上方的“文件夹同步”区块承载整个同步：关联、预览、裁决、应用与重建映射（见 4.4.1 节）。Dashboard Web 只显示 profile 与历史。
+- 页面分为三段：本浏览器的同步（文件夹同步与定时同步紧邻）、profile、Recent previews。新建 profile 与窄屏的 profile 切换在 profile 段自己的标题行上。宽屏时 profile 的设置与 target 并排，规则和模拟占满整行。
 - Recent previews 列出所有对端最近 15 个合并计划：时间、对端名称快照与可用的浏览器信息、库、状态，以及到对端、到云端和未解决冲突的数量。预览、裁决、应用或重建之后重新读取。加载、空和错误状态只影响该区块，profile 仍可使用。
 - 扩展的同步页共用一次状态查询来展示预设、调度间隔（5–1440 分钟）、自动应用开关和最近结果。“立即扫描”始终只读。只有启用自动应用的定时任务可以提交无冲突计划。
 - 文件夹同步支持推送、拉取或双向绑定，并允许按路径和标题跳过子树。
@@ -226,11 +229,12 @@ Duplicates 对话框（`GET /libraries/{id}/duplicates`，仅在打开时读取�
 
 - 宿主能重建映射时，区块标题旁提供重建映射。对话框打开即执行 dry run，显示保留、新增、移除的链接数量和两侧未匹配的数量。只有显式确认才会执行，同时丢弃屏幕上的计划，因为它基于旧映射。
 - 上次同步已到达云端但此浏览器尚未完成时（例如中途关闭页面），显示警示；重新预览该关联即可完成。仍在屏幕上的计划会自行说明还剩什么，并可再次应用。
-- 应用前需要确认。旁边显示两个方向的新增、更新、移动与删除数量，被阻塞时显示原因。
+- 应用前需要确认，保存为定时预设与它相邻。旁边显示两个方向的新增、更新、移动与删除数量，被阻塞时显示原因。
 
 连接对选择条（Peer Binding Bar）：
 
-- 指定一个浏览器文件夹、一个库与文件夹，以及方向：双向、云端到浏览器或浏览器到云端。只提供普通库。浏览器根不能直接存放书签，因此只能向云端推送。
+- 首次关联默认选择“此浏览器中的全部书签”和普通库根目录，已有绑定优先。浏览器根下有可写文件夹时支持双向同步和拉取。云端顶层条目需要写入浏览器时，在冲突项中选择可写文件夹。只读目录只允许推送。
+- 字段按句子顺序排列：浏览器文件夹、方向、Amagi 库与文件夹。页面宽度达到 64rem 时同处一行；较窄时方向换到下一行，再窄则依次堆叠，库与文件夹始终并排。其后是本次运行的排除项与替换选项，末行左侧为关联状态，右侧为操作。
 - 关联显示“尚未关联”“首次对齐”，或最近一次同步的 clock 与时间。改动后的关联须先保存才能预览，改动会丢弃随之过时的预览。解除关联只移除关联本身。
 - 首次对齐会说明不会删除任何内容。
 
@@ -264,12 +268,12 @@ Duplicates 对话框（`GET /libraries/{id}/duplicates`，仅在打开时读取�
 
 需要通过 Passkey 或身份验证器（TOTP / 一次性恢复码）二次解锁的私密库。行为见第 8 节。
 
-- URL 与 Libraries 相同，承载 `libraryId`、`folderId`、`nodeId`、`deleted`、`starred`。工具栏切换和新建 vault。
+- URL 与 Libraries 相同，承载 `libraryId`、`folderId`、`nodeId`、`deleted`、`starred`。工具栏切换和新建 vault。锁定时解锁区块在前，Passkeys 与 TOTP 在其后；页面宽度达到 64rem 时两者左右分栏。
 - Passkeys 区块列出、注册（昵称可选；扩展页默认绑定当前扩展 origin，也可选择与 Dashboard 共享）和删除 passkey。每条 passkey 明确显示在当前页面的可用状态（`Available` / `Available (shared with Dashboard)` / `Unavailable`）以及不可用原因（绑定到其他域名、绑定到其他扩展、origin 未放行或当前窗口不支持 WebAuthn）。
 - 身份验证器（TOTP）区块展示启用状态、剩余恢复码数量、纯向量 SVG 二维码配置向导、一次性恢复码复制/下载、恢复码重新生成与停用入口。
 - 伴生引导与强推荐提醒：未启用 TOTP 时点击注册 Passkey，会先弹出伴生引导确认（提示仅用 Passkey 存在更换域名死锁风险，推荐先配置 TOTP 并在保存恢复码后用 `stepUpToken` 无缝续接 Passkey 注册，也允许跳过仅注册 Passkey）。只要账号已启用 Passkey 但尚未启用 TOTP，页面常驻强推荐警告横幅，且每个浏览器会话（基于 `storageService.session`）首次进入 Vault 页自动弹出可关闭的提醒弹窗。
 - 锁定的 vault 显示名称与当前可用解锁方式：当前 origin 有可用 Passkey 时提供 `Unlock with passkey`；已启用 TOTP 时同时提供 6 位验证码与一次性恢复码解锁表单；两者都未配置时同时提供配置 TOTP 与注册 Passkey 入口。
-- 解锁的 vault 显示状态条（显示 Passkey / TOTP / Recovery code 解锁方式与剩余时间）和 Libraries 工作区，不含 HTML 导入导出与 Duplicates。工具栏仍可打开 Vault 安全管理（Passkeys 与 TOTP），并可重命名或删除该 vault。
+- 解锁的 vault 显示状态条（显示 Passkey / TOTP / Recovery code 解锁方式与剩余时间）和 Libraries 工作区，不含 HTML 导入导出与 Duplicates。工具栏的 vault 切换旁仍可打开 Vault 安全管理（Passkeys 与 TOTP），并可重命名或删除该 vault。
 - 创建、注册、TOTP 配置与解锁失败留在发生处显示。列表的加载、空和失败各有状态，失败提供 Retry。
 
 ### 4.6 Conflicts 页面
@@ -278,7 +282,7 @@ Duplicates 对话框（`GET /libraries/{id}/duplicates`，仅在打开时读取�
 
 - URL 承载 `state`（`open`、`resolved`、`all`，默认 `open`）和可选的 `libraryId`。无效值通过派生回退。
 - 每行显示类型的可读名称、库、对端名称与可用的浏览器信息、时间、摘要，以及可展开的等宽 `details`。未知类型从类型名生成可读文本。
-- 待处理的冲突提供 Keep server、Keep local、Duplicate both、Skip or exclude、Mark resolved。每个动作都经 `ConfirmDialog` 确认并可附备注；请求失败时保留备注。
+- 待处理的冲突提供 Keep server、Keep local、Duplicate both、Skip or exclude、Mark resolved。前三个选择版本，为一组；后两个绕开冲突，用更轻的按钮另成一组。每个动作都经 `ConfirmDialog` 确认并可附备注；请求失败时保留备注。
 - `Execute resolution action` 默认勾选，并用一行说明该选择会做什么：重置当前浏览器在服务端的同步位置、清除其陈旧链接、在 `Amagi Conflicts` 文件夹放一份副本，或为该文件夹追加排除规则。取消勾选时，对话框说明只记录选择。Mark resolved 没有可执行的动作，不显示复选框。
 - 已解决的冲突只读，显示解决时间、方式和备注，并以一句话显示 `executedAction`，其原始记录可展开。
 - 解决之后，无论成功与否，冲突与设备查询都失效，因为冲突可能已在别处解决。执行动作时，库与 sync profile 查询也失效。
@@ -313,7 +317,7 @@ Client Settings 的结构必须与以下语义一致：
 
 ### 4.8 Capture 页面
 
-`/capture` 在一张纸页上保存一个页面。
+`/capture` 在一张纸页上保存一个页面。字段分三组：是什么（地址、标题、星标）、放在哪里（库、文件夹、标签）、备注。页面宽度达到 52rem 时去向与其余两组并排。
 
 - URL 承载 `url`、`title`、`text`，即 Web Share Target 参数。没有 `url` 时取 `text` 中第一个 `http(s)://` 地址，其余文字成为备注。再次分享到已打开的窗口会重新开始。
 - 只接受 `http(s)` 地址，因为任何页面都能链接到这里。没有提交就不会保存。
@@ -464,11 +468,11 @@ route loaders 可以与 Query preload / `<Loading>` 协作，避免页面初次�
 
 ### 7.2 List View
 
-每行显示类型、标题、标签、星标、host 和最后修改时间，列随容器宽度收起。需要列模型或多选时使用 TanStack Table。
+每行显示类型、标题、标签、星标、host 和最后修改时间。列表窄于 34rem 时标题独占一行，host 与标签在其下方，文件夹的条目数留在同一行右侧；达到 34rem 时 host 或条目数对齐成列，达到 42rem 时加上日期列。需要列模型或多选时使用 TanStack Table。
 
 ### 7.3 Details Inspector
 
-显示标题、地址、文件夹、星标、标签、备注、阅读状态、sort key、时间和包含的条目数。草稿以已保存的值为 key，后台重新获取不会丢弃正在输入的内容；服务端确实改变的字段采用服务端的值。书签另有 4.1 节的页面信息区块。
+显示标题、地址、文件夹、星标、标签、备注、阅读状态、sort key、时间和包含的条目数。字段按问题分组：是什么（标题、地址）、放在哪里（文件夹、sort key）、个人标注（阅读状态、星标、标签、备注）。有未保存的修改时，保存与放弃出现在固定页脚，删除收为图标。草稿以已保存的值为 key，后台重新获取不会丢弃正在输入的内容；服务端确实改变的字段采用服务端的值。书签另有 4.1 节的页面信息区块。
 
 ### 7.4 Diff / Preview Viewer
 
@@ -590,6 +594,26 @@ CJK 字形由系统字体提供。`theme.css` 根据文档的 `lang` 为简中�
 **页面图标。** 从不向其他服务器或 favicon 服务请求图标，也不通过 JS `fetch` 下载 Blob 再转 `object URL`。前端在当前登录连接内由 `ResourceGrantService` 合并请求 `POST /api/v1/auth/resource-grants` 获取内存级一级 Macaroon 凭证（活跃且页面可见时提前 5 分钟自动续期，切换连接或登出时立即销毁）；书签行接近视口时，在本地以 HMAC-SHA256 派生绑定到单个 `assets/{assetId}` 且不超过 300 秒的 `?resource_token=...` 地址，直接交给浏览器原生 `<img crossorigin="anonymous" referrerpolicy="no-referrer" loading="lazy" decoding="async">` 下载、解码与 HTTP 缓存。常规一级续期不替换已加载的 `<img>` 地址；首次原生加载失败时允许一次强制续期重试并重挂元素，再次失败则回退首字符。Libraries、inspector 与 Search 共用该机制；Vault 书签始终显示首字符，因此图标不会在锁定后残留。
 
 **表面。** 纸页（`surface`、`workspace-sheet`）带一条细线和极轻的暖色阴影，落在纸面上。纸页不嵌套，列表行不单独加框。先用对齐、间距和色调分组，再考虑加线。圆角为：纸页与浮层 12px，控件与行 8px，小部件 5px。不使用渐变、纹理、玻璃、大写 eyebrow 标签、卡片网格、指标块、成堆的 badge、虚线占位、悬浮胶囊导航，也不写解释实现的文案。
+
+**间距与组合。** 先选功能块，再按操作的重要性选择控件。以 4px 为基本步长，实际用 rem。页面容器达到 40rem 时只放大外层与组间的留白，组内不变。父级负责同级间距，子级负责自身内边距，避免在相邻两侧重复留白。
+
+| 关系 | 共享样式或组件 | 窄页 / 宽页 |
+| --- | --- | --- |
+| 标题、工具栏和正文对齐 | 容器用 `page-gutter`，直接放在页面上的单个纸页用 `page-inset`，同一边只选一种 | 16 / 24px |
+| 独立任务或设置组 | `section-stack` 排列同级区块，`page-sections` 留出滚动末端 | 24 / 32px |
+| 主任务与供其参照的内容 | `page-columns`，页面宽度达到 64rem 时参照内容成为 22rem 的侧栏 | 同上 |
+| 一个表单里回答不同问题的字段组 | `field-groups` | 24px |
+| 同一行里的不同控件簇 | `cluster-row`，以及 `Page` 的 `actions` | 12 / 20px |
+| 有边界的内容 | `surface` 配 `panel-padding`，列表由每个条目承担内边距 | 16 / 20px |
+| 同一任务的字段、紧密相关的控件 | `form-stack`、`control-stack`，需要分隔的子区用 `divided-section` | 分别为 16、12px |
+| 同行操作、标题附带操作 | `action-group`、`section-heading`，空间不足时换行；作用于同一对象的图标按钮用 `cluster` | 8px，`cluster` 为 4px |
+| 标签和补充信息 | `Field`、`caption`，错误保留错误色与提示语义 | 4px |
+
+距离表达关系：控件离它作用的对象最近，同簇 4–8px，同一任务内 12–20px，不同任务 24–32px，相邻两级要能一眼区分。需要分组时先拉开距离，距离不足以说明时再加线或标题。宽页面用并排的栏位吸收多余宽度，而不是拉长单个控件；窄页面把次要信息移到主要信息下方，而不是一起截断。
+
+表单和控件组由网格的 `gap` 控制纵向间距。独立勾选项使用 `CheckboxField`，整行标签可点击。检查间距时覆盖扩展的本机同步与文件同步，尤其注意条件选项展开后与下一字段的距离。
+
+每个任务区以 `section-title` 标识，主操作使用 `btn-primary`，次要提交用 `btn-tint`，取消或辅助操作用普通或 ghost 按钮。确认对话框用 `dialog-actions`，内容宽度不足 22rem 时纵向排列。书签树缩进、触控热区、固定工具栏和全宽工作区按交互需要单独布局，普通表单不复制这些例外。
 
 ### 10.0.1 基础层与边界
 

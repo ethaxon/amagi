@@ -33,7 +33,7 @@ Start with `docs/zh/000-OVERVIEW.md`, then read the topic documents relevant to 
 - Historical changes belong in `CHANGELOG.md` or iteration/review files under `temp/`, not as stale narrative in `docs/`.
 - Tracked source, documentation, and comments must not point at temporary documents or untracked iteration plans. This includes file, module, and comment names that exist only to refer to one. State the current behavior directly. Full guidance: `docs/zh/009-REPOSITORY-AND-DELIVERY.md`.
 - Use mature, modern libraries for established problems instead of hand-rolling core infrastructure, unless docs or the user explicitly require a custom implementation.
-- Do not automatically create git commits. Stage or commit only when the user explicitly asks.
+- Do not automatically create git commits. Stage or commit only when the user explicitly asks. When writing a commit message, follow [Commit messages](CONTRIBUTING.md#commit-messages).
 
 ## Tooling & Commands
 

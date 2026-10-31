@@ -55,7 +55,7 @@ export function PageInfo(props: {
 	return (
 		<section
 			aria-label={t("libraries.pageInfo")}
-			class="space-y-3 border-hairline border-t pt-4 text-[0.8125rem]"
+			class="control-stack divided-section text-[0.8125rem]"
 		>
 			<Show when={pageTitle()}>
 				{(title) => (

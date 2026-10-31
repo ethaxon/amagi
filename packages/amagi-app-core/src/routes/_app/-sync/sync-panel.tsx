@@ -17,6 +17,7 @@ import {
 } from "../../../api-client";
 import { useAppServices } from "../../../app";
 import { ConfirmDialog, Dialog } from "../../../components/ui/dialog";
+import { CheckboxField } from "../../../components/ui/field";
 import { IconTile, IconTileTone } from "../../../components/ui/icon-tile";
 import { Notice, NoticeTone } from "../../../components/ui/notice";
 import { type SimpleMessageKey, useI18n } from "../../../i18n";
@@ -108,7 +109,7 @@ export function SyncPanel(props: {
 		const { client } = props;
 		return {
 			queryKey: [...props.queryKey, "anchors"],
-			queryFn: () => client.listLocalAnchors(),
+			queryFn: () => client.listBookmarkAnchors(),
 			staleTime: 0,
 		};
 	});
@@ -274,27 +275,29 @@ export function SyncPanel(props: {
 	return (
 		<section
 			aria-label={t("syncPlan.folderSync")}
-			class="surface mx-4 mb-4 space-y-4 p-4 @min-[40rem]/page:mx-6"
+			class="surface panel-padding form-stack"
 		>
-			<div class="flex flex-wrap items-center gap-3">
+			<div class="flex items-start gap-3">
 				<IconTile tone={IconTileTone.Seafoam}>
 					<FolderSync />
 				</IconTile>
-				<div class="min-w-0 flex-1 basis-56">
-					<h2 class="section-title">{t("syncPlan.folderSync")}</h2>
-					<p class="muted text-[0.8125rem]">{t("syncPlan.folderSyncHint")}</p>
+				<div class="min-w-0 flex-1">
+					<div class="flex items-center justify-between gap-2">
+						<h2 class="section-title">{t("syncPlan.folderSync")}</h2>
+						<Show when={props.client.rebuildPeerMappings}>
+							<button
+								class="btn btn-ghost -my-1.5 btn-sm flex-none"
+								disabled={busy()}
+								onClick={() => setRebuilding(true)}
+								title={t("sync.matchBrowsersBookmarksLibraryAgain")}
+								type="button"
+							>
+								{t("sync.rebuildMappings")}
+							</button>
+						</Show>
+					</div>
+					<p class="caption">{t("syncPlan.folderSyncHint")}</p>
 				</div>
-				<Show when={props.client.rebuildPeerMappings}>
-					<button
-						class="btn btn-ghost flex-none"
-						disabled={busy()}
-						onClick={() => setRebuilding(true)}
-						title={t("sync.matchBrowsersBookmarksLibraryAgain")}
-						type="button"
-					>
-						{t("sync.rebuildMappings")}
-					</button>
-				</Show>
 			</div>
 			<Show when={unfinished()}>
 				<Notice title={t("syncPlan.unfinishedTitle")} tone={NoticeTone.Warning}>
@@ -340,49 +343,6 @@ export function SyncPanel(props: {
 					<p class="muted">{t("syncPlan.noNormalLibrary")}</p>
 				</Match>
 				<Match when={libraries().length > 0}>
-					<Show when={props.savedPreset}>
-						{(preset) => (
-							<button
-								type="button"
-								class="btn btn-sm"
-								disabled={busy()}
-								onClick={() =>
-									void run("common.previewCouldNotMade", async () => {
-										const saved = snapshot(preset());
-										const plan = await previewMutation.mutate(saved);
-										setAnchorId(saved.binding.localAnchorExternalId);
-										setPaths(saved.selection.excludePaths.join("\n"));
-										setTitles(saved.selection.excludeTitles.join("\n"));
-										setReplace(saved.selection.replaceDestination);
-										setActive({
-											binding: saved.binding,
-											plan,
-											selection: saved.selection,
-										});
-										refreshState();
-										props.onRecorded();
-									})
-								}
-							>
-								{t("sync.previewPreset")}
-							</button>
-						)}
-					</Show>
-					<Exclusions
-						idPrefix="sync-plan"
-						paths={paths()}
-						titles={titles()}
-						onPathsChange={setPaths}
-						onTitlesChange={setTitles}
-					/>
-					<label>
-						<input
-							type="checkbox"
-							checked={replace()}
-							onChange={(e) => setReplace(e.currentTarget.checked)}
-						/>{" "}
-						{t("transfer.replaceOneWay")}
-					</label>
 					<PeerBindingBar
 						anchors={anchors()}
 						bindings={bindings()}
@@ -434,7 +394,52 @@ export function SyncPanel(props: {
 								refreshState();
 							});
 						}}
-					/>
+						extraActions={
+							<Show when={props.savedPreset}>
+								{(preset) => (
+									<button
+										type="button"
+										class="btn"
+										disabled={busy()}
+										onClick={() =>
+											void run("common.previewCouldNotMade", async () => {
+												const saved = snapshot(preset());
+												const plan = await previewMutation.mutate(saved);
+												setAnchorId(saved.binding.localAnchorExternalId);
+												setPaths(saved.selection.excludePaths.join("\n"));
+												setTitles(saved.selection.excludeTitles.join("\n"));
+												setReplace(saved.selection.replaceDestination);
+												setActive({
+													binding: saved.binding,
+													plan,
+													selection: saved.selection,
+												});
+												refreshState();
+												props.onRecorded();
+											})
+										}
+									>
+										{t("sync.previewPreset")}
+									</button>
+								)}
+							</Show>
+						}
+					>
+						<div class="control-stack">
+							<Exclusions
+								idPrefix="sync-plan"
+								paths={paths()}
+								titles={titles()}
+								onPathsChange={setPaths}
+								onTitlesChange={setTitles}
+							/>
+							<CheckboxField
+								checked={replace()}
+								label={t("transfer.replaceOneWay")}
+								onChange={setReplace}
+							/>
+						</div>
+					</PeerBindingBar>
 				</Match>
 			</Switch>
 			<Show when={previewMutation.isPending}>
@@ -474,33 +479,8 @@ export function SyncPanel(props: {
 					return (
 						<section
 							aria-label={t("syncPlan.mergePreview")}
-							class="space-y-4 border-hairline border-t pt-4"
+							class="form-stack divided-section"
 						>
-							<Show when={props.onSavePreset}>
-								{(save) => (
-									<button
-										class="btn btn-sm"
-										type="button"
-										onClick={() =>
-											void run("sync.savePreset", async () => {
-												const current = active();
-												if (!current) return;
-												await save()({
-													binding: {
-														...current.binding,
-														profileId: current.plan.profileId,
-													},
-													directionOverride: current.plan.direction,
-													selection: snapshot(current.selection),
-												});
-												toast.success(t("sync.presetSaved"));
-											})
-										}
-									>
-										{t("sync.savePreset")}
-									</button>
-								)}
-							</Show>
 							<Show when={plan().isInitialReconcile}>
 								<Notice tone={NoticeTone.Info}>
 									{t("syncPlan.initialReconcileHint")}
@@ -541,7 +521,7 @@ export function SyncPanel(props: {
 									plan={plan()}
 								/>
 							</Show>
-							<div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-hairline border-t pt-4">
+							<div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 divided-section">
 								<dl class="flex flex-wrap gap-x-6 gap-y-2">
 									<For
 										each={[
@@ -584,6 +564,31 @@ export function SyncPanel(props: {
 									>
 										{blockedReason()}
 									</p>
+									<Show when={props.onSavePreset}>
+										{(save) => (
+											<button
+												class="btn"
+												type="button"
+												onClick={() =>
+													void run("sync.savePreset", async () => {
+														const current = active();
+														if (!current) return;
+														await save()({
+															binding: {
+																...current.binding,
+																profileId: current.plan.profileId,
+															},
+															directionOverride: current.plan.direction,
+															selection: snapshot(current.selection),
+														});
+														toast.success(t("sync.presetSaved"));
+													})
+												}
+											>
+												{t("sync.savePreset")}
+											</button>
+										)}
+									</Show>
 									<button
 										aria-describedby="sync-plan-apply-blocker"
 										class="btn btn-primary"

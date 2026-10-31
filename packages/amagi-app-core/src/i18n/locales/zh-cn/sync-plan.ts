@@ -1,6 +1,11 @@
 import type { enSyncPlan } from "../en/sync-plan";
 
 export const zhCnSyncPlan = {
+	"syncPlan.excludedCount": "已按同步筛选条件跳过 {count} 个条目",
+	"syncPlan.fixedRoot":
+		"浏览器的顶层文件夹受保护，可同步其内容。云端新增的顶层条目需选择目标文件夹。",
+	"syncPlan.peerWriteRestricted": "对端不允许此操作",
+	"syncPlan.chooseDestination": "选择目标文件夹",
 	"syncPlan.accept": "接受",
 	"syncPlan.actionConflict": "两侧均有更改",
 	"syncPlan.actionMatchOnly": "仅建立关联，无需更改",

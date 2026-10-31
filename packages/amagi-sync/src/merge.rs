@@ -48,7 +48,7 @@ impl AcknowledgedNodePair {
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct MergeInputs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub representation_key: Option<String>,
+    pub write_policy: Option<crate::PeerWritePolicy>,
     pub actor_spoke_id: Option<uuid::Uuid>,
     #[serde(default)]
     pub selection: crate::plan_model::TreeSelection,
@@ -507,6 +507,14 @@ pub(crate) fn resolve_merge_conflicts(
             ));
         }
         if decision.decision == MergeItemDecision::CustomEdit {
+            if item.conflict_kind == Some(MergeConflictKind::PeerWriteRestricted)
+                && decision.custom_parent_item_id.is_none()
+            {
+                return Err(invalid(
+                    "item_resolution_invalid",
+                    "select a writable peer folder",
+                ));
+            }
             if decision.custom_url.as_deref().is_some_and(|url| {
                 item.node_type != NodeType::Bookmark || url::Url::parse(url.trim()).is_err()
             }) {
@@ -517,9 +525,9 @@ pub(crate) fn resolve_merge_conflicts(
             }
             if decision.custom_parent_item_id.as_deref().is_some_and(|id| {
                 id == item.item_id
-                    || items
-                        .get(id)
-                        .is_none_or(|parent| parent.node_type != NodeType::Folder)
+                    || items.get(id).is_none_or(|parent| {
+                        parent.node_type != NodeType::Folder || parent.peer_children_locked
+                    })
             }) {
                 return Err(invalid(
                     "item_resolution_invalid",
@@ -938,6 +946,47 @@ pub(crate) fn build_merge_plan(
                 sides[LOCAL] = left.cloned();
             }
         }
+        // A pull can have an acknowledged placement different from the source.
+        // Reuse it only while both observed parents still agree with their own baseline.
+        if direction == SyncDirection::Pull
+            && decision.is_none()
+            && inputs
+                .selection
+                .locked_parent_ids
+                .contains(&effective_local_root)
+            && let (Some(old_local), Some(old_remote), Some(here), Some(there), Some(target)) =
+                (base[LOCAL], base[REMOTE], left, right, &mut sides[LOCAL])
+            && there.parent.is_none()
+            && old_remote.parent.is_none()
+            && here.parent.is_some()
+            && here.parent == old_local.parent
+        {
+            target.parent.clone_from(&here.parent);
+        }
+        if let Some(choice) =
+            decision.filter(|d| d.conflict == Some(MergeConflictKind::PeerWriteRestricted))
+        {
+            match choice.input.decision {
+                MergeItemDecision::KeepLocal => {
+                    sides[LOCAL] = left.cloned();
+                    if direction.pushes() && projection == Projection::Include && !protected_delete
+                    {
+                        sides[REMOTE] = left.cloned();
+                    }
+                }
+                MergeItemDecision::CustomEdit if direction.pulls() => {
+                    if let Some(node) = &mut sides[LOCAL] {
+                        node.parent = choice
+                            .input
+                            .custom_parent_item_id
+                            .as_deref()
+                            .and_then(|id| id.strip_prefix("entity:"))
+                            .map(str::to_owned);
+                    }
+                }
+                _ => {}
+            }
+        }
         // Keep containers of excluded nodes on their original side, but allow
         // the folder itself and its included children to reach the other side.
         if protected_ancestors.contains(key) {
@@ -1128,7 +1177,14 @@ pub(crate) fn build_merge_plan(
         else {
             continue;
         };
-        if desired.iter().any(|tree| {
+        let targets = if decision.conflict == Some(MergeConflictKind::PeerWriteRestricted)
+            && !direction.pushes()
+        {
+            &desired[..1]
+        } else {
+            &desired[..]
+        };
+        if targets.iter().any(|tree| {
             tree.get(key).and_then(|node| node.parent.as_deref()) != Some(parent)
                 || tree.get(parent).is_none_or(|node| {
                     node.node_type != NodeType::Folder || node.projection == Projection::Exclude
@@ -1171,6 +1227,26 @@ pub(crate) fn build_merge_plan(
     }
     if !direction.pushes() {
         server_target.clone_from(&remote);
+    }
+    // A locked sibling list keeps its native ordering even if the other side sorts it differently.
+    let locked_parent = |node: &TreeNode| match node.parent.as_ref() {
+        None => inputs
+            .selection
+            .locked_parent_ids
+            .contains(&effective_local_root),
+        Some(parent) => local_ids
+            .get(parent)
+            .is_some_and(|id| inputs.selection.locked_parent_ids.contains(id)),
+    };
+    if !inputs.selection.locked_parent_ids.is_empty() {
+        for (key, node) in &mut local_target {
+            if locked_parent(node)
+                && let Some(old) = physical_local.get(key)
+                && old.parent == node.parent
+            {
+                node.index = old.index;
+            }
+        }
     }
     let has_topology_conflict = outcomes.values().any(|v| {
         matches!(
@@ -1225,6 +1301,20 @@ pub(crate) fn build_merge_plan(
             (Vec::new(), Vec::new())
         }
     };
+    for op in &local_ops {
+        let fixed = local_ids
+            .get(&op.key)
+            .is_some_and(|id| inputs.selection.fixed_node_ids.contains(id));
+        let blocked_destination = matches!(op.kind, LocalApplyKind::Create | LocalApplyKind::Move)
+            && locked_parent(&op.node);
+        if fixed || blocked_destination {
+            outcomes
+                .entry(op.key.clone())
+                .or_default()
+                .conflict
+                .get_or_insert(MergeConflictKind::PeerWriteRestricted);
+        }
+    }
     let mut item_keys = all_keys;
     item_keys.extend(outcomes.keys().cloned());
     item_keys.extend(server_target.keys().cloned());
@@ -1245,6 +1335,7 @@ pub(crate) fn build_merge_plan(
                 .collect()
         });
     let mut summary = summarize_ops(&server_ops, &local_ops);
+    summary.excluded_node_count = skipped.len();
     let mut items = Vec::new();
     for key in item_keys {
         let current_conflict = outcomes.get(&key).and_then(|outcome| outcome.conflict);
@@ -1314,6 +1405,21 @@ pub(crate) fn build_merge_plan(
                 })
         };
         let allowed_resolutions = match tier {
+            MergeItemTier::HardConflict
+                if conflict == Some(MergeConflictKind::PeerWriteRestricted) =>
+            {
+                let mut choices = Vec::new();
+                if physical_local.contains_key(&key) {
+                    choices.push(MergeItemDecision::KeepLocal);
+                }
+                if !local_ids
+                    .get(&key)
+                    .is_some_and(|id| inputs.selection.fixed_node_ids.contains(id))
+                {
+                    choices.push(MergeItemDecision::CustomEdit);
+                }
+                choices
+            }
             MergeItemTier::Suggested => vec![
                 MergeItemDecision::AcceptMatch,
                 MergeItemDecision::SplitMatch,
@@ -1335,6 +1441,9 @@ pub(crate) fn build_merge_plan(
             MergeItemTier::AutoResolved => Vec::new(),
         };
         items.push(MergePlanItem {
+            peer_children_locked: local_ids
+                .get(&key)
+                .is_some_and(|id| inputs.selection.locked_parent_ids.contains(id)),
             item_id: id,
             tier,
             action,
@@ -2083,6 +2192,7 @@ mod tests {
             &MergeResolutions::default(),
         );
         assert_eq!(plan.summary.local_creates, 2);
+        assert_eq!(plan.summary.excluded_node_count, 1);
         assert_eq!(plan.local_nodes["server:child"].index, 0);
         assert!(!plan.local_nodes.contains_key("server:divider"));
         assert!(plan.server_nodes.contains_key("server:divider"));
@@ -2142,7 +2252,7 @@ mod tests {
             outside_remote: BTreeSet::new(),
             projection: None,
             rules_hash: String::new(),
-            representation_key: None,
+            write_policy: None,
             actor_spoke_id: None,
             selection: Default::default(),
             create_metadata: Default::default(),
@@ -2176,6 +2286,84 @@ mod tests {
                 custom_parent_item_id: None,
             }],
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn protected_folder_renames_need_a_decision_and_pull_keeps_the_acknowledged_destination() {
+        let local = tree(&[("fixed", None), ("link", Some("fixed"))]);
+        let mut remote = tree(&[("fixed", None), ("link", None)]);
+        let mut link = base("link", &remote["link"]);
+        link.local = local["link"].clone();
+        let previous = vec![base("fixed", &local["fixed"]), link];
+        remote.get_mut("fixed").unwrap().title = "Changed".into();
+        let mut input = inputs(local, remote, previous);
+        input.selection.fixed_node_ids.insert("fixed".into());
+        input.selection.locked_parent_ids.insert("bar".into());
+        let direction = SyncDirection::Pull;
+        let mut decisions = MergeResolutions::default();
+        let draft = build_merge_plan(&input, direction, &decisions);
+        assert_eq!(draft.summary.hard_conflict_count, 1);
+        let item = draft
+            .items
+            .iter()
+            .find(|item| item.client_external_id.as_deref() == Some("fixed"))
+            .unwrap();
+        assert_eq!(item.allowed_resolutions, vec![MergeItemDecision::KeepLocal]);
+        let ready = resolve_merge_conflicts(
+            &input,
+            direction,
+            &draft,
+            &mut decisions,
+            &decision("fixed", MergeItemDecision::KeepLocal),
+        )
+        .unwrap();
+        assert_eq!(status(&ready), MergePlanStatus::Ready);
+        assert!(ready.local_ops.is_empty() && ready.server_ops.is_empty());
+    }
+
+    #[test]
+    fn locked_anchor_allows_initial_push_and_requires_a_destination_for_new_children() {
+        let mut input = inputs(
+            tree(&[("fixed", None), ("nested", Some("fixed"))]),
+            Tree::new(),
+            vec![],
+        );
+        input.selection.locked_parent_ids.insert("bar".into());
+        input.selection.fixed_node_ids.insert("fixed".into());
+        let plan = build_merge_plan(
+            &input,
+            SyncDirection::Bidirectional,
+            &MergeResolutions::default(),
+        );
+        assert_eq!(status(&plan), MergePlanStatus::Ready);
+        assert_eq!(plan.summary.server_creates, 2);
+        assert!(plan.local_ops.is_empty());
+        for direction in [SyncDirection::Bidirectional, SyncDirection::Pull] {
+            let mut next = inputs(
+                tree(&[("fixed", None)]),
+                tree(&[("fixed", None), ("new", None), ("child", Some("fixed"))]),
+                vec![],
+            );
+            next.selection = input.selection.clone();
+            let mut decisions = MergeResolutions::default();
+            let draft = build_merge_plan(&next, direction, &decisions);
+            assert_eq!(status(&draft), MergePlanStatus::Draft);
+            assert_eq!(draft.summary.hard_conflict_count, 1);
+            let mut edit = decision("new", MergeItemDecision::CustomEdit);
+            edit.item_resolutions[0].custom_parent_item_id = Some(item_id("server:fixed"));
+            let ready =
+                resolve_merge_conflicts(&next, direction, &draft, &mut decisions, &edit).unwrap();
+            assert_eq!(status(&ready), MergePlanStatus::Ready);
+            assert_eq!(
+                ready.local_nodes["server:new"].parent.as_deref(),
+                Some("server:fixed")
+            );
+            assert_eq!(
+                ready.server_nodes["server:new"].parent.is_some(),
+                direction.pushes()
+            );
+            assert_eq!(ready.summary.local_creates, 2);
         }
     }
 

@@ -160,7 +160,7 @@ export const zhCnSync = {
 		"模拟之后配置已更改。请重新模拟以查看当前规则的结果。",
 	"sync.profileSaysWhichPartsLibraries":
 		"配置决定库中的哪些部分到达哪些同步对端。",
-	"sync.profiles": "配置列表",
+	"sync.profiles": "同步配置",
 	"sync.readOnly": "只读",
 	"sync.readingTheLastScan": "正在读取上次扫描…",
 	"sync.readonly": "只读",

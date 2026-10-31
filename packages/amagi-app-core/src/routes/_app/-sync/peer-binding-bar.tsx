@@ -1,3 +1,4 @@
+import type { JSX } from "@solidjs/web";
 import { useQuery } from "@tanstack/solid-query";
 import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
 import {
@@ -11,8 +12,8 @@ import { StatusText, StatusTone } from "../../../components/ui/status-text";
 import { Timestamp } from "../../../components/ui/timestamp";
 import { useI18n } from "../../../i18n";
 import {
-	type LocalBookmarkAnchor,
-	LocalBookmarkAnchorKind,
+	type BookmarkAnchor,
+	BookmarkAnchorKind,
 	type SyncBindingInput,
 	SyncDirection,
 	type SyncPeerBindingView,
@@ -38,7 +39,7 @@ const emptyDraft: BindingDraft = {
 /** One browser folder and the library folder it is kept in step with. */
 export function PeerBindingBar(props: {
 	/** Parents come before their children. */
-	anchors: readonly LocalBookmarkAnchor[];
+	anchors: readonly BookmarkAnchor[];
 	bindings: readonly SyncPeerBindingView[];
 	/** Normal libraries only; vaults never sync. */
 	libraries: readonly AppCoreLibraryView[];
@@ -51,6 +52,10 @@ export function PeerBindingBar(props: {
 	onSave: (binding: SyncBindingInput) => Promise<boolean>;
 	onUnlink: (binding: SyncPeerBindingView) => void;
 	onPreview: (binding: SyncPeerBindingView) => void;
+	/** Other ways to act on the link, beside the buttons every link has. */
+	extraActions?: JSX.Element;
+	/** What narrows this run, between the link and its actions. */
+	children?: JSX.Element;
 }) {
 	const { t } = useI18n();
 	const [draft, setDraft] = createSignal<BindingDraft>(emptyDraft);
@@ -68,9 +73,10 @@ export function PeerBindingBar(props: {
 			props.anchors.find((candidate) => candidate.id === anchorId) ??
 			props.anchors.find((candidate) => linkedIds.has(candidate.id)) ??
 			props.anchors.find(
-				(candidate) => candidate.preferred && candidate.canWriteChildren,
+				(candidate) => candidate.preferred && candidate.canWriteDescendants,
 			) ??
-			props.anchors.find((candidate) => candidate.canWriteChildren) ??
+			props.anchors.find((candidate) => candidate.canWriteDescendants) ??
+			props.anchors.find((candidate) => candidate.canReadChildren) ??
 			null
 		);
 	});
@@ -103,7 +109,9 @@ export function PeerBindingBar(props: {
 	);
 	// The browser's root can be read but takes no bookmarks of its own.
 	const allowsDirection = (candidate: SyncDirection) =>
-		candidate === SyncDirection.Push || (anchor()?.canWriteChildren ?? false);
+		candidate === SyncDirection.Push
+			? !!anchor()?.canReadChildren
+			: !!anchor()?.canWriteDescendants;
 	const saved = createMemo(() => {
 		const linked = binding();
 		return (
@@ -121,10 +129,10 @@ export function PeerBindingBar(props: {
 		for (const { id, parentId, rootKind, title } of props.anchors) {
 			const parent = parentId === null ? undefined : byId.get(parentId);
 			const label =
-				rootKind === LocalBookmarkAnchorKind.Root
+				rootKind === BookmarkAnchorKind.Root
 					? t("sync.everythingInThisBrowser")
 					: title.trim() ||
-						(rootKind === LocalBookmarkAnchorKind.Folder
+						(rootKind === BookmarkAnchorKind.Folder
 							? t("libraries.untitledFolder")
 							: t(anchorKindLabels[rootKind]));
 			byId.set(id, {
@@ -139,12 +147,13 @@ export function PeerBindingBar(props: {
 	return (
 		<form
 			aria-label={t("syncPlan.linkedFolder")}
-			class="space-y-3"
+			class="form-stack"
 			onSubmit={(event) => {
 				event.preventDefault();
 				const linked = binding();
 				const chosenAnchor = anchor();
 				const chosenLibrary = library();
+				if (!allowsDirection(direction())) return;
 				if (linked && saved()) {
 					props.onPreview(linked);
 					return;
@@ -170,7 +179,8 @@ export function PeerBindingBar(props: {
 					});
 			}}
 		>
-			<div class="grid gap-3 @min-[40rem]/page:grid-cols-3">
+			{/* Reads as a sentence: this browser folder, this way, that Amagi folder. */}
+			<div class="link-flow">
 				<Field
 					for="sync-plan-anchor"
 					hint={
@@ -206,51 +216,71 @@ export function PeerBindingBar(props: {
 						</For>
 					</select>
 				</Field>
-				<Field for="sync-plan-library" label={t("sync.amagiLibrary")}>
-					<select
-						class="select w-full"
-						disabled={props.busy}
-						id="sync-plan-library"
-						onChange={(event) =>
-							change({
-								libraryId: event.currentTarget.value,
-								remoteRootId: null,
-							})
-						}
-						value={library()?.id ?? ""}
-					>
-						<For each={props.libraries} keyed={(candidate) => candidate.id}>
-							{(candidate) => (
-								<option value={candidate().id}>{candidate().name}</option>
-							)}
-						</For>
-					</select>
-				</Field>
-				{/* Mounted per library: a query without one would never resolve. */}
-				<Show keyed when={library()?.id}>
-					{(libraryId) => (
-						<RemoteRootField
-							libraryId={libraryId}
-							onChange={(id) => change({ remoteRootId: id })}
-							remoteRootId={remoteRootId()}
-						/>
-					)}
-				</Show>
+				<div class="link-direction">
+					<SegmentedControl
+						legend={t("common.direction")}
+						name="sync-plan-direction"
+						onChange={(next) => change({ direction: next })}
+						options={directionOptions.map(({ value, label }) => ({
+							value,
+							label: t(label),
+							disabled: props.busy || !allowsDirection(value),
+						}))}
+						showLegend
+						value={direction()}
+					/>
+				</div>
+				<div class="link-target">
+					<Field for="sync-plan-library" label={t("sync.amagiLibrary")}>
+						<select
+							class="select w-full"
+							disabled={props.busy}
+							id="sync-plan-library"
+							onChange={(event) =>
+								change({
+									libraryId: event.currentTarget.value,
+									remoteRootId: null,
+								})
+							}
+							value={library()?.id ?? ""}
+						>
+							<For each={props.libraries} keyed={(candidate) => candidate.id}>
+								{(candidate) => (
+									<option value={candidate().id}>{candidate().name}</option>
+								)}
+							</For>
+						</select>
+					</Field>
+					{/* Mounted per library: a query without one would never resolve. */}
+					<Show keyed when={library()?.id}>
+						{(libraryId) => (
+							<RemoteRootField
+								libraryId={libraryId}
+								onChange={(id) => change({ remoteRootId: id })}
+								remoteRootId={remoteRootId()}
+							/>
+						)}
+					</Show>
+				</div>
 			</div>
-			<div class="flex flex-wrap items-end gap-x-4 gap-y-3">
-				<SegmentedControl
-					legend={t("common.direction")}
-					name="sync-plan-direction"
-					onChange={(next) => change({ direction: next })}
-					options={directionOptions.map(({ value, label }) => ({
-						value,
-						label: t(label),
-						disabled: props.busy || !allowsDirection(value),
-					}))}
-					showLegend
-					value={direction()}
-				/>
-				<p aria-live="polite" class="min-w-0 flex-1 basis-48 pb-1.5">
+			<Show
+				when={
+					direction() !== SyncDirection.Push && anchor()?.canWriteDescendants
+				}
+			>
+				<div class="muted space-y-1 text-[0.8125rem]">
+					<p>{t("transfer.nativeProtection")}</p>
+					<Show when={anchor()?.supportsSeparators === false}>
+						<p>{t("transfer.skipSeparators")}</p>
+					</Show>
+					<Show when={!anchor()?.canWriteChildren}>
+						<p>{t("syncPlan.fixedRoot")}</p>
+					</Show>
+				</div>
+			</Show>
+			{props.children}
+			<div class="flex flex-wrap items-center gap-x-(--cluster-gap) gap-y-3 divided-section">
+				<p aria-live="polite" class="min-w-0 flex-1 basis-48">
 					<Show
 						fallback={
 							<StatusText
@@ -290,7 +320,8 @@ export function PeerBindingBar(props: {
 						)}
 					</Show>
 				</p>
-				<div class="flex flex-none flex-wrap gap-2">
+				<div class="action-group">
+					{props.extraActions}
 					<Show when={binding()}>
 						{(linked) => (
 							<button

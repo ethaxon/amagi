@@ -1,4 +1,5 @@
 import type { BookmarkMetadataPatch } from "../bookmarks/metadata";
+import type { BookmarkWritePolicy } from "../bookmarks/write-policy";
 import type { SpokeView } from "../spoke/views";
 import type { SyncPeerProgress, SyncPeerView } from "../sync-peer";
 import type { SyncDirection, SyncSelection } from "./preset";
@@ -143,6 +144,7 @@ export const MergeConflictKind = {
 	DeleteParentVsAddChild: "delete_parent_vs_add_child",
 	MoveCycle: "move_cycle",
 	ProjectionViolation: "projection_violation",
+	PeerWriteRestricted: "peer_write_restricted",
 } as const;
 
 export type MergeConflictKind =
@@ -250,10 +252,13 @@ export interface LocalNodeSnapshot {
 }
 
 export interface SyncPreviewRequest {
-	representationKey?: string;
+	writePolicy?: BookmarkWritePolicy;
 	expectedScope?: { peerId: string; remoteSubtreeRootId: string };
 	observationScopedIds?: boolean;
-	selection?: SyncSelection;
+	selection?: SyncSelection & {
+		fixedNodeIds?: string[];
+		lockedParentIds?: string[];
+	};
 	createMetadata?: Record<string, BookmarkMetadataPatch>;
 	localSnapshotComplete: boolean;
 	bindingId: string;
@@ -265,6 +270,7 @@ export interface SyncPreviewRequest {
 }
 
 export interface SyncMergePlanSummaryView {
+	excludedNodeCount?: number;
 	autoResolvedCount: number;
 	suggestedCount: number;
 	hardConflictCount: number;
@@ -297,6 +303,7 @@ export interface MergeItemStateView {
 }
 
 export interface MergePlanItemView {
+	peerChildrenLocked?: boolean;
 	itemId: string;
 	tier: MergeItemTier;
 	action: MergeItemAction;
@@ -320,7 +327,7 @@ export interface MergePlanItemView {
 }
 
 export interface SyncMergePlanResponse {
-	representationKey?: string;
+	writePolicy?: BookmarkWritePolicy;
 	planId: string;
 	bindingId: string;
 	libraryId: string;

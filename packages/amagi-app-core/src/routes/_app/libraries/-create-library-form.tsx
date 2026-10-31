@@ -15,7 +15,7 @@ export function CreateLibraryForm(props: {
 
 	return (
 		<form
-			class="space-y-4"
+			class="form-stack"
 			onSubmit={(event) => {
 				event.preventDefault();
 				const trimmed = name().trim();

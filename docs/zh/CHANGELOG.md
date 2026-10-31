@@ -6,6 +6,7 @@
 
 ### 变更
 
+- 页面按控件作用的对象分组排布：宽页面并排分栏，窄页面把次要信息移到标题下方。
 - 时刻、日历日期和时长改用 Temporal。浏览器与扩展只在平台没有 Temporal 时加载随包分发的 polyfill。
 - 登录在 user-info 上以 `spoke` 登记当前接入端。浏览器把该接入端的本地 id 存在 `amagi.spoke.<clientApp>`。
 

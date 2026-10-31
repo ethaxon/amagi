@@ -132,6 +132,10 @@ describe("AppLayout", () => {
 			"/spokes",
 			"/vault",
 		]);
+		expect(linksIn(".app-rail li[data-starts-run]")).toEqual([
+			"/sync",
+			"/vault",
+		]);
 		expect(markup).not.toContain("Planned");
 		expect(linksIn(".app-tabs")).toEqual([
 			"/libraries",

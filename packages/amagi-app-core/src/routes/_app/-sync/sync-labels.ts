@@ -173,13 +173,27 @@ export const conflictResolutionLabels: Record<
 	[AppCoreConflictResolution.MarkResolved]: "sync.markResolved",
 };
 
-export const conflictResolutionOrder = [
-	AppCoreConflictResolution.KeepServer,
-	AppCoreConflictResolution.KeepLocal,
-	AppCoreConflictResolution.DuplicateBoth,
-	AppCoreConflictResolution.SkipOrExclude,
-	AppCoreConflictResolution.MarkResolved,
-] as const;
+/** Choosing a version comes first; stepping around the conflict is quieter. */
+export const conflictResolutionGroups: readonly {
+	quiet: boolean;
+	resolutions: readonly AppCoreConflictResolution[];
+}[] = [
+	{
+		quiet: false,
+		resolutions: [
+			AppCoreConflictResolution.KeepServer,
+			AppCoreConflictResolution.KeepLocal,
+			AppCoreConflictResolution.DuplicateBoth,
+		],
+	},
+	{
+		quiet: true,
+		resolutions: [
+			AppCoreConflictResolution.SkipOrExclude,
+			AppCoreConflictResolution.MarkResolved,
+		],
+	},
+];
 
 /** What carrying a resolution out does; `null` when there is nothing to do. */
 export const conflictActionDescriptions: Record<

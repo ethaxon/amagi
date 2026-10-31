@@ -29,9 +29,9 @@
 
 包内使用相对导入。宿主只使用 `package.json` 显式导出的入口。包根仅导出页面组件 `AppCore`，启动画面通过 `@ethaxon/amagi-app-core/boot-screen` 独立加载。后台从 `app/ports`、`auth/client`、`settings`、`sync` 等子路径加载能力，依赖链不得引入 Solid、路由或 UI 词典。
 
-app-core 的 `sync` 负责传输流程，`bookmarks/codec` 负责文档读写，`bookmarks/representation` 负责目标表示和回读校验，均不依赖 WXT。两宿主共用 API 客户端、DTO、错误映射和认证会话接口。扩展的页面和后台分别装配服务，按[宿主能力](006-BROWSER-ADAPTERS.md#82-宿主能力)组织实现。
+app-core 的 `sync` 负责传输流程，`bookmarks/codec` 负责文档读写，`bookmarks/write-policy` 负责写入限制和导入风险，`bookmarks/representation` 负责目标表示和回读校验，均不依赖 WXT。两宿主共用 API 客户端、DTO、错误映射和认证会话接口。扩展的页面和后台分别装配服务，按[宿主能力](006-BROWSER-ADAPTERS.md#82-宿主能力)组织实现。
 
-目录、文件、服务和字段应直接说明负责的能力、对象或操作，例如 `bookmarks/adapter.ts`、`sync/message-handler.ts`、`BackgroundEventHandlers`。将能独立决策的职责分开，例如 `sync/session.ts` 打开会话，`sync/plan-execution.ts` 应用计划并发送回执。禁止用 `runtime`、`orchestrator`、`manager`、`utils` 等含义宽泛的名称统称无关职责。第三方 API 和有确切技术含义的专名沿用原称，例如 `browser.runtime` 和 Effect 的 `ManagedRuntime`。
+目录、文件、服务和字段应直接说明负责的能力、对象或操作，例如 `bookmarks/tree-access.ts`、`sync/message-handler.ts`、`BackgroundEventHandlers`。将能独立决策的职责分开，例如 `sync/session.ts` 打开会话，`sync/plan-execution.ts` 应用计划并发送回执。禁止用 `runtime`、`orchestrator`、`manager`、`utils` 等含义宽泛的名称统称无关职责。第三方 API 和有确切技术含义的专名沿用原称，例如 `browser.runtime` 和 Effect 的 `ManagedRuntime`。
 
 领域服务由 Effect Layer 显式组装，SolidJS 和 Router 消费同一组服务。公开命令与读取必须等待所需资源就绪，或在释放时终止；只有私有同步快路径使用 `_` 前缀，不把内部 peek 暴露为公共 API。scope finalizer 负责释放，不能靠每个调用点重复检查 disposed。公共探测/认证 HTTP 和受保护业务 HTTP 分开，`AppCoreApiClient` 传相对路径、API base URL 和业务 header；解析请求地址后由 interceptor 决定是否附加认证。SecurityDept 以正式 SDK 的 registry、认证结果及 header 为准；优先使用其可用的路由适配，其余调用领域服务。状态、表单、宿主生命周期和响应式原语的详细规则见 [Web UI](007-WEB-UI.md)。
 

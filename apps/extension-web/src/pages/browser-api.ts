@@ -1,7 +1,7 @@
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 import { browser } from "wxt/browser";
-import type { BookmarksApi } from "../bookmarks/api";
+import type { WebExtensionBookmarksApi } from "../bookmarks/webextension-api";
 import { ExtensionStorageApiLive } from "../storage/api";
 import type { ExtensionPagePath } from "./paths";
 
@@ -17,7 +17,7 @@ export interface ExtensionTabInfo {
  * `storage.onChanged`.
  */
 export interface ExtensionPageApiTrait {
-	bookmarks: BookmarksApi;
+	bookmarks: WebExtensionBookmarksApi;
 	runtime: {
 		getURL(path: ExtensionPagePath): string;
 		sendMessage(message: unknown): Promise<unknown>;

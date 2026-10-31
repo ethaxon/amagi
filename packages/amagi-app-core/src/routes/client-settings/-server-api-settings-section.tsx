@@ -375,7 +375,7 @@ export function ServerApiSettingsSection(props: {
 					})}
 				>
 					{(state) => (
-						<div class="flex flex-wrap gap-2">
+						<div class="action-group">
 							<button
 								class="btn btn-sm"
 								disabled={state().isSubmitting || isCheckingConnection()}

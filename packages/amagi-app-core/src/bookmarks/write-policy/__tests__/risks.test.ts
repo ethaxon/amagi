@@ -2,8 +2,8 @@ import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 import { snapshotPeerTree } from "../../../sync/peer-tree";
 import { parseNetscapeBookmarksForWeb } from "../../codec/netscape-html";
-import { compareBookmarkReadback } from "../readback";
-import { bookmarkWriteRisks } from "../write-risks";
+import { compareBookmarkReadback } from "../../representation/readback";
+import { bookmarkWriteRisks } from "../risks";
 
 globalThis.DOMParser = new JSDOM().window.DOMParser;
 

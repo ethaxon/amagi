@@ -527,7 +527,7 @@ export function LoadFailure(props: {
 }) {
 	const { t } = useI18n();
 	return (
-		<div class="px-4 @min-[40rem]/page:px-6">
+		<div class="page-gutter">
 			<Notice
 				actions={
 					<button
@@ -552,7 +552,7 @@ export function TreeSkeleton() {
 	return (
 		<div
 			aria-label={t("libraries.loadingLibrary")}
-			class="workspace-sheet h-full space-y-3 p-5"
+			class="workspace-sheet h-full control-stack panel-padding"
 			role="status"
 		>
 			<For each={[62, 48, 70, 40, 56]}>

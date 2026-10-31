@@ -1,6 +1,6 @@
 import type { SimpleMessageKey, Translate } from "../../../i18n";
 import {
-	LocalBookmarkAnchorKind,
+	BookmarkAnchorKind,
 	MergeBulkActionKind,
 	MergeConflictKind,
 	MergeItemAction,
@@ -10,15 +10,12 @@ import {
 } from "../../../sync";
 import { ApplyBlocker, MergeTierFilter } from "./merge-plan-model";
 
-export const anchorKindLabels: Record<
-	LocalBookmarkAnchorKind,
-	SimpleMessageKey
-> = {
-	[LocalBookmarkAnchorKind.Root]: "sync.everythingInThisBrowser",
-	[LocalBookmarkAnchorKind.Toolbar]: "sync.bookmarksBar",
-	[LocalBookmarkAnchorKind.Other]: "sync.otherBookmarks",
-	[LocalBookmarkAnchorKind.Mobile]: "sync.mobileBookmarks",
-	[LocalBookmarkAnchorKind.Folder]: "common.folder",
+export const anchorKindLabels: Record<BookmarkAnchorKind, SimpleMessageKey> = {
+	[BookmarkAnchorKind.Root]: "sync.everythingInThisBrowser",
+	[BookmarkAnchorKind.Toolbar]: "sync.bookmarksBar",
+	[BookmarkAnchorKind.Other]: "sync.otherBookmarks",
+	[BookmarkAnchorKind.Mobile]: "sync.mobileBookmarks",
+	[BookmarkAnchorKind.Folder]: "common.folder",
 };
 
 export const mergeActionLabels: Record<MergeItemAction, SimpleMessageKey> = {
@@ -45,6 +42,7 @@ export const mergeConflictLabels: Record<MergeConflictKind, SimpleMessageKey> =
 		[MergeConflictKind.DeleteVsMove]: "syncPlan.conflictDeleteVsMove",
 		[MergeConflictKind.DeleteParentVsAddChild]:
 			"syncPlan.conflictDeleteParentVsAddChild",
+		[MergeConflictKind.PeerWriteRestricted]: "syncPlan.peerWriteRestricted",
 		[MergeConflictKind.MoveCycle]: "syncPlan.conflictMoveCycle",
 		[MergeConflictKind.ProjectionViolation]:
 			"syncPlan.conflictProjectionViolation",

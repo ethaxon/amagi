@@ -52,7 +52,7 @@ export function Exclusions(props: {
 				/>
 				{t("transfer.leaveFoldersOut")}
 			</summary>
-			<div class="space-y-3 pt-3">
+			<div class="control-stack pt-3">
 				<p class="muted text-[0.8125rem]">
 					{t("transfer.onePerLineOrSeparated")}
 				</p>

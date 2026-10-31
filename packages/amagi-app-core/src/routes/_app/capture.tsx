@@ -123,7 +123,7 @@ function CaptureRoute() {
 		<Switch
 			fallback={
 				<Page title={t("common.capture")}>
-					<p class="muted px-4 @min-[40rem]/page:px-6" role="status">
+					<p class="muted page-gutter" role="status">
 						{t("capture.loadingLibraries")}
 					</p>
 				</Page>
@@ -463,160 +463,173 @@ function Capture(props: {
 		<Page
 			actions={
 				<Show when={tabCapture}>
-					<button
-						aria-label={t("capture.useCurrentTab")}
-						class="btn btn-ghost btn-sm"
-						onClick={() => void fillFromTab()}
-						title={t("capture.useCurrentTab")}
-						type="button"
-					>
-						<AppWindow aria-hidden="true" class="size-4" />
-						<span class="hidden @min-[40rem]/page:inline">
-							{t("capture.useCurrentTab")}
-						</span>
-					</button>
-					<button
-						class="btn btn-ghost btn-sm"
-						onClick={() => setSavingTabs(true)}
-						type="button"
-					>
-						<Layers aria-hidden="true" class="size-4" />
-						{t("capture.saveOpenTabs")}
-					</button>
+					<div class="cluster">
+						<button
+							aria-label={t("capture.useCurrentTab")}
+							class="btn btn-ghost btn-sm"
+							onClick={() => void fillFromTab()}
+							title={t("capture.useCurrentTab")}
+							type="button"
+						>
+							<AppWindow aria-hidden="true" class="size-4" />
+							<span class="hidden @min-[40rem]/page:inline">
+								{t("capture.useCurrentTab")}
+							</span>
+						</button>
+						<button
+							class="btn btn-ghost btn-sm"
+							onClick={() => setSavingTabs(true)}
+							type="button"
+						>
+							<Layers aria-hidden="true" class="size-4" />
+							{t("capture.saveOpenTabs")}
+						</button>
+					</div>
 				</Show>
 			}
 			title={t("common.capture")}
 		>
-			<div class="max-w-2xl px-4 pb-6 @min-[40rem]/page:px-6">
+			<div class="max-w-5xl page-gutter page-sections">
 				<form
 					aria-label={t("common.capture")}
-					class="surface space-y-4 p-4 @min-[40rem]/page:p-5"
+					class="surface panel-padding"
 					onSubmit={(event) => {
 						event.preventDefault();
 						save();
 					}}
 				>
-					<Field
-						error={urlError()}
-						for="capture-url"
-						label={t("common.address")}
-					>
-						<input
-							aria-describedby={urlError() ? "capture-url-error" : undefined}
-							aria-invalid={urlError() ? "true" : "false"}
-							autocomplete="off"
-							class="input w-full font-mono"
-							id="capture-url"
-							inputmode="url"
-							onInput={(event) => {
-								const { value } = event.currentTarget;
-								setUrlError(null);
-								setDraft((current) => ({ ...current, url: value }));
-								scheduleLookup(value);
-							}}
-							placeholder="example.org/page"
-							spellcheck="false"
-							type="text"
-							value={draft().url}
-						/>
-					</Field>
-					<Show keyed when={lookupUrl()}>
-						{(url) => <DuplicateNotice url={url} />}
-					</Show>
-					<div class="flex items-end gap-2">
-						<div class="min-w-0 flex-1">
-							<Field for="capture-title" label={t("common.title")}>
+					{/* What it is, where it goes, then what to remember about it. */}
+					<div class="capture-groups">
+						<div class="form-stack">
+							<Field
+								error={urlError()}
+								for="capture-url"
+								label={t("common.address")}
+							>
 								<input
+									aria-describedby={
+										urlError() ? "capture-url-error" : undefined
+									}
+									aria-invalid={urlError() ? "true" : "false"}
 									autocomplete="off"
-									class="input w-full"
-									id="capture-title"
+									class="input w-full font-mono"
+									id="capture-url"
+									inputmode="url"
 									onInput={(event) => {
 										const { value } = event.currentTarget;
-										setDraft((current) => ({ ...current, title: value }));
+										setUrlError(null);
+										setDraft((current) => ({ ...current, url: value }));
+										scheduleLookup(value);
 									}}
-									placeholder={t("capture.optional")}
+									placeholder="example.org/page"
+									spellcheck="false"
 									type="text"
-									value={draft().title}
+									value={draft().url}
+								/>
+							</Field>
+							<Show keyed when={lookupUrl()}>
+								{(url) => <DuplicateNotice url={url} />}
+							</Show>
+							<div class="flex items-end gap-2">
+								<div class="min-w-0 flex-1">
+									<Field for="capture-title" label={t("common.title")}>
+										<input
+											autocomplete="off"
+											class="input w-full"
+											id="capture-title"
+											onInput={(event) => {
+												const { value } = event.currentTarget;
+												setDraft((current) => ({ ...current, title: value }));
+											}}
+											placeholder={t("capture.optional")}
+											type="text"
+											value={draft().title}
+										/>
+									</Field>
+								</div>
+								<StarToggle
+									iconOnly
+									label={t("common.starred")}
+									onChange={(starred) =>
+										setDraft((current) => ({ ...current, starred }))
+									}
+									pressed={draft().starred}
+									size="md"
+								/>
+							</div>
+						</div>
+						<div class="capture-place form-stack">
+							{targetFields("capture")}
+							<Show when={treeQuery.error}>
+								{(error) => (
+									<Notice
+										actions={
+											<button
+												class="btn btn-sm"
+												onClick={() => void treeQuery.refetch()}
+												type="button"
+											>
+												{t("common.retry")}
+											</button>
+										}
+										title={t("capture.foldersLibraryCouldNotLoaded")}
+										tone={NoticeTone.Error}
+									>
+										{error().message}
+									</Notice>
+								)}
+							</Show>
+							<Field for="capture-tags" label={t("common.tags")}>
+								<TagInput
+									id="capture-tags"
+									onChange={(update) =>
+										setDraft((current) => ({
+											...current,
+											tags: update(current.tags),
+										}))
+									}
+									placeholder={t("capture.optional")}
+									tags={draft().tags}
 								/>
 							</Field>
 						</div>
-						<StarToggle
-							iconOnly
-							label={t("common.starred")}
-							onChange={(starred) =>
-								setDraft((current) => ({ ...current, starred }))
-							}
-							pressed={draft().starred}
-							size="md"
-						/>
-					</div>
-					{targetFields("capture")}
-					<Show when={treeQuery.error}>
-						{(error) => (
-							<Notice
-								actions={
-									<button
-										class="btn btn-sm"
-										onClick={() => void treeQuery.refetch()}
-										type="button"
-									>
-										{t("common.retry")}
-									</button>
+						<Field
+							error={notesError()}
+							for="capture-notes"
+							label={t("common.notes")}
+						>
+							<textarea
+								aria-describedby={
+									notesError() ? "capture-notes-error" : undefined
 								}
-								title={t("capture.foldersLibraryCouldNotLoaded")}
-								tone={NoticeTone.Error}
-							>
-								{error().message}
-							</Notice>
-						)}
-					</Show>
-					<Field for="capture-tags" label={t("common.tags")}>
-						<TagInput
-							id="capture-tags"
-							onChange={(update) =>
-								setDraft((current) => ({
-									...current,
-									tags: update(current.tags),
-								}))
-							}
-							placeholder={t("capture.optional")}
-							tags={draft().tags}
-						/>
-					</Field>
-					<Field
-						error={notesError()}
-						for="capture-notes"
-						label={t("common.notes")}
-					>
-						<textarea
-							aria-describedby={
-								notesError() ? "capture-notes-error" : undefined
-							}
-							aria-invalid={notesError() ? "true" : "false"}
-							class="textarea min-h-16 w-full"
-							id="capture-notes"
-							onInput={(event) => {
-								const { value } = event.currentTarget;
-								setNotesError(null);
-								setDraft((current) => ({ ...current, notes: value }));
-							}}
-							placeholder={t("capture.optional")}
-							rows={2}
-							value={draft().notes}
-						/>
-					</Field>
+								aria-invalid={notesError() ? "true" : "false"}
+								class="textarea min-h-16 w-full"
+								id="capture-notes"
+								onInput={(event) => {
+									const { value } = event.currentTarget;
+									setNotesError(null);
+									setDraft((current) => ({ ...current, notes: value }));
+								}}
+								placeholder={t("capture.optional")}
+								rows={2}
+								value={draft().notes}
+							/>
+						</Field>
+					</div>
 					<Show when={saveError()}>
 						{(message) => (
-							<Notice
-								title={t("capture.theBookmarkWasNotSaved")}
-								tone={NoticeTone.Error}
-							>
-								{message()}
-							</Notice>
+							<div class="mt-4">
+								<Notice
+									title={t("capture.theBookmarkWasNotSaved")}
+									tone={NoticeTone.Error}
+								>
+									{message()}
+								</Notice>
+							</div>
 						)}
 					</Show>
 					{/* Stays in reach where the form is taller than the window. */}
-					<div class="sticky bottom-0 -mx-4 -mb-4 rounded-b-box border-hairline border-t bg-surface px-4 py-3 @min-[40rem]/page:static @min-[40rem]/page:m-0 @min-[40rem]/page:border-0 @min-[40rem]/page:p-0">
+					<div class="sticky bottom-0 mt-5 -mx-(--panel-padding) -mb-(--panel-padding) rounded-b-box border-hairline border-t bg-surface px-(--panel-padding) py-3 @min-[40rem]/page:static @min-[40rem]/page:mx-0 @min-[40rem]/page:mb-0 @min-[40rem]/page:border-0 @min-[40rem]/page:p-0">
 						<button
 							class="btn btn-primary"
 							disabled={saveMutation.isPending || folder() === null}

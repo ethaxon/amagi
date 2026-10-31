@@ -89,7 +89,7 @@ export function RecoveryCodesPanel(props: {
 	};
 
 	return (
-		<div class="space-y-4">
+		<div class="form-stack">
 			<Notice title={t("vault.totpRecoveryTitle")} tone={NoticeTone.Warning}>
 				{t("vault.totpRecoverySubtitle")}
 			</Notice>
@@ -98,7 +98,7 @@ export function RecoveryCodesPanel(props: {
 					{(entry) => <li class="select-all text-center">{entry}</li>}
 				</For>
 			</ul>
-			<div class="flex flex-wrap items-center gap-2">
+			<div class="action-group">
 				<button
 					class="btn btn-tint btn-sm"
 					onClick={() => void copyAll()}
@@ -230,7 +230,7 @@ export function SetupTotp(props: {
 			<Match when={setup()}>
 				{(active) => (
 					<form
-						class="space-y-4"
+						class="form-stack"
 						onSubmit={(event) => void verifyAndEnable(event)}
 					>
 						<p class="muted text-[0.875rem]">{t("vault.totpScanQrHint")}</p>
@@ -293,7 +293,7 @@ export function SetupTotp(props: {
 				)}
 			</Match>
 			<Match when={props.requireStepUp}>
-				<div class="space-y-3">
+				<div class="control-stack">
 					<StepUpVerifier
 						busy={starting()}
 						canUsePasskey={props.canUsePasskey}
@@ -315,7 +315,7 @@ export function SetupTotp(props: {
 				</div>
 			</Match>
 			<Match when={true}>
-				<div class="space-y-3">
+				<div class="control-stack">
 					<Show
 						fallback={
 							<p class="muted" role="status">

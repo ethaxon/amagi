@@ -41,7 +41,7 @@ export function RecentPreviews(props: {
 	return (
 		<section
 			aria-label={t("sync.recentPreviews")}
-			class="surface mx-4 mb-6 p-4 @min-[40rem]/page:mx-6 @min-[40rem]/page:p-5"
+			class="surface panel-padding"
 		>
 			<h2 class="section-title">{t("sync.recentPreviews")}</h2>
 			<div class="mt-3">

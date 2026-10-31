@@ -57,6 +57,8 @@ export interface NavigationItem {
 	tabLabel?: SimpleMessageKey;
 	to: NavigationPath;
 	group: NavigationGroup;
+	/** Opens a new run of related places, such as collecting or syncing. */
+	startsRun?: boolean;
 	/** Defaults to a tab. */
 	compact?: CompactPlacement;
 	icon: NavigationIcon;
@@ -92,6 +94,7 @@ export const navigationItems: readonly NavigationItem[] = [
 		label: "common.sync",
 		to: "/sync",
 		group: NavigationGroup.Work,
+		startsRun: true,
 		icon: ArrowRightLeft,
 	},
 	{
@@ -112,6 +115,7 @@ export const navigationItems: readonly NavigationItem[] = [
 		label: "common.vault",
 		to: "/vault",
 		group: NavigationGroup.Work,
+		startsRun: true,
 		compact: CompactPlacement.More,
 		icon: LockKeyhole,
 	},

@@ -88,7 +88,7 @@ export function ClientSettingsRouteComponent() {
 
 	return (
 		<Page title={t("common.clientSettings")}>
-			<div class="max-w-4xl px-4 pb-12 @min-[40rem]/page:px-6">
+			<div class="max-w-5xl page-gutter section-stack page-sections">
 				<SettingsGroup
 					open
 					summary={summarizeBasic(
@@ -170,20 +170,20 @@ function SettingsGroup(props: {
 	children?: JSX.Element;
 }) {
 	return (
-		<details class="group mt-5" open={props.open}>
-			<summary class="row -mx-2 list-none gap-2.5 px-2 py-1.5">
+		<details class="group" open={props.open}>
+			<summary class="row list-none gap-2 py-1.5">
 				<ChevronRight
 					aria-hidden="true"
 					class="muted size-4 flex-none transition-transform duration-150 group-open:rotate-90"
 				/>
 				<span class="min-w-0 flex-1 @min-[40rem]/page:flex @min-[40rem]/page:items-baseline @min-[40rem]/page:gap-4">
-					<span class="section-title block">{props.title}</span>
+					<span class="block font-[650] text-[1.0625rem]">{props.title}</span>
 					<span class="muted block min-w-0 break-words text-[0.8125rem]">
 						{props.summary}
 					</span>
 				</span>
 			</summary>
-			<div class="setting-group pt-3 pb-4 @min-[40rem]/page:pl-[1.625rem]">
+			<div class="setting-group pt-3 @min-[40rem]/page:pl-6">
 				{props.children}
 			</div>
 		</details>

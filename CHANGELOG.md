@@ -9,6 +9,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Changed
 
+- Page layouts group controls by what they act on, use side-by-side columns on wide pages, and move secondary details under the title on narrow ones.
 - Instants, civil dates, and durations use Temporal. Browser and extension startup load a packaged Temporal polyfill only when the platform does not provide it.
 - Sign-in registers the current spoke on user-info as `spoke`. The browser stores that spoke's local id under `amagi.spoke.<clientApp>`.
 

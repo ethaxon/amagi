@@ -43,12 +43,9 @@ export default defineConfig({
 	}),
 	hooks: {
 		// WXT 0.20 still passes its presets to the Vite transform with imports disabled.
-		"config:resolved": ({ config }) => {
+		"config:resolved": async ({ config }) => {
 			config.imports.presets = [];
-		},
-		"build:before": async ({ config }) => {
-			// This file is also loaded for prepare and production builds. Chrome
-			// for Testing is only the browser that serves the extension in dev.
+			// Reopening the browser reloads config without running another build.
 			if (config.command !== "serve" || config.browser !== "chrome") return;
 			fs.mkdirSync(chromeProfileDir, { recursive: true });
 			const { chromium } = await import("playwright");

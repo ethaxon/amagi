@@ -109,7 +109,7 @@ impl<'a> Peer<'a> {
                     actor: None,
                     create_metadata: Default::default(),
                     expected_scope: None,
-                    representation_key: None,
+                    write_policy: None,
                     observation_scoped_ids: false,
                     local_snapshot_complete: true,
                     binding_id: binding.id.clone(),
@@ -312,6 +312,114 @@ fn nodes_parent_before_move<'a>(
 }
 
 #[tokio::test]
+async fn whole_tree_sync_protects_containers_and_routes_cloud_additions_before_ack() {
+    let (_postgres, _admin, database, sync, bookmarks) = rls_services().await;
+    let owner = Uuid::now_v7();
+    insert_user(&database, owner).await;
+    let mut peer = Peer::new(&sync, &bookmarks, owner, "All bookmarks").await;
+    peer.request.local_anchor_external_id = "0".into();
+    peer.request.local_anchor_title.clear();
+    let binding = peer.bind().await;
+    assert_eq!(binding.remote_subtree_root_id, peer.root.to_string());
+    let mut request = SyncPreviewRequest {
+        binding_id: binding.id,
+        local_anchor_external_id: "0".into(),
+        local_nodes: vec![
+            snapshot("1", "0", "Toolbar", None, 0),
+            snapshot("10", "1", "First", Some("https://first.example/"), 0),
+            snapshot("2", "0", "Other", None, 1),
+        ],
+        selection: Default::default(),
+        actor: None,
+        create_metadata: Default::default(),
+        expected_scope: None,
+        write_policy: None,
+        observation_scoped_ids: false,
+        local_snapshot_complete: true,
+        direction_override: None,
+        profile_id: None,
+    };
+    request
+        .selection
+        .fixed_node_ids
+        .extend(["1".into(), "2".into()]);
+    request.selection.locked_parent_ids.insert("0".into());
+    let initial = sync.preview(owner, &request).await.unwrap();
+    let applied = peer.apply(&initial).await;
+    assert!(applied.local_apply_ops.is_empty());
+    peer.ack(&applied, request.local_nodes.clone(), vec![])
+        .await;
+    peer.cloud(peer.root, "New", Some("https://new.example/"), "z")
+        .await;
+    let scan = sync
+        .preview_summary(
+            owner,
+            &request,
+            &amagi_sync::PreviewSummaryQuery {
+                prepare_if_ready: true,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(scan.open_conflicts, 1);
+    assert!(scan.plan_id.is_none());
+    let draft = sync.preview(owner, &request).await.unwrap();
+    let new = draft
+        .items
+        .iter()
+        .find(|i| i.merged_title == "New")
+        .unwrap();
+    assert_eq!(
+        new.conflict_kind,
+        Some(MergeConflictKind::PeerWriteRestricted)
+    );
+    let target = draft
+        .items
+        .iter()
+        .find(|i| i.client_external_id.as_deref() == Some("2"))
+        .unwrap();
+    let resolved = sync
+        .resolve_plan(
+            owner,
+            &draft.plan_id,
+            &SyncResolvePlanRequest {
+                item_resolutions: vec![MergeItemResolution {
+                    item_id: new.item_id.clone(),
+                    decision: MergeItemDecision::CustomEdit,
+                    custom_title: None,
+                    custom_url: None,
+                    custom_parent_item_id: Some(target.item_id.clone()),
+                }],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let applied = peer.apply(&resolved).await;
+    assert_eq!(applied.local_apply_ops.len(), 1);
+    assert_eq!(
+        applied.local_apply_ops[0]
+            .parent_client_external_id
+            .as_deref(),
+        Some("2")
+    );
+    let mappings = browser_apply(&mut request.local_nodes, &applied);
+    peer.ack(&applied, request.local_nodes.clone(), mappings)
+        .await;
+    let next = sync
+        .preview_summary(
+            owner,
+            &request,
+            &amagi_sync::PreviewSummaryQuery {
+                prepare_if_ready: true,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!((next.open_conflicts, next.planned_changes), (0, 0));
+}
+
+#[tokio::test]
 async fn missing_items_require_evidence_and_rebinding_starts_a_fresh_alignment() {
     let (_postgres, _admin, database, sync, bookmarks) = rls_services().await;
     let owner = Uuid::now_v7();
@@ -335,7 +443,7 @@ async fn missing_items_require_evidence_and_rebinding_starts_a_fresh_alignment()
         actor: None,
         create_metadata: Default::default(),
         expected_scope: None,
-        representation_key: None,
+        write_policy: None,
         observation_scoped_ids: false,
         local_snapshot_complete: false,
         local_nodes: vec![],
@@ -1244,7 +1352,7 @@ async fn projection_and_direction_guard_cloud_writes_and_preserve_hidden_nodes()
                 actor: None,
                 create_metadata: Default::default(),
                 expected_scope: None,
-                representation_key: None,
+                write_policy: None,
                 observation_scoped_ids: false,
                 local_snapshot_complete: true,
                 binding_id: binding.id.clone(),
@@ -1304,7 +1412,7 @@ async fn projection_and_direction_guard_cloud_writes_and_preserve_hidden_nodes()
                 actor: None,
                 create_metadata: Default::default(),
                 expected_scope: None,
-                representation_key: None,
+                write_policy: None,
                 observation_scoped_ids: false,
                 local_snapshot_complete: true,
                 binding_id: binding.id,

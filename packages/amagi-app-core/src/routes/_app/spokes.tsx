@@ -109,62 +109,62 @@ function SpokesRoute() {
 			}
 			title={t("common.spokes")}
 		>
-			<Switch>
-				<Match when={spokesQuery.error}>
-					{(error) => (
-						<div class="px-4 @min-[40rem]/page:px-6">
-							<Notice
-								actions={
-									<button
-										class="btn btn-sm"
-										onClick={() => void spokesQuery.refetch()}
-										type="button"
-									>
-										{t("common.retry")}
-									</button>
-								}
-								title={t("spokes.spokesCouldNotBeLoaded")}
-								tone={NoticeTone.Error}
-							>
-								{error().message}
-							</Notice>
-						</div>
-					)}
-				</Match>
-				<Match when={spokesQuery.isLoading}>
-					<p class="muted px-4 @min-[40rem]/page:px-6" role="status">
-						{t("spokes.loadingSpokes")}
-					</p>
-				</Match>
-				<Match when={spokes().length === 0}>
-					<EmptyState
-						icon={<MonitorSmartphone />}
-						title={t("spokes.noSpokesYet")}
-					>
-						{t("spokes.registrationHint")}
-					</EmptyState>
-				</Match>
-				<Match when={spokes().length > 0}>
-					<ul
-						aria-label={t("common.spokes")}
-						class="surface mx-4 divide-y divide-hairline @min-[40rem]/page:mx-6"
-					>
-						<For each={spokes()} keyed={(spoke) => spoke.id}>
-							{(spoke) => (
-								<SpokeEntry
-									spoke={spoke()}
-									duplicateName={spokes().some(
-										(other) =>
-											other.id !== spoke().id &&
-											other.spokeName === spoke().spokeName,
-									)}
-								/>
-							)}
-						</For>
-					</ul>
-				</Match>
-			</Switch>
-			<div class="mt-5">
+			<div class="page-columns page-gutter page-sections">
+				<Switch>
+					<Match when={spokesQuery.error}>
+						{(error) => (
+							<div>
+								<Notice
+									actions={
+										<button
+											class="btn btn-sm"
+											onClick={() => void spokesQuery.refetch()}
+											type="button"
+										>
+											{t("common.retry")}
+										</button>
+									}
+									title={t("spokes.spokesCouldNotBeLoaded")}
+									tone={NoticeTone.Error}
+								>
+									{error().message}
+								</Notice>
+							</div>
+						)}
+					</Match>
+					<Match when={spokesQuery.isLoading}>
+						<p class="muted" role="status">
+							{t("spokes.loadingSpokes")}
+						</p>
+					</Match>
+					<Match when={spokes().length === 0}>
+						<EmptyState
+							icon={<MonitorSmartphone />}
+							title={t("spokes.noSpokesYet")}
+						>
+							{t("spokes.registrationHint")}
+						</EmptyState>
+					</Match>
+					<Match when={spokes().length > 0}>
+						<ul
+							aria-label={t("common.spokes")}
+							class="surface divide-y divide-hairline"
+						>
+							<For each={spokes()} keyed={(spoke) => spoke.id}>
+								{(spoke) => (
+									<SpokeEntry
+										spoke={spoke()}
+										duplicateName={spokes().some(
+											(other) =>
+												other.id !== spoke().id &&
+												other.spokeName === spoke().spokeName,
+										)}
+									/>
+								)}
+							</For>
+						</ul>
+					</Match>
+				</Switch>
 				<RecentActivity
 					error={activityQuery.error?.message ?? null}
 					events={activity()}
@@ -190,7 +190,7 @@ function SpokeEntry(props: { spoke: SpokeDetailView; duplicateName: boolean }) {
 	const labels = createMemo(() => peerLabels(props.spoke.syncPeers));
 	const { t } = useI18n();
 	return (
-		<li class="p-4 @min-[40rem]/page:p-5">
+		<li class="panel-padding">
 			<div class="flex items-start gap-3">
 				<IconTile tone={IconTileTone.Seafoam}>
 					<MonitorSmartphone />
@@ -228,7 +228,7 @@ function SpokeEntry(props: { spoke: SpokeDetailView; duplicateName: boolean }) {
 					aria-label={t("spokes.boundPeers", {
 						spoke: props.spoke.spokeName,
 					})}
-					class="mt-5 space-y-6 @min-[40rem]/page:pl-11"
+					class="mt-4 form-stack @min-[40rem]/page:pl-11"
 				>
 					<For each={props.spoke.syncPeers} keyed={(peer) => peer.id}>
 						{(peer) => (
@@ -270,60 +270,67 @@ function SyncPeerEntry(props: { peer: SyncPeerDetailView; label: string }) {
 							value={props.peer.lastSeenAt}
 						/>
 					</p>
-					<dl class="mt-2.5 grid gap-x-5 gap-y-2.5 text-[0.8125rem] @min-[40rem]/page:grid-cols-[6rem_minmax(0,1fr)]">
-						<dt class="muted">{t("spokes.syncProfiles")}</dt>
-						<dd class="-mt-2 @min-[40rem]/page:mt-0">
-							<ul>
-								<For
-									each={props.peer.matchedProfiles}
-									fallback={<li>{t("spokes.noMatchingProfile")}</li>}
-									keyed={(profile) => profile.id}
+					{/* Three short answers side by side; narrow pages stack them. */}
+					<dl class="peer-facts">
+						<div>
+							<dt class="muted">{t("spokes.syncProfiles")}</dt>
+							<dd>
+								<ul>
+									<For
+										each={props.peer.matchedProfiles}
+										fallback={<li>{t("spokes.noMatchingProfile")}</li>}
+										keyed={(profile) => profile.id}
+									>
+										{(profile) => (
+											<li class="break-words">
+												<Link
+													class="text-link"
+													search={{ profileId: profile().id }}
+													to="/sync"
+												>
+													{profile().name}
+												</Link>
+												<Show when={profile().isSelectedDefault}>
+													<span class="muted"> {t("spokes.default")}</span>
+												</Show>
+												<Show when={!profile().enabled}>
+													<span class="muted"> {t("common.off")}</span>
+												</Show>
+											</li>
+										)}
+									</For>
+								</ul>
+							</dd>
+						</div>
+						<div>
+							<dt class="muted">{t("common.libraries")}</dt>
+							<dd>
+								<ul class="space-y-1">
+									<For
+										each={props.peer.cursors}
+										fallback={<li>{t("spokes.nothingSyncedYet")}</li>}
+										keyed={(cursor) => cursor.libraryId}
+									>
+										{(cursor) => <LibraryProgressEntry progress={cursor()} />}
+									</For>
+								</ul>
+							</dd>
+						</div>
+						<div>
+							<dt class="muted">{t("common.conflicts")}</dt>
+							<dd>
+								<Show
+									fallback={t("spokes.noneOpen")}
+									when={props.peer.openConflictCount > 0}
 								>
-									{(profile) => (
-										<li class="break-words">
-											<Link
-												class="text-link"
-												search={{ profileId: profile().id }}
-												to="/sync"
-											>
-												{profile().name}
-											</Link>
-											<Show when={profile().isSelectedDefault}>
-												<span class="muted"> {t("spokes.default")}</span>
-											</Show>
-											<Show when={!profile().enabled}>
-												<span class="muted"> {t("common.off")}</span>
-											</Show>
-										</li>
-									)}
-								</For>
-							</ul>
-						</dd>
-						<dt class="muted">{t("common.libraries")}</dt>
-						<dd class="-mt-2 @min-[40rem]/page:mt-0">
-							<ul class="space-y-1">
-								<For
-									each={props.peer.cursors}
-									fallback={<li>{t("spokes.nothingSyncedYet")}</li>}
-									keyed={(cursor) => cursor.libraryId}
-								>
-									{(cursor) => <LibraryProgressEntry progress={cursor()} />}
-								</For>
-							</ul>
-						</dd>
-						<dt class="muted">{t("common.conflicts")}</dt>
-						<dd class="-mt-2 @min-[40rem]/page:mt-0">
-							<Show
-								fallback={t("spokes.noneOpen")}
-								when={props.peer.openConflictCount > 0}
-							>
-								<Link class="text-link" to="/conflicts">
-									{t("common.countOpenConflict", {
-										count: props.peer.openConflictCount,
-									})}
-								</Link>
-							</Show>
-						</dd>
+									<Link class="text-link" to="/conflicts">
+										{t("common.countOpenConflict", {
+											count: props.peer.openConflictCount,
+										})}
+									</Link>
+								</Show>
+							</dd>
+						</div>
 					</dl>
 				</div>
 			</div>

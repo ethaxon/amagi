@@ -49,6 +49,7 @@ import { MergeToolbar } from "./merge-toolbar";
 const SEARCH_DEBOUNCE_MS = 150;
 
 interface RowControls {
+	folders: () => LocalMergePlanItem[];
 	busy: () => boolean;
 	isCurrent: (itemId: string) => boolean;
 	isExpanded: (item: LocalMergePlanItem) => boolean;
@@ -153,6 +154,16 @@ export function MergePreviewTree(props: {
 					props.plan.summary.autoResolvedCount > 0),
 	);
 	const controls: RowControls = {
+		folders: createMemo(() =>
+			props.plan.items.filter(
+				(candidate) =>
+					candidate.nodeType === "folder" &&
+					candidate.localState &&
+					!candidate.peerChildrenLocked &&
+					candidate.action !== "pull_delete" &&
+					candidate.action !== "push_delete",
+			),
+		),
 		busy: () => props.busy,
 		isCurrent: (itemId) => Boolean(currentSelection[itemId]),
 		isExpanded: (item) =>
@@ -200,7 +211,7 @@ export function MergePreviewTree(props: {
 
 	return (
 		<div
-			class="space-y-5"
+			class="form-stack"
 			ref={(element) => {
 				container = element;
 			}}
@@ -234,6 +245,13 @@ export function MergePreviewTree(props: {
 					</p>
 				)}
 			</For>
+			<Show when={props.plan.summary.excludedNodeCount}>
+				{(count) => (
+					<p class="muted text-sm">
+						{t("syncPlan.excludedCount", { count: count() })}
+					</p>
+				)}
+			</Show>
 			<Show when={conflicts().length > 0}>
 				<Tier
 					count={String(props.plan.summary.hardConflictCount)}
@@ -458,9 +476,9 @@ function ItemRow(props: {
 			item().allowedResolutions.includes(decision),
 		),
 	);
-	// A separator has neither a title nor an address to edit.
+	const needsFolder = () => item().conflictKind === "peer_write_restricted";
 	const canEdit = () =>
-		item().nodeType !== "separator" &&
+		(needsFolder() || item().nodeType !== "separator") &&
 		item().allowedResolutions.includes(MergeItemDecision.CustomEdit);
 	return (
 		<Show
@@ -542,7 +560,11 @@ function ItemRow(props: {
 									chosen={item().resolution === MergeItemDecision.CustomEdit}
 									icon={<Pencil aria-hidden="true" class="size-3.5" />}
 									itemTitle={item().mergedTitle}
-									label={t(mergeDecisionLabels[MergeItemDecision.CustomEdit])}
+									label={t(
+										needsFolder()
+											? "syncPlan.chooseDestination"
+											: mergeDecisionLabels[MergeItemDecision.CustomEdit],
+									)}
 									onChoose={() => setEditing((current) => !current)}
 									opened={editing()}
 								/>
@@ -568,12 +590,56 @@ function ItemRow(props: {
 					</Show>
 				</div>
 				<Show when={editing() && canEdit()}>
-					<CustomEditForm
-						busy={props.controls.busy()}
-						item={item()}
-						onClose={() => setEditing(false)}
-						onSubmit={(resolution) => props.controls.decide(resolution)}
-					/>
+					<Show
+						when={needsFolder()}
+						fallback={
+							<CustomEditForm
+								busy={props.controls.busy()}
+								item={item()}
+								onClose={() => setEditing(false)}
+								onSubmit={(resolution) => props.controls.decide(resolution)}
+							/>
+						}
+					>
+						<label class="block text-sm">
+							{t("syncPlan.chooseDestination")}
+							<select
+								class="select w-full"
+								disabled={props.controls.busy()}
+								onChange={async (event) => {
+									const customParentItemId = event.currentTarget.value;
+									event.currentTarget.value = "";
+									if (
+										customParentItemId &&
+										(await props.controls.decide({
+											itemId: item().itemId,
+											decision: MergeItemDecision.CustomEdit,
+											customParentItemId,
+										}))
+									)
+										setEditing(false);
+								}}
+							>
+								<option value="">{t("syncPlan.chooseDestination")}</option>
+								<For
+									each={props.controls
+										.folders()
+										.filter((folder) => folder.itemId !== item().itemId)}
+								>
+									{(folder) => (
+										<option value={folder.itemId}>
+											{[
+												folder.localState?.parentPath,
+												folder.localState?.title || t("syncPlan.untitled"),
+											]
+												.filter(Boolean)
+												.join(" / ")}
+										</option>
+									)}
+								</For>
+							</select>
+						</label>
+					</Show>
 				</Show>
 				<div id={detailId}>
 					<Show when={expanded()}>

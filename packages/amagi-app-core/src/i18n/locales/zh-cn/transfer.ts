@@ -16,8 +16,23 @@ export const zhCnTransfer = {
 	"transfer.previewMerge": "预览合并",
 	"transfer.applyMerge": "应用合并并生成文件",
 	"transfer.downloadMerged": "下载合并后的书签",
-	"transfer.target": "目标书签表示",
-	"transfer.lossless": "保留原值",
+	"transfer.inspectFolders": "从文件中指定书签栏",
+	"transfer.toolbarDetected": "文件已标记书签栏。",
+	"transfer.toolbarFolder": "用作书签栏的顶层文件夹",
+	"transfer.unspecifiedToolbar": "不指定书签栏",
+	"transfer.target": "目标兼容性",
+	"transfer.generic": "通用书签树",
+	"transfer.protectedNames": "本次预览中受保护的目录为 {names}",
+	"transfer.protectFolders": "保护文件中明确标记的特殊文件夹",
+	"transfer.lockRoot": "禁止在根目录新增条目",
+	"transfer.omitSeparators": "排除分隔符",
+	"transfer.projectUrls": "预览与验证时识别浏览器的网址转换",
+	"transfer.appendWarning":
+		"导入 HTML 时，浏览器可能将书签追加到其他文件夹，原有条目也可能保留。请检查导入结果后再验证。",
+	"transfer.outputReady":
+		"输出已就绪。下载文件后，仍需重新导出目标书签树才能验证写入结果。",
+	"transfer.nativeProtection":
+		"浏览器限制自动生效。内置文件夹受保护，受管理的书签只读。",
 	"transfer.duplicateTitle":
 		"Safari 可能合并同一目录下名为“{title}”的同名文件夹或同名书签。书签可能只保留最后一个地址，建议在导入前分别改名。",
 	"transfer.favoritesRedirect":
@@ -33,7 +48,7 @@ export const zhCnTransfer = {
 		"文件顶层必须恰好有一个文件夹，请检查文件或取消外层文件夹选项。",
 	"transfer.ambiguous":
 		"不同地址转换后无法区分。请为这些书签设置不同的标题并重新预览。",
-	"transfer.previewAgain": "目标已更改，请重新载入输入并生成预览。",
+	"transfer.previewAgain": "输入或目标已更改，请重新生成预览后再应用。",
 	"transfer.newObservation": "选择对端重新导出的文件",
 	"transfer.verify": "核对导出的树",
 	"transfer.mismatch":

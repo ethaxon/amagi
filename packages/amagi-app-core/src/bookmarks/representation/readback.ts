@@ -41,7 +41,11 @@ export function compareBookmarkReadback({
 		if (before.length !== after.length) return false;
 		for (const [index, node] of before.entries()) {
 			const actual = after[index];
-			if (node.nodeType !== actual.nodeType || node.title !== actual.title)
+			if (
+				node.nodeType !== actual.nodeType ||
+				node.title !== actual.title ||
+				(node.folderRole && node.folderRole !== actual.folderRole)
+			)
 				return false;
 			if (node.url !== actual.url) {
 				if (

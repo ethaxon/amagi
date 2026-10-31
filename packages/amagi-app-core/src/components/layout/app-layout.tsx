@@ -258,7 +258,11 @@ export function AppLayout(props: { children?: JSX.Element }) {
 					>
 						<ul>
 							<For each={leadItems()}>
-								{(item) => <li>{railLink(item)}</li>}
+								{(item) => (
+									<li data-starts-run={item.startsRun ? "" : undefined}>
+										{railLink(item)}
+									</li>
+								)}
 							</For>
 						</ul>
 						<ul class="mt-auto pt-4">
@@ -376,7 +380,13 @@ export function AppLayout(props: { children?: JSX.Element }) {
 					}}
 				>
 					<ul>
-						<For each={moreItems()}>{(item) => <li>{moreLink(item)}</li>}</For>
+						<For each={moreItems()}>
+							{(item) => (
+								<li data-starts-run={item.startsRun ? "" : undefined}>
+									{moreLink(item)}
+								</li>
+							)}
+						</For>
 					</ul>
 				</div>
 			</div>

@@ -243,7 +243,7 @@ export function AuthSourceManagementSection(props: {
 					})}
 				>
 					{(state) => (
-						<div class="flex flex-wrap gap-2">
+						<div class="action-group">
 							<button
 								class="btn btn-primary btn-sm"
 								disabled={

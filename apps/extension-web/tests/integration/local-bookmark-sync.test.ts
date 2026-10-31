@@ -45,7 +45,7 @@ describe("local bookmark sync across WXT messaging, storage and bookmarks", () =
 			browser,
 		);
 
-		await expect(client.listLocalAnchors()).resolves.toMatchObject([
+		await expect(client.listBookmarkAnchors()).resolves.toMatchObject([
 			{ id: "0", rootKind: "root", canWriteChildren: false },
 			{ id: "1", rootKind: "toolbar", canWriteChildren: true },
 		]);

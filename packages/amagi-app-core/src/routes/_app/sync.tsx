@@ -334,139 +334,147 @@ function SyncRoute() {
 	return (
 		<Page
 			actions={
-				<>
-					<ReloadButton
-						busy={profilesQuery.isFetching || previewsQuery.isFetching}
-						onReload={() => {
-							void profilesQuery.refetch();
-							void previewsQuery.refetch();
-						}}
-					/>
-					<button
-						aria-label={t("sync.newProfile")}
-						class="btn btn-sm"
-						onClick={() => setCreatingProfile(true)}
-						title={t("sync.newProfile")}
-						type="button"
-					>
-						<Plus aria-hidden="true" class="size-4" />
-						<span class="hidden @min-[40rem]/page:inline">
-							{t("sync.newProfile")}
-						</span>
-					</button>
-				</>
+				<ReloadButton
+					busy={profilesQuery.isFetching || previewsQuery.isFetching}
+					onReload={() => {
+						void profilesQuery.refetch();
+						void previewsQuery.refetch();
+					}}
+				/>
 			}
-			context={
-				<Show when={profiles().length > 0}>
-					<div class="w-full @min-[40rem]/page:hidden">
-						<label class="sr-only" for="sync-profile-switcher">
-							{t("sync.profile")}
-						</label>
-						<select
-							class="select select-sm w-full"
-							id="sync-profile-switcher"
-							onChange={(event) => selectProfile(event.currentTarget.value)}
-							value={selectedProfileId() ?? ""}
-						>
-							<For each={profiles()} keyed={(profile) => profile.id}>
-								{(profile) => (
-									<option value={profile().id}>{profile().name}</option>
-								)}
-							</For>
-						</select>
-					</div>
-				</Show>
-			}
-			hideTitleWhenNarrow={profiles().length > 0}
 			layout="fill"
 			title={t("common.sync")}
 		>
-			<div class="h-full overflow-y-auto overscroll-contain">
-				<Show when={localBookmarkSyncClient}>
-					{(syncClient) => (
-						<SyncPanel
-							busy={busy()}
-							client={syncClient()}
-							savedPreset={
-								savedSchedule.isSuccess ? savedSchedule.data?.preset : undefined
-							}
-							onSavePreset={
-								scheduledSyncClient
-									? async (preset) => {
-											const schedule = await scheduledSyncClient.readStatus();
-											const next = await scheduledSyncClient.updateSchedule({
-												enabled: schedule.enabled,
-												intervalMinutes: schedule.intervalMinutes,
-												preset,
-												autoApply: false,
-											});
-											queryClient.setQueryData(scheduledSyncKey(), next);
-										}
-									: undefined
-							}
-							onPlanUpdated={refreshPlanPreviews}
-							onRecorded={refreshSyncRecords}
-							queryKey={localBookmarkSyncKey()}
-						/>
-					)}
-				</Show>
-				<Show when={scheduledSyncClient}>
-					{(scanClient) => (
-						<ScheduledSyncControls
-							client={scanClient()}
-							status={savedSchedule.isSuccess ? savedSchedule.data : null}
-							error={savedSchedule.error}
-							queryKey={scheduledSyncKey()}
-						/>
-					)}
-				</Show>
-				<div class="mb-4">
-					<Switch>
-						<Match when={profilesQuery.error}>
-							{(error) => (
-								<div class="px-4 @min-[40rem]/page:px-6">
-									<Notice
-										actions={
-											<button
-												class="btn btn-sm"
-												onClick={() => void profilesQuery.refetch()}
-												type="button"
-											>
-												{t("common.retry")}
-											</button>
-										}
-										title={t("sync.syncProfilesCouldNotLoaded")}
-										tone={NoticeTone.Error}
-									>
-										{error().message}
-									</Notice>
-								</div>
+			<div class="section-stack page-sections h-full overflow-y-auto overscroll-contain">
+				{/* This browser's own sync: the link, and the schedule that repeats it. */}
+				<Show when={localBookmarkSyncClient || scheduledSyncClient}>
+					<div class="form-stack page-gutter">
+						<Show when={localBookmarkSyncClient}>
+							{(syncClient) => (
+								<SyncPanel
+									busy={busy()}
+									client={syncClient()}
+									savedPreset={
+										savedSchedule.isSuccess
+											? savedSchedule.data?.preset
+											: undefined
+									}
+									onSavePreset={
+										scheduledSyncClient
+											? async (preset) => {
+													const schedule =
+														await scheduledSyncClient.readStatus();
+													const next = await scheduledSyncClient.updateSchedule(
+														{
+															enabled: schedule.enabled,
+															intervalMinutes: schedule.intervalMinutes,
+															preset,
+															autoApply: false,
+														},
+													);
+													queryClient.setQueryData(scheduledSyncKey(), next);
+												}
+											: undefined
+									}
+									onPlanUpdated={refreshPlanPreviews}
+									onRecorded={refreshSyncRecords}
+									queryKey={localBookmarkSyncKey()}
+								/>
 							)}
-						</Match>
-						<Match when={profilesQuery.isLoading}>
-							<p class="muted px-4 @min-[40rem]/page:px-6" role="status">
-								{t("sync.loadingProfiles")}
-							</p>
-						</Match>
-						<Match when={profiles().length === 0}>
-							<EmptyState
-								actions={
+						</Show>
+						<Show when={scheduledSyncClient}>
+							{(scanClient) => (
+								<ScheduledSyncControls
+									client={scanClient()}
+									status={savedSchedule.isSuccess ? savedSchedule.data : null}
+									error={savedSchedule.error}
+									queryKey={scheduledSyncKey()}
+								/>
+							)}
+						</Show>
+					</div>
+				</Show>
+				<Switch>
+					<Match when={profilesQuery.error}>
+						{(error) => (
+							<div class="page-gutter">
+								<Notice
+									actions={
+										<button
+											class="btn btn-sm"
+											onClick={() => void profilesQuery.refetch()}
+											type="button"
+										>
+											{t("common.retry")}
+										</button>
+									}
+									title={t("sync.syncProfilesCouldNotLoaded")}
+									tone={NoticeTone.Error}
+								>
+									{error().message}
+								</Notice>
+							</div>
+						)}
+					</Match>
+					<Match when={profilesQuery.isLoading}>
+						<p class="muted page-gutter" role="status">
+							{t("sync.loadingProfiles")}
+						</p>
+					</Match>
+					<Match when={profiles().length === 0}>
+						<EmptyState
+							actions={
+								<button
+									class="btn btn-primary"
+									onClick={() => setCreatingProfile(true)}
+									type="button"
+								>
+									{t("sync.createAProfile")}
+								</button>
+							}
+							icon={<ArrowRightLeft />}
+							title={t("sync.noSyncProfilesYet")}
+						>
+							{t("sync.profileSaysWhichPartsLibraries")}
+						</EmptyState>
+					</Match>
+					<Match when={selectedProfile()}>
+						{(profile) => (
+							<div class="control-stack">
+								<div class="flex items-center gap-(--cluster-gap) page-gutter">
+									<h2 class="section-title flex-none">{t("sync.profiles")}</h2>
+									<div class="min-w-0 flex-1 @min-[40rem]/page:hidden">
+										<label class="sr-only" for="sync-profile-switcher">
+											{t("sync.profile")}
+										</label>
+										<select
+											class="select select-sm w-full"
+											id="sync-profile-switcher"
+											onChange={(event) =>
+												selectProfile(event.currentTarget.value)
+											}
+											value={selectedProfileId() ?? ""}
+										>
+											<For each={profiles()} keyed={(profile) => profile.id}>
+												{(profile) => (
+													<option value={profile().id}>{profile().name}</option>
+												)}
+											</For>
+										</select>
+									</div>
 									<button
-										class="btn btn-primary"
+										aria-label={t("sync.newProfile")}
+										class="btn btn-sm ml-auto"
 										onClick={() => setCreatingProfile(true)}
+										title={t("sync.newProfile")}
 										type="button"
 									>
-										{t("sync.createAProfile")}
+										<Plus aria-hidden="true" class="size-4" />
+										<span class="hidden @min-[40rem]/page:inline">
+											{t("sync.newProfile")}
+										</span>
 									</button>
-								}
-								icon={<ArrowRightLeft />}
-								title={t("sync.noSyncProfilesYet")}
-							>
-								{t("sync.profileSaysWhichPartsLibraries")}
-							</EmptyState>
-						</Match>
-						<Match when={selectedProfile()}>
-							{(profile) => (
+								</div>
 								<div class="flex">
 									<nav
 										aria-label={t("sync.profiles")}
@@ -519,7 +527,7 @@ function SyncRoute() {
 										</ul>
 									</nav>
 									<div class="@container/profile min-w-0 flex-1">
-										<div class="max-w-4xl space-y-4 px-4 @min-[40rem]/page:pr-6 @min-[40rem]/page:pl-1">
+										<div class="profile-grid page-gutter @min-[40rem]/page:pl-1">
 											<ProfileSection
 												description={describeMode(profile(), t)}
 												title={t("sync.profile")}
@@ -535,39 +543,6 @@ function SyncRoute() {
 														syncMutation.mutate({
 															kind: "update-profile",
 															profileId: profile().id,
-															input,
-														})
-													}
-													profile={profile()}
-												/>
-											</ProfileSection>
-											<ProfileSection
-												description={t("sync.checkedOrderLowestFirstLast")}
-												title={t("sync.rules")}
-											>
-												<ProfileRules
-													busy={busy()}
-													onAdd={(input) =>
-														succeeds(
-															syncMutation.mutate({
-																kind: "create-rule",
-																profileId: profile().id,
-																input,
-															}),
-														)
-													}
-													onDelete={(ruleId) =>
-														syncMutation.mutate({
-															kind: "delete-rule",
-															profileId: profile().id,
-															ruleId,
-														})
-													}
-													onSave={(ruleId, input) =>
-														syncMutation.mutate({
-															kind: "update-rule",
-															profileId: profile().id,
-															ruleId,
 															input,
 														})
 													}
@@ -600,6 +575,41 @@ function SyncRoute() {
 												/>
 											</ProfileSection>
 											<ProfileSection
+												description={t("sync.checkedOrderLowestFirstLast")}
+												title={t("sync.rules")}
+												wide
+											>
+												<ProfileRules
+													busy={busy()}
+													onAdd={(input) =>
+														succeeds(
+															syncMutation.mutate({
+																kind: "create-rule",
+																profileId: profile().id,
+																input,
+															}),
+														)
+													}
+													onDelete={(ruleId) =>
+														syncMutation.mutate({
+															kind: "delete-rule",
+															profileId: profile().id,
+															ruleId,
+														})
+													}
+													onSave={(ruleId, input) =>
+														syncMutation.mutate({
+															kind: "update-rule",
+															profileId: profile().id,
+															ruleId,
+															input,
+														})
+													}
+													profile={profile()}
+												/>
+											</ProfileSection>
+											<ProfileSection
+												wide
 												description={t("sync.showsWhereEveryItemLibrary")}
 												title={t("sync.simulateProjection")}
 											>
@@ -608,16 +618,18 @@ function SyncRoute() {
 										</div>
 									</div>
 								</div>
-							)}
-						</Match>
-					</Switch>
+							</div>
+						)}
+					</Match>
+				</Switch>
+				<div class="page-gutter">
+					<RecentPreviews
+						error={previewsQuery.error?.message ?? null}
+						loading={previewsQuery.isLoading}
+						onRetry={() => void previewsQuery.refetch()}
+						previews={previews()}
+					/>
 				</div>
-				<RecentPreviews
-					error={previewsQuery.error?.message ?? null}
-					loading={previewsQuery.isLoading}
-					onRetry={() => void previewsQuery.refetch()}
-					previews={previews()}
-				/>
 			</div>
 			<Dialog
 				onClose={() => setCreatingProfile(false)}
@@ -650,13 +662,18 @@ function isEnabledManual(profile: SyncProfileDetailView): boolean {
 function ProfileSection(props: {
 	title: string;
 	description?: string;
+	/** Takes the full row where the profile's sections share one. */
+	wide?: boolean;
 	children?: JSX.Element;
 }) {
 	return (
-		<section class="surface p-4 @min-[40rem]/page:p-5">
-			<h2 class="section-title">{props.title}</h2>
+		<section
+			class="surface panel-padding"
+			data-wide={props.wide ? "" : undefined}
+		>
+			<h3 class="section-title">{props.title}</h3>
 			<Show when={props.description}>
-				<p class="muted text-[0.8125rem]">{props.description}</p>
+				<p class="caption">{props.description}</p>
 			</Show>
 			<div class="mt-4">{props.children}</div>
 		</section>
@@ -683,7 +700,7 @@ function CreateProfileForm(props: {
 
 	return (
 		<form
-			class="space-y-4"
+			class="form-stack"
 			onSubmit={(event) => {
 				event.preventDefault();
 				const trimmed = name().trim();

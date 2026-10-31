@@ -1,7 +1,7 @@
 import type { Storage } from "@ethaxon/amagi-app-core/app/ports";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type { BookmarksApi } from "../../bookmarks/api";
+import type { WebExtensionBookmarksApi } from "../../bookmarks/webextension-api";
 import type { ExtensionStorageAreaApi } from "../../storage/api";
 import {
 	ExtensionStorageApi,
@@ -13,7 +13,7 @@ export type TestExtensionPageApi = ExtensionPageApiTrait &
 	ExtensionStorageApiTrait;
 
 export interface TestExtensionPageApiOverrides {
-	bookmarks?: BookmarksApi;
+	bookmarks?: WebExtensionBookmarksApi;
 	runtime?: Partial<ExtensionPageApiTrait["runtime"]>;
 	storage?: ExtensionStorageApiTrait["storage"];
 	tabs?: ExtensionPageApiTrait["tabs"];
@@ -21,7 +21,7 @@ export interface TestExtensionPageApiOverrides {
 	permissions?: ExtensionPageApiTrait["permissions"];
 }
 
-const emptyBookmarks: BookmarksApi = {
+const emptyBookmarks: WebExtensionBookmarksApi = {
 	getTree: async () => [],
 	create: async () => {
 		throw new Error("test browser bookmarks.create not mocked");

@@ -10,7 +10,7 @@ export function EmptyState(props: {
 	actions?: JSX.Element;
 }) {
 	return (
-		<div class="max-w-md px-4 py-8 @min-[40rem]/page:px-6 @min-[40rem]/page:py-12">
+		<div class="empty-state max-w-md page-gutter">
 			<Show when={props.icon}>
 				<div class="mb-4">
 					<IconTile size="lg">{props.icon}</IconTile>
@@ -18,10 +18,10 @@ export function EmptyState(props: {
 			</Show>
 			<p class="serif text-[1.375rem] leading-snug">{props.title}</p>
 			<Show when={props.children}>
-				<div class="muted mt-1.5">{props.children}</div>
+				<div class="muted mt-1">{props.children}</div>
 			</Show>
 			<Show when={props.actions}>
-				<div class="mt-5 flex flex-wrap gap-2">{props.actions}</div>
+				<div class="mt-4 action-group">{props.actions}</div>
 			</Show>
 		</div>
 	);

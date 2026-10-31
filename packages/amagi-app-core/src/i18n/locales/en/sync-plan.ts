@@ -1,4 +1,10 @@
 export const enSyncPlan = {
+	"syncPlan.excludedCount":
+		"{count} {count:entry|entries} excluded by sync filters",
+	"syncPlan.fixedRoot":
+		"Top-level browser folders are protected. Their contents can sync. Choose a destination for new top-level cloud items.",
+	"syncPlan.peerWriteRestricted": "The peer prevents this change",
+	"syncPlan.chooseDestination": "Choose destination folder",
 	"syncPlan.accept": "Accept",
 	"syncPlan.actionConflict": "Both sides changed",
 	"syncPlan.actionMatchOnly": "Linked, nothing to change",

@@ -5,6 +5,7 @@ export interface PageProps {
 	title: string;
 	/** Sits beside the title: the thing this page is currently scoped to. */
 	context?: JSX.Element;
+	/** Each child is one cluster; wrap buttons that belong together in `.cluster`. */
 	actions?: JSX.Element;
 	/** `fill` hands the remaining height to panes that scroll on their own. */
 	layout?: "fill" | "scroll";
@@ -40,7 +41,9 @@ export function Page(props: PageProps) {
 					{props.context}
 				</div>
 				<Show when={props.actions}>
-					<div class="flex flex-none items-center gap-1.5">{props.actions}</div>
+					<div class="flex flex-none items-center gap-(--cluster-gap)">
+						{props.actions}
+					</div>
 				</Show>
 			</header>
 			<div

@@ -63,6 +63,45 @@ docker build -f docker/build.Dockerfile --target dashboard-web -t ghcr.io/ethaxo
 
 For custom image tags, set `AMAGI_API_IMAGE` and `AMAGI_DASHBOARD_IMAGE` in the deployment directory’s `.env`.
 
+## Commit messages
+
+Write commit messages in English. The subject states the purpose of the whole commit. The body, when present, says what problem the change solves and why its parts belong together. List each concrete change when the commit contains more than one.
+
+```text
+<type>(<scope>): <purpose of the whole commit>
+
+<what problem this solves, and how>
+<why these changes belong in one commit>
+
+Changes:
+- <type>(<scope>): what changed and why
+- <type>(<scope>): what changed and why
+
+Close #123
+```
+
+- `type` is `feat`, `fix`, `refactor`, `perf`, `docs`, `test`, `build`, or `chore`.
+- `scope` names the primary area, such as `api-server`, `dashboard-web`, `extension-web`, `app-core`, `bookmarks`, `sync`, `auth`, `db`, or `docs`. Omit `(scope)` when no single area dominates. Each `Changes:` line uses its own scope.
+- The subject is one imperative line, names the outcome, and has no trailing period.
+- Separate the subject, body, `Changes:`, and footer with blank lines.
+- Omit the body when the subject is enough. Omit `Changes:` for a single change. Omit the footer when the commit references no issue or pull request.
+- The footer is a Git trailer such as `Close #123` or `Fixes #123`.
+
+```text
+feat(sync): register the signed-in client as a spoke
+
+Sign-in still described the client as an installation after the domain
+rename. The request field, the local id, and the docs move together so
+both hosts record the same spoke.
+
+Changes:
+- feat(api-server): accept spoke on user-info and record the authenticated spoke
+- refactor(app-core): persist the local spoke id under amagi.spoke.<clientApp>
+- docs: describe the user-info spoke payload
+
+Close #123
+```
+
 ## Editing documentation
 
 Edit the English README, contribution guide and changelog at the repository root. Their names under `docs/en/` are real relative symbolic links. Edit translations and numbered topic guides in their locale directories. When adding a page, update its counterpart, language links and overview index. Resolve links relative to the canonical source file.

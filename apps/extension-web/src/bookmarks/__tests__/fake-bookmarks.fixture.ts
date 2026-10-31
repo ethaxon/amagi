@@ -1,35 +1,40 @@
-import type { BookmarkAccess, BookmarksApi, BrowserBookmarkNode } from "../api";
+import type { LocalApplyOp } from "@ethaxon/amagi-app-core/sync";
+import type {
+	WebExtensionBookmarkNode,
+	WebExtensionBookmarksApi,
+	WebExtensionBookmarksApiProvider,
+} from "../webextension-api";
 
 /** A browser whose bookmarks behave like Chrome's, down to its index rules. */
-export class FakeBookmarks implements BookmarksApi {
+export class FakeBookmarks implements WebExtensionBookmarksApi {
 	public readonly calls: string[] = [];
 	public failOn: string | null = null;
-	private readonly root: BrowserBookmarkNode;
+	private readonly root: WebExtensionBookmarkNode;
 	private nextId = 900;
 
-	public constructor(children: BrowserBookmarkNode[]) {
-		this.root = { id: "0", title: "", children };
+	public constructor(children: WebExtensionBookmarkNode[], rootId = "0") {
+		this.root = { id: rootId, title: "", children };
 	}
 
-	public get browser(): BookmarkAccess {
+	public get browser(): WebExtensionBookmarksApiProvider {
 		return { bookmarks: this };
 	}
 
 	/** Titles below a folder, nested as `Folder[child,child]`. */
 	public outline(id: string): string {
-		const describe = (node: BrowserBookmarkNode): string =>
+		const describe = (node: WebExtensionBookmarkNode): string =>
 			node.children
 				? `${node.title}[${node.children.map(describe).join(",")}]`
 				: (node.title ?? "");
 		return (this.find(id).children ?? []).map(describe).join(",");
 	}
 
-	public async getTree(): Promise<BrowserBookmarkNode[]> {
+	public async getTree(): Promise<WebExtensionBookmarkNode[]> {
 		const copy = (
-			node: BrowserBookmarkNode,
+			node: WebExtensionBookmarkNode,
 			parentId?: string,
 			index = 0,
-		): BrowserBookmarkNode => ({
+		): WebExtensionBookmarkNode => ({
 			...node,
 			parentId,
 			index,
@@ -49,11 +54,11 @@ export class FakeBookmarks implements BookmarksApi {
 		index?: number;
 		title?: string;
 		url?: string;
-	}): Promise<BrowserBookmarkNode> {
+	}): Promise<WebExtensionBookmarkNode> {
 		this.record(`create ${details.title} in ${details.parentId}`);
 		const siblings = this.childrenOf(details.parentId);
 		const index = checkedIndex(details.index, siblings.length);
-		const node: BrowserBookmarkNode = {
+		const node: WebExtensionBookmarkNode = {
 			id: String(this.nextId++),
 			title: details.title,
 			...(details.url ? { url: details.url } : { children: [] }),
@@ -65,7 +70,7 @@ export class FakeBookmarks implements BookmarksApi {
 	public async update(
 		id: string,
 		changes: { title?: string; url?: string },
-	): Promise<BrowserBookmarkNode> {
+	): Promise<WebExtensionBookmarkNode> {
 		this.record(`update ${id}`);
 		const node = this.find(id);
 		if (node.children && changes.url !== undefined) {
@@ -77,7 +82,7 @@ export class FakeBookmarks implements BookmarksApi {
 	public async move(
 		id: string,
 		destination: { parentId?: string; index?: number },
-	): Promise<BrowserBookmarkNode> {
+	): Promise<WebExtensionBookmarkNode> {
 		this.record(`move ${id} to ${destination.parentId}`);
 		const node = this.find(id);
 		const from = this.parentOf(id);
@@ -114,8 +119,10 @@ export class FakeBookmarks implements BookmarksApi {
 		this.calls.push(call);
 	}
 
-	private find(id: string): BrowserBookmarkNode {
-		const search = (node: BrowserBookmarkNode): BrowserBookmarkNode | null => {
+	private find(id: string): WebExtensionBookmarkNode {
+		const search = (
+			node: WebExtensionBookmarkNode,
+		): WebExtensionBookmarkNode | null => {
 			if (node.id === id) {
 				return node;
 			}
@@ -134,7 +141,7 @@ export class FakeBookmarks implements BookmarksApi {
 		return found;
 	}
 
-	private childrenOf(id: string | undefined): BrowserBookmarkNode[] {
+	private childrenOf(id: string | undefined): WebExtensionBookmarkNode[] {
 		const { children } = this.find(id ?? "");
 		if (!children) {
 			throw new Error("Parameter 'parentId' does not specify a folder.");
@@ -142,10 +149,10 @@ export class FakeBookmarks implements BookmarksApi {
 		return children;
 	}
 
-	private parentOf(id: string): BrowserBookmarkNode[] {
+	private parentOf(id: string): WebExtensionBookmarkNode[] {
 		const search = (
-			node: BrowserBookmarkNode,
-		): BrowserBookmarkNode[] | null => {
+			node: WebExtensionBookmarkNode,
+		): WebExtensionBookmarkNode[] | null => {
 			if (node.children?.some((child) => child.id === id)) {
 				return node.children;
 			}
@@ -171,11 +178,32 @@ function checkedIndex(index: number | undefined, length: number): number {
 export function folder(
 	id: string,
 	title: string,
-	children: BrowserBookmarkNode[] = [],
-): BrowserBookmarkNode {
+	children: WebExtensionBookmarkNode[] = [],
+): WebExtensionBookmarkNode {
 	return { id, title, children };
 }
 
-export function bookmark(id: string, title = id): BrowserBookmarkNode {
+export function bookmark(id: string, title = id): WebExtensionBookmarkNode {
 	return { id, title, url: `https://${id}.example/` };
+}
+
+export function op(
+	overrides: Partial<LocalApplyOp> &
+		Pick<LocalApplyOp, "kind" | "serverNodeId">,
+): LocalApplyOp {
+	return {
+		opId: `op:${overrides.kind}:${overrides.serverNodeId}`,
+		phase: 1,
+		clientExternalId: null,
+		parentServerNodeId: null,
+		parentClientExternalId: null,
+		nodeType: "bookmark",
+		title: overrides.serverNodeId,
+		url:
+			overrides.nodeType === "folder"
+				? null
+				: `https://${overrides.serverNodeId}.example/`,
+		targetIndex: 0,
+		...overrides,
+	};
 }

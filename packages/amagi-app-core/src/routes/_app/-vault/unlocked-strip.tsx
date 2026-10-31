@@ -48,7 +48,7 @@ export function UnlockedStrip(props: {
 	return (
 		<section
 			aria-label={t("vault.unlockedVault")}
-			class="mx-4 mb-3 flex flex-none items-center gap-3 rounded-field bg-wash-seafoam px-3 py-2 @min-[40rem]/page:mx-6"
+			class="page-inset mb-3 flex flex-none items-center gap-3 rounded-field bg-wash-seafoam px-3 py-2"
 		>
 			<span class="flex-none text-secondary">
 				<ShieldCheck aria-hidden="true" class="size-[1.125rem]" />

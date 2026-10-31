@@ -6,7 +6,7 @@ import {
 } from "../../../api-client";
 import { useAppServices } from "../../../app";
 import { bookmarkCodecsForWeb, DocumentFormat } from "../../../bookmarks/codec";
-import { representationForBrowser } from "../../../bookmarks/representation";
+import { writeTargetForBrowser } from "../../../bookmarks/write-policy";
 import { Field } from "../../../components/ui/field";
 import { SegmentedControl } from "../../../components/ui/segmented-control";
 import { type SimpleMessageKey, useI18n } from "../../../i18n";
@@ -149,7 +149,7 @@ export function FileTransfer(props: FileTransferProps) {
 	}));
 
 	return (
-		<div class="space-y-4">
+		<div class="form-stack">
 			<Field label={t("sync.peer")} for="file-transfer-peer">
 				<select
 					id="file-transfer-peer"
@@ -192,7 +192,7 @@ export function FileTransfer(props: FileTransferProps) {
 						<details>
 							<summary>{t("transfer.editPeer")}</summary>
 							<form
-								class="space-y-3"
+								class="control-stack"
 								onSubmit={(event) => {
 									event.preventDefault();
 									const data = new FormData(event.currentTarget);
@@ -266,7 +266,7 @@ export function FileTransfer(props: FileTransferProps) {
 
 			<Show when={selectedPeerId() === "new"}>
 				<form
-					class="space-y-3"
+					class="control-stack"
 					onSubmit={(event) => {
 						event.preventDefault();
 						const data = new FormData(event.currentTarget);
@@ -351,49 +351,55 @@ export function FileTransfer(props: FileTransferProps) {
 							}))}
 							value={direction()}
 						/>
-						<Field
-							for="transfer-format"
-							label={t("libraries.format")}
-							hint={t(importFormats[selectedFormat()].hint)}
-						>
-							<select
-								id="transfer-format"
-								class="select"
-								value={selectedFormat()}
-								onChange={(event) => {
-									const value = importFormatOrder.find(
-										(f) => f === event.currentTarget.value,
-									);
-									if (value) setSelectedFormat(value);
-								}}
+						<div class="grid items-start gap-3 @min-[22rem]/dialog:grid-cols-2">
+							<Field
+								for="transfer-format"
+								label={t("libraries.format")}
+								hint={t(importFormats[selectedFormat()].hint)}
 							>
-								<For each={importFormatOrder}>
-									{(f) => (
-										<option value={f}>{t(importFormats[f].label)}</option>
-									)}
-								</For>
-							</select>
-						</Field>
-						<Field for="peer-output-format" label={t("transfer.outputFormat")}>
-							<select
-								id="peer-output-format"
-								class="select"
-								value={outputFormat()}
-								onChange={(e) => {
-									const next = Object.values(DocumentFormat).find(
-										(f) => f === e.currentTarget.value,
-									);
-									if (next) setOutputFormat(next);
-								}}
+								<select
+									id="transfer-format"
+									class="select w-full"
+									value={selectedFormat()}
+									onChange={(event) => {
+										const value = importFormatOrder.find(
+											(f) => f === event.currentTarget.value,
+										);
+										if (value) setSelectedFormat(value);
+									}}
+								>
+									<For each={importFormatOrder}>
+										{(f) => (
+											<option value={f}>{t(importFormats[f].label)}</option>
+										)}
+									</For>
+								</select>
+							</Field>
+							<Field
+								for="peer-output-format"
+								label={t("transfer.outputFormat")}
 							>
-								<For each={Object.values(DocumentFormat)}>
-									{(f) => (
-										<option value={f}>{t(importFormats[f].label)}</option>
-									)}
-								</For>
-							</select>
-						</Field>
+								<select
+									id="peer-output-format"
+									class="select w-full"
+									value={outputFormat()}
+									onChange={(e) => {
+										const next = Object.values(DocumentFormat).find(
+											(f) => f === e.currentTarget.value,
+										);
+										if (next) setOutputFormat(next);
+									}}
+								>
+									<For each={Object.values(DocumentFormat)}>
+										{(f) => (
+											<option value={f}>{t(importFormats[f].label)}</option>
+										)}
+									</For>
+								</select>
+							</Field>
+						</div>
 						<PeerTreeTransfer
+							inputFormat={selectedFormat()}
 							outputFormat={outputFormat()}
 							peerId={peer === "file" ? null : peer}
 							direction={direction()}
@@ -412,7 +418,7 @@ export function FileTransfer(props: FileTransferProps) {
 								if (!client) throw new Error("API client unavailable");
 								return client.decodeBookmarks({ format, content: text });
 							}}
-							suggestedTarget={representationForBrowser(
+							suggestedTarget={writeTargetForBrowser(
 								peers.data?.find((candidate) => candidate.id === peer)?.metadata
 									.declaredBrowser,
 							)}

@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+	type BookmarkTreeAccess,
+	type BookmarkTreeSnapshot,
 	createMemorySyncStorage,
-	type LocalBookmarkAdapter,
-	type LocalBookmarkSnapshot,
 	type RebuildMappingsRequest,
 	rebuildPeerMappings,
 	SyncDomainError,
@@ -13,7 +13,7 @@ import {
 	type SyncState,
 } from "../index";
 
-const tree: LocalBookmarkSnapshot = {
+const tree: BookmarkTreeSnapshot = {
 	rootId: "0",
 	nodes: [
 		{
@@ -113,22 +113,22 @@ function setup(
 		peer,
 		defaultProfile: profile,
 	}));
-	const applyLocalPlan = vi.fn(async () => ({ localCreatedMappings: [] }));
-	const adapter: LocalBookmarkAdapter = {
-		scopeSelection: (selection) => selection,
-		loadBookmarkTree: async () => structuredClone(tree),
-		loadSubtree: async () => [],
-		applyLocalPlan,
+	const applyOperations = vi.fn(async () => ({ localCreatedMappings: [] }));
+	const bookmarkTree: BookmarkTreeAccess = {
+		constrainSelection: (selection) => selection,
+		readTree: async () => structuredClone(tree),
+		readSubtree: async () => ({ nodes: [] }),
+		applyOperations,
 	};
 	const storage = createMemorySyncStorage(initialState);
 	return {
 		requests,
 		registerPeer,
-		applyLocalPlan,
+		applyOperations,
 		storage,
 		run: (dryRun?: boolean) =>
 			rebuildPeerMappings({
-				adapter,
+				bookmarkTree,
 				storage,
 				registration: {
 					capabilities: {},
@@ -264,7 +264,7 @@ describe("rebuildPeerMappings", () => {
 		const state = await harness.storage.loadState();
 		expect(Object.keys(state.pendingPlans)).toEqual(["interrupted"]);
 		expect(state.lastSyncStatus?.state).toBe("idle");
-		expect(harness.applyLocalPlan).not.toHaveBeenCalled();
+		expect(harness.applyOperations).not.toHaveBeenCalled();
 	});
 
 	it("registers a browser that lost its state first", async () => {

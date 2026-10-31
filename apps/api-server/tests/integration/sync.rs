@@ -268,12 +268,21 @@ async fn sync_routes_support_reconciliation_and_mapping_rebuild() {
         "index": 0
     }]);
     let mut observation = json!({
-        "representationKey": "example.target",
+        "writePolicy": {"target":"example.target","preferences":{"protect":true},"folderRoles":{}},
         "bindingId": binding["id"],
         "localAnchorExternalId": "bar",
         "localNodes": nodes,
         "localSnapshotComplete": true,
     });
+    let mut invalid_role = observation.clone();
+    invalid_role["writePolicy"]["folderRoles"] = json!({"local-1": "protected"});
+    call(
+        "POST",
+        "/api/v1/sync/preview",
+        invalid_role,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
     let inspection = call(
         "POST",
         "/api/v1/sync/preview/summary",
@@ -297,7 +306,7 @@ async fn sync_routes_support_reconciliation_and_mapping_rebuild() {
     let plan_path = format!("/api/v1/sync/plans/{plan_id}");
     let plan = call("GET", &plan_path, Value::Null, StatusCode::OK).await;
     assert_eq!(plan["status"], "ready");
-    assert_eq!(plan["representationKey"], "example.target");
+    assert_eq!(plan["writePolicy"]["target"], "example.target");
     assert_eq!(plan["summary"]["serverCreates"], 1);
     let resolved = call(
         "POST",
@@ -310,7 +319,7 @@ async fn sync_routes_support_reconciliation_and_mapping_rebuild() {
     )
     .await;
     assert_eq!(resolved["status"], "ready");
-    assert_eq!(resolved["representationKey"], plan["representationKey"]);
+    assert_eq!(resolved["writePolicy"], plan["writePolicy"]);
 
     let applied = call(
         "POST",

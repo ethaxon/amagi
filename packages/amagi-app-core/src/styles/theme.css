@@ -13,7 +13,7 @@
 @plugin "daisyui" {
 	themes: false;
 	exclude:
-		alert, aura, avatar, breadcrumbs, calendar, card, carousel, chat, collapse, countdown, diff, divider, dock, drawer, fab, fieldset, fileinput, filter, footer, hero, hover3d, hovergallery, indicator, kbd, label, link, list, loading, mask, megamenu, menu, mockup, navbar, otp, radialprogress, range, rating, skeleton, stack, stat, status, steps, swap, tab, table, textrotate, timeline, toast, tooltip, validator;
+		alert, aura, avatar, breadcrumbs, calendar, card, carousel, chat, collapse, countdown, diff, divider, dock, drawer, fab, fieldset, filter, footer, hero, hover3d, hovergallery, indicator, kbd, label, link, list, loading, mask, megamenu, menu, mockup, navbar, otp, radialprogress, range, rating, skeleton, stack, stat, status, steps, swap, tab, table, textrotate, timeline, toast, tooltip, validator;
 }
 
 @plugin "daisyui/theme" {

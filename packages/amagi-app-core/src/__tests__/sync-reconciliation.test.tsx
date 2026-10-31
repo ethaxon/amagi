@@ -17,7 +17,7 @@ import {
 	searchMergePlanRows,
 } from "../routes/_app/-sync/merge-plan-model";
 import type {
-	LocalBookmarkAnchor,
+	BookmarkAnchor,
 	LocalBookmarkSyncClient,
 	LocalMergePlan,
 	LocalMergePlanItem,
@@ -43,8 +43,8 @@ afterEach(() => {
 });
 
 function target(
-	overrides: Partial<LocalBookmarkAnchor> & { id: string },
-): LocalBookmarkAnchor {
+	overrides: Partial<BookmarkAnchor> & { id: string },
+): BookmarkAnchor {
 	return {
 		parentId: "0",
 		title: overrides.id,
@@ -52,6 +52,7 @@ function target(
 
 		canReadChildren: true,
 		canWriteChildren: true,
+		canWriteDescendants: true,
 		...overrides,
 	};
 }
@@ -64,6 +65,8 @@ const anchors = [
 		rootKind: "root",
 
 		canWriteChildren: false,
+		canWriteDescendants: true,
+		preferred: true,
 	}),
 	target({
 		id: "1",
@@ -159,7 +162,7 @@ function planOf(
 
 function syncClient(plan: LocalMergePlan = planOf([])) {
 	return {
-		listLocalAnchors: vi.fn<LocalBookmarkSyncClient["listLocalAnchors"]>(
+		listBookmarkAnchors: vi.fn<LocalBookmarkSyncClient["listBookmarkAnchors"]>(
 			async () => anchors,
 		),
 		listBindings: vi.fn<LocalBookmarkSyncClient["listBindings"]>(async () => [
@@ -235,7 +238,7 @@ describe("Peer binding bar", () => {
 	it("localizes empty folder names and paths without sending display text in a binding", async () => {
 		const client = syncClient();
 		client.listBindings.mockResolvedValue([]);
-		client.listLocalAnchors.mockResolvedValue([
+		client.listBookmarkAnchors.mockResolvedValue([
 			...anchors,
 			target({ id: "empty", parentId: "201", title: "" }),
 		]);
@@ -284,11 +287,33 @@ describe("Peer binding bar", () => {
 		expect(app.solidDiagnostics()).toEqual([]);
 	});
 
+	it("reads from the browser folder to the library, then to what this run leaves out", async () => {
+		const client = syncClient();
+		client.listBindings.mockResolvedValue([binding]);
+		const { panel } = await open(client);
+		const stops = [
+			await within(panel).findByLabelText("Browser folder"),
+			within(panel).getByRole("group", { name: "Direction" }),
+			within(panel).getByLabelText("Amagi library"),
+			within(panel).getByText("Leave folders out"),
+			await within(panel).findByRole("button", { name: "Preview merge" }),
+		];
+		for (const [index, stop] of stops.slice(1).entries()) {
+			expect(
+				stops[index].compareDocumentPosition(stop) &
+					Node.DOCUMENT_POSITION_FOLLOWING,
+			).toBeTruthy();
+		}
+	});
+
 	it("links a folder to a library folder before offering a preview", async () => {
 		const client = syncClient();
 		client.listBindings.mockResolvedValue([]);
 		const { panel } = await open(client);
 		expect(await within(panel).findByText("Not linked yet")).toBeTruthy();
+		fireEvent.change(await within(panel).findByLabelText("Browser folder"), {
+			target: { value: "1" },
+		});
 		expect(
 			within(panel).queryByRole("button", { name: "Preview merge" }),
 		).toBeNull();
@@ -332,24 +357,66 @@ describe("Peer binding bar", () => {
 		);
 	});
 
-	it("only lets the browser's root be pushed from", async () => {
-		const { panel } = await open(syncClient());
-		fireEvent.change(await within(panel).findByLabelText("Browser folder"), {
-			target: { value: "0" },
-		});
+	it("links the whole writable browser tree to a new library root in both directions", async () => {
+		const client = syncClient();
+		client.listBindings.mockResolvedValue([]);
+		const { panel } = await open(client);
+		await within(panel).findByText(/Top-level browser folders/);
+		fireEvent.click(await enabledButton(panel, "Link folder"));
 		await waitFor(() =>
-			expect(
-				within(panel).getByRole<HTMLButtonElement>("button", {
-					name: "Link folder",
-				}).disabled,
-			).toBe(true),
+			expect(client.upsertBinding).toHaveBeenCalledWith(
+				expect.objectContaining({
+					localAnchorExternalId: "0",
+					remoteSubtreeRootId: null,
+					direction: "bidirectional",
+				}),
+			),
 		);
-		fireEvent.click(
-			within(panel).getByRole("radio", { name: "Browser to cloud" }),
-		);
-		await enabledButton(panel, "Link folder");
+		await enabledButton(panel, "Preview merge");
 	});
-
+	it("routes a restricted top-level item into a writable peer folder", async () => {
+		const folder = item({
+			itemId: "folder",
+			nodeType: "folder",
+			mergedTitle: "Toolbar",
+			localState: { title: "Toolbar", url: null, parentPath: "" },
+		});
+		const client = syncClient(
+			planOf([
+				folder,
+				{ ...folder, itemId: "locked", peerChildrenLocked: true },
+				item({
+					itemId: "new",
+					mergedTitle: "New",
+					tier: "hard_conflict",
+					action: "conflict",
+					conflictKind: "peer_write_restricted",
+					allowedResolutions: ["custom_edit"],
+				}),
+			]),
+		);
+		const { preview } = await openPreview(client);
+		fireEvent.click(
+			await enabledButton(preview, "Choose destination folder: New"),
+		);
+		const field = await within(preview).findByRole<HTMLSelectElement>(
+			"combobox",
+			{ name: /Choose destination folder/ },
+		);
+		expect(Array.from(field.options, (o) => o.value)).toEqual(["", "folder"]);
+		fireEvent.change(field, { target: { value: "folder" } });
+		await waitFor(() =>
+			expect(client.resolve.mock.calls[0]?.[0].request.itemResolutions).toEqual(
+				[
+					{
+						itemId: "new",
+						decision: "custom_edit",
+						customParentItemId: "folder",
+					},
+				],
+			),
+		);
+	});
 	it("offers normal libraries only", async () => {
 		const { panel } = await open(syncClient(), {
 			client: {

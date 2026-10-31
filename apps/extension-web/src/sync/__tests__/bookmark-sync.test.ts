@@ -29,7 +29,7 @@ import {
 	FakeBookmarks,
 	folder,
 } from "../../bookmarks/__tests__/fake-bookmarks.fixture";
-import { createBookmarkAdapter } from "../../bookmarks/adapter";
+import { createBookmarkTreeAccessForWebExtension } from "../../bookmarks/tree-access";
 import { previewBookmarkUrls } from "../../bookmarks/url-projection";
 
 const binding: SyncPeerBindingView = {
@@ -203,7 +203,7 @@ function setup(
 	const sync = {
 		crypto: createCryptoServiceForStd(),
 		api,
-		adapter: createBookmarkAdapter({
+		bookmarkTree: createBookmarkTreeAccessForWebExtension({
 			storage: area,
 			browser: fake.browser,
 		}),
@@ -357,6 +357,31 @@ describe("scheduled merge policy", () => {
 			replaceDestination: false,
 		},
 	};
+	it("sends the same protected root to manual and automatic preview and waits on conflicts", async () => {
+		const { api, sync } = setup();
+		const whole = {
+			...preset,
+			binding: { ...binding, localAnchorExternalId: "0" },
+		};
+		api.previewSummary.mockResolvedValueOnce({
+			plannedChanges: 1,
+			openConflicts: 1,
+			planId: null,
+		});
+		await runScheduledSync({ sync, preset: whole, autoApply: true });
+		await previewLocalSyncPlan({ ...sync, ...whole });
+		const request = api.previewSyncPlan.mock.calls[0]?.[0];
+		expect(request?.selection).toMatchObject({
+			fixedNodeIds: ["1", "2"],
+			lockedParentIds: ["0"],
+			excludePaths: ["/work"],
+		});
+		expect(api.previewSummary).toHaveBeenCalledWith({
+			request,
+			prepareIfReady: true,
+		});
+		expect(api.applySyncPlan).not.toHaveBeenCalled();
+	});
 	it("only reports counts when automatic application is disabled", async () => {
 		const { api, sync, storage } = setup();
 		api.previewSummary.mockResolvedValueOnce({
@@ -476,7 +501,7 @@ describe("native bookmark URL round trips", () => {
 		expect(input.items[0]).not.toHaveProperty("projectedLocalUrl");
 	});
 
-	it("only decodes a serialized HTTP URL on the node the adapter wrote", async () => {
+	it("only decodes a serialized HTTP URL on the node the extension wrote", async () => {
 		vi.stubEnv("BROWSER", "firefox");
 		const original = "https://EXAMPLE.test:443";
 		const native = "https://example.test/";
@@ -541,7 +566,7 @@ describe("native bookmark URL round trips", () => {
 		expect(api.ackSyncPlan).not.toHaveBeenCalled();
 		fake.failOn = null;
 		await expect(apply()).rejects.toThrow("offline");
-		sync.adapter = createBookmarkAdapter({
+		sync.bookmarkTree = createBookmarkTreeAccessForWebExtension({
 			browser: fake.browser,
 			storage: area,
 		});
@@ -555,12 +580,12 @@ describe("native bookmark URL round trips", () => {
 			]);
 		}
 		const read = async (scope = binding) =>
-			(await sync.adapter.loadSubtree(scope))[1];
+			(await sync.bookmarkTree.readSubtree(scope)).nodes[1];
 		expect((await read({ ...binding, id: "other" })).url).toBe(native);
 		expect((await read({ ...binding, remoteSubtreeRootId: "other" })).url).toBe(
 			native,
 		);
-		const rebuilt = await sync.adapter.loadBookmarkTree({
+		const rebuilt = await sync.bookmarkTree.readTree({
 			bindings: [binding],
 		});
 		expect(
@@ -592,7 +617,7 @@ describe("native bookmark URL round trips", () => {
 				return node;
 			});
 		const apply = (url: string) =>
-			sync.adapter.applyLocalPlan({
+			sync.bookmarkTree.applyOperations({
 				binding,
 				ops: [
 					{
@@ -603,7 +628,8 @@ describe("native bookmark URL round trips", () => {
 					},
 				],
 			});
-		const read = async () => (await sync.adapter.loadSubtree(binding))[1].url;
+		const read = async () =>
+			(await sync.bookmarkTree.readSubtree(binding)).nodes[1].url;
 		await apply("about:other");
 		expect(await read()).toBe("chrome://example/?q=1");
 		await apply("about:example?q=1");

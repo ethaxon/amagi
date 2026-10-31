@@ -288,7 +288,7 @@ function SimulationResult(props: {
 	return (
 		<section
 			aria-label={t("sync.simulationResult")}
-			class="mt-4 space-y-4 border-hairline border-t pt-4"
+			class="mt-4 form-stack divided-section"
 		>
 			<div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
 				<h3 class="section-title break-words">{props.result.libraryName}</h3>

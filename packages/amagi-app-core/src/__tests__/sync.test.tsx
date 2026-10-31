@@ -94,7 +94,7 @@ function localBookmarkSync(
 			status: "idle",
 			message: "local bookmark sync is idle",
 		}),
-		listLocalAnchors: async () => [
+		listBookmarkAnchors: async () => [
 			{
 				id: "1",
 				parentId: null,
@@ -103,6 +103,7 @@ function localBookmarkSync(
 
 				canReadChildren: true,
 				canWriteChildren: true,
+				canWriteDescendants: true,
 			},
 		],
 		listBindings: async () => [binding],

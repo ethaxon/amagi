@@ -1,3 +1,4 @@
+import { constrainBookmarkWrites } from "../bookmarks/write-policy/constraints";
 import type { LocalSyncDependencies } from "./local-bookmark-sync";
 import type { SyncBindingRef, SyncDirection } from "./preset";
 import type {
@@ -62,20 +63,26 @@ async function previewLocalSubtree<Result>(
 ) {
 	return withSyncSession(options, async ({ session, peerId }) => {
 		const localAnchorExternalId = options.binding.localAnchorExternalId;
-		const localNodes = await options.adapter.loadSubtree(options.binding);
+		const observation = await options.bookmarkTree.readSubtree(options.binding);
+		const selection = options.bookmarkTree.constrainSelection(
+			options.selection,
+		);
 		const { result, pendingPlan } = await requestPreview(
 			buildSyncPreviewRequest({
 				binding: options.binding,
 				peerId,
 				profileId: options.binding.profileId ?? session.selectedProfile.id,
 				directionOverride: options.directionOverride ?? null,
-				selection: options.adapter.scopeSelection(options.selection),
-				localNodes,
+				selection: constrainBookmarkWrites({
+					selection,
+					constraints: observation.writeConstraints,
+				}),
+				localNodes: observation.nodes,
 			}),
 		);
 		if (pendingPlan) {
 			const localNodesDigest = await computeLocalNodesDigest({
-				nodes: localNodes,
+				...observation,
 				crypto: options.crypto,
 			});
 			await savePendingPlan(options.storage, options.binding.id, {

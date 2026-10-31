@@ -170,7 +170,7 @@ function SessionSourceRow(props: {
 					{props.session.error ? ` - ${props.session.error}` : ""}
 				</p>
 			</div>
-			<div class="flex flex-wrap items-center gap-2">
+			<div class="action-group">
 				<Show
 					fallback={
 						<button

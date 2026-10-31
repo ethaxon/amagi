@@ -28,13 +28,13 @@ import {
 } from "@ethaxon/amagi-app-core/sync";
 import type { BackgroundAuthSession } from "../auth/background-session";
 import { loadBackgroundConnection } from "../auth/connection";
-import { createBookmarkAdapter } from "../bookmarks/adapter";
-import type { BookmarkAccess } from "../bookmarks/api";
 import { bookmarkCapabilities } from "../bookmarks/capabilities";
+import { createBookmarkTreeAccessForWebExtension } from "../bookmarks/tree-access";
 import {
 	BookmarkUrlProjections,
 	previewBookmarkUrls,
 } from "../bookmarks/url-projection";
+import type { WebExtensionBookmarksApiProvider } from "../bookmarks/webextension-api";
 import { idleLocalSyncStatus } from "./local-status";
 import {
 	isLocalSyncMessage,
@@ -51,7 +51,7 @@ import { createSyncStorage } from "./storage";
 
 export function createSyncMessageHandler(options: {
 	loadInstallation: ClientInstallationLoader;
-	browser: BookmarkAccess & SyncSchedulerExtensionApi;
+	browser: WebExtensionBookmarksApiProvider & SyncSchedulerExtensionApi;
 	storage: StorageService;
 	auth: BackgroundAuthSession;
 	scheduler?: SyncScheduler;
@@ -84,7 +84,7 @@ export function createSyncMessageHandler(options: {
 				bearerToken: stripBearerPrefix(authorizationHeader),
 				oidcSource,
 			}),
-			adapter: createBookmarkAdapter({
+			bookmarkTree: createBookmarkTreeAccessForWebExtension({
 				browser: options.browser,
 				storage: storage.local,
 			}),

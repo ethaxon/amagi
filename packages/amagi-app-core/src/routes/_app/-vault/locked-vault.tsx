@@ -82,10 +82,7 @@ export function LockedVault(props: {
 	};
 
 	return (
-		<section
-			aria-label={t("vault.lockedVault")}
-			class="surface mx-4 mb-5 px-4 py-8 @min-[40rem]/page:mx-6 @min-[40rem]/page:px-8 @min-[40rem]/page:py-12"
-		>
+		<section aria-label={t("vault.lockedVault")} class="surface panel-padding">
 			<IconTile size="lg" tone={IconTileTone.Seafoam}>
 				<LockKeyhole />
 			</IconTile>
@@ -150,8 +147,8 @@ export function LockedVault(props: {
 					</div>
 				)}
 			</Show>
-			<div class="mt-5 space-y-5">
-				<div class="flex flex-wrap items-center gap-2">
+			<div class="mt-4 form-stack">
+				<div class="action-group">
 					<Show when={props.withoutAnyFactor && !props.checksElsewhere}>
 						<button
 							class="btn btn-primary"
@@ -223,7 +220,7 @@ export function LockedVault(props: {
 				</div>
 				<Show when={props.hasTotp}>
 					<form
-						class="max-w-sm space-y-3 border-t border-base-300 pt-4"
+						class="max-w-sm control-stack divided-section"
 						onSubmit={(event) => void unlockTotp(event)}
 					>
 						<Field
@@ -251,7 +248,7 @@ export function LockedVault(props: {
 								value={totpCode()}
 							/>
 						</Field>
-						<div class="flex flex-wrap items-center justify-between gap-2">
+						<div class="action-group justify-between">
 							<button
 								class="btn btn-ghost btn-xs px-0"
 								disabled={busyTotp()}

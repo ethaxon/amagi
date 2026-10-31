@@ -1,4 +1,7 @@
-import type { LocalBookmarkAdapter, LocalBookmarkSnapshot } from "./adapter";
+import type {
+	BookmarkTreeAccess,
+	BookmarkTreeSnapshot,
+} from "./bookmark-tree-access";
 import { SyncClientError, SyncDomainError, SyncErrorCode } from "./errors";
 import {
 	type AmagiSyncApi,
@@ -12,7 +15,7 @@ import { LocalSyncStatus } from "./storage";
 function mappingNodes({
 	rootId,
 	nodes,
-}: LocalBookmarkSnapshot): MappingRebuildNode[] {
+}: BookmarkTreeSnapshot): MappingRebuildNode[] {
 	// Snapshots are parent-first. Only folders can supply a path to a child.
 	const paths = new Map([[rootId, ""]]);
 	const seen = new Set([rootId]);
@@ -44,7 +47,7 @@ function mappingNodes({
 	});
 }
 export interface RebuildPeerMappingsOptions extends OpenSyncSessionOptions {
-	adapter: Pick<LocalBookmarkAdapter, "loadBookmarkTree">;
+	bookmarkTree: Pick<BookmarkTreeAccess, "readTree">;
 	api: Pick<
 		AmagiSyncApi,
 		"registerPeer" | "startSession" | "listSyncBindings" | "rebuildMappings"
@@ -93,9 +96,7 @@ export async function rebuildPeerMappings(
 		libraryId: selectedLibrary.id,
 		profileId: session.selectedProfile.id,
 		dryRun,
-		localNodes: mappingNodes(
-			await options.adapter.loadBookmarkTree({ bindings }),
-		),
+		localNodes: mappingNodes(await options.bookmarkTree.readTree({ bindings })),
 	});
 
 	if (!dryRun) {

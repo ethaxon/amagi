@@ -12,6 +12,7 @@
 		"./auth": "./src/auth/index.ts",
 		"./auth/client": "./src/auth/client.ts",
 		"./auth/record-store": "./src/auth/record-store.ts",
+		"./bookmarks/write-policy": "./src/bookmarks/write-policy/index.ts",
 		"./bookmarks/representation": "./src/bookmarks/representation/index.ts",
 		"./capture": "./src/capture/index.ts",
 		"./boot-screen": "./src/components/layout/boot-screen.tsx",

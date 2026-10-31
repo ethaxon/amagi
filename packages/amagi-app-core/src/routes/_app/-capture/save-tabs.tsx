@@ -17,7 +17,7 @@ import type {
 	AppCoreCapturedPage,
 	AppCoreTabCaptureClient,
 } from "../../../capture";
-import { Field } from "../../../components/ui/field";
+import { CheckboxField, Field } from "../../../components/ui/field";
 import { Notice, NoticeTone } from "../../../components/ui/notice";
 import { useI18n } from "../../../i18n";
 import { urlHost } from "../libraries/-tree-model";
@@ -113,7 +113,7 @@ export function SaveTabs(props: {
 			</Match>
 			<Match when={tabs().length > 0}>
 				<form
-					class="space-y-4"
+					class="form-stack"
 					onSubmit={(event) => {
 						event.preventDefault();
 						const { folderId } = props;
@@ -200,17 +200,11 @@ export function SaveTabs(props: {
 							value={folderTitle()}
 						/>
 					</Field>
-					<label class="flex w-fit items-center gap-2">
-						<input
-							checked={skipDuplicates()}
-							class="checkbox checkbox-sm"
-							onChange={(event) =>
-								setSkipDuplicates(event.currentTarget.checked)
-							}
-							type="checkbox"
-						/>
-						{t("capture.skipDuplicates")}
-					</label>
+					<CheckboxField
+						checked={skipDuplicates()}
+						label={t("capture.skipDuplicates")}
+						onChange={setSkipDuplicates}
+					/>
 					<Show when={chosen().length > BATCH_CREATE_NODES_LIMIT}>
 						<Notice tone={NoticeTone.Warning}>
 							{t("capture.upLimitTabsCanSaved", {

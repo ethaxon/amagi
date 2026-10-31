@@ -68,10 +68,10 @@ export function TotpSection(props: {
 	return (
 		<section
 			aria-label={t("vault.totpSectionTitle")}
-			class="surface mx-4 mb-6 p-4 @min-[40rem]/page:mx-6 @min-[40rem]/page:p-5"
+			class="surface panel-padding"
 		>
-			<div class="flex flex-wrap items-center justify-between gap-2">
-				<div class="flex items-center gap-2.5">
+			<div class="section-heading">
+				<div class="flex items-center gap-2">
 					<h2 class="section-title">{t("vault.totpSectionTitle")}</h2>
 					<Show when={props.status}>
 						{(current) => (
@@ -97,9 +97,7 @@ export function TotpSection(props: {
 					</button>
 				</Show>
 			</div>
-			<p class="muted mt-1 max-w-2xl text-[0.8125rem]">
-				{t("vault.totpSectionSubtitle")}
-			</p>
+			<p class="caption max-w-2xl">{t("vault.totpSectionSubtitle")}</p>
 			<div class="mt-3">
 				<Switch>
 					<Match when={props.error}>
@@ -130,12 +128,12 @@ export function TotpSection(props: {
 						{(_) => {
 							const current = () => props.status as AppCoreTotpStatusView;
 							return (
-								<div class="space-y-3">
+								<div class="control-stack">
 									<div class="flex flex-wrap items-center gap-3 py-1">
 										<IconTile tone={IconTileTone.Seafoam}>
 											<ShieldCheck />
 										</IconTile>
-										<div class="min-w-0 flex-1">
+										<div class="min-w-0 flex-1 basis-48">
 											<p class="font-medium">
 												{t("vault.totpRecoveryRemaining", {
 													remaining: current().recoveryCodesRemaining,
@@ -163,7 +161,7 @@ export function TotpSection(props: {
 													.join(t("common.listSeparator"))}
 											</p>
 										</div>
-										<div class="flex flex-wrap items-center gap-2">
+										<div class="action-group">
 											<button
 												class="btn btn-tint btn-sm"
 												onClick={() => {
@@ -218,7 +216,7 @@ export function TotpSection(props: {
 			>
 				<Show
 					fallback={
-						<div class="space-y-3">
+						<div class="control-stack">
 							<StepUpVerifier
 								busy={actionBusy()}
 								canUsePasskey={props.canUsePasskey}
@@ -262,7 +260,7 @@ export function TotpSection(props: {
 				open={disabling()}
 				title={t("vault.totpDisableTitle")}
 			>
-				<div class="space-y-4">
+				<div class="form-stack">
 					<p class="muted text-[0.875rem]">{t("vault.totpDisableBody")}</p>
 					<Show when={props.hasPasskeys}>
 						<Notice

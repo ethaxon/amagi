@@ -92,7 +92,7 @@ export function ProfileSettings(props: {
 	return (
 		<>
 			<form
-				class="space-y-4"
+				class="form-stack"
 				onSubmit={(event) => {
 					event.preventDefault();
 					const { id: _, name, interval, ...rest } = draft();
@@ -108,7 +108,7 @@ export function ProfileSettings(props: {
 					}
 				}}
 			>
-				<label class="flex items-center gap-2.5">
+				<label class="flex items-center gap-2">
 					<input
 						checked={draft().enabled}
 						class="toggle toggle-sm"
@@ -120,7 +120,7 @@ export function ProfileSettings(props: {
 					/>
 					{draft().enabled ? t("sync.enabled") : t("sync.disabled")}
 				</label>
-				<div class="grid gap-4 @min-[34rem]/profile:grid-cols-2">
+				<div class="grid gap-4 @min-[34rem]/profile:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
 					<Field for="sync-profile-name" label={t("sync.name")}>
 						<input
 							class="input w-full"
@@ -153,23 +153,38 @@ export function ProfileSettings(props: {
 						</select>
 					</Field>
 				</div>
-				<div>
+				<div class="grid gap-4 @min-[34rem]/profile:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+					<div>
+						<SegmentedControl
+							describedBy="sync-profile-mode-hint"
+							legend={t("sync.mode")}
+							name="sync-profile-mode"
+							onChange={(mode) => setDraft((current) => ({ ...current, mode }))}
+							options={modeOptions()}
+							showLegend
+							value={draft().mode}
+						/>
+						<p class="caption" id="sync-profile-mode-hint">
+							{props.lastEnabledManual
+								? t(LAST_MANUAL_PROFILE_MODE)
+								: scheduled()
+									? t("sync.profileScheduleHint")
+									: t("sync.nothingCheckedUntilPreview")}
+						</p>
+					</div>
 					<SegmentedControl
-						describedBy="sync-profile-mode-hint"
-						legend={t("sync.mode")}
-						name="sync-profile-mode"
-						onChange={(mode) => setDraft((current) => ({ ...current, mode }))}
-						options={modeOptions()}
+						legend={t("sync.defaultDirection")}
+						name="sync-profile-direction"
+						onChange={(defaultDirection) =>
+							setDraft((current) => ({ ...current, defaultDirection }))
+						}
+						options={directionOptions.map((option) => ({
+							...option,
+							label: t(option.label),
+						}))}
 						showLegend
-						value={draft().mode}
+						value={draft().defaultDirection}
 					/>
-					<p class="muted mt-1 text-[0.8125rem]" id="sync-profile-mode-hint">
-						{props.lastEnabledManual
-							? t(LAST_MANUAL_PROFILE_MODE)
-							: scheduled()
-								? t("sync.profileScheduleHint")
-								: t("sync.nothingCheckedUntilPreview")}
-					</p>
 				</div>
 				<Show when={scheduled()}>
 					<Field
@@ -195,21 +210,8 @@ export function ProfileSettings(props: {
 						/>
 					</Field>
 				</Show>
-				<SegmentedControl
-					legend={t("sync.defaultDirection")}
-					name="sync-profile-direction"
-					onChange={(defaultDirection) =>
-						setDraft((current) => ({ ...current, defaultDirection }))
-					}
-					options={directionOptions.map((option) => ({
-						...option,
-						label: t(option.label),
-					}))}
-					showLegend
-					value={draft().defaultDirection}
-				/>
 				<Show when={dirty()}>
-					<div class="flex gap-2">
+					<div class="action-group">
 						<button
 							class="btn btn-primary btn-sm"
 							disabled={props.busy || intervalInvalid()}
@@ -227,7 +229,7 @@ export function ProfileSettings(props: {
 					</div>
 				</Show>
 			</form>
-			<div class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-hairline border-t pt-4">
+			<div class="mt-4 action-group divided-section">
 				<button
 					aria-describedby={
 						props.lastEnabledManual ? "sync-profile-delete-hint" : undefined

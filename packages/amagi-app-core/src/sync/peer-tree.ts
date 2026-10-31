@@ -1,4 +1,5 @@
 import type { BookmarkMetadataPatch } from "../bookmarks/metadata";
+import type { BookmarkFolderRole } from "../bookmarks/write-policy";
 import type {
 	LocalNodeSnapshot,
 	LocalNodeType,
@@ -7,6 +8,7 @@ import type {
 
 export interface BookmarkTransferNode {
 	meta?: BookmarkMetadataPatch;
+	folderRole?: BookmarkFolderRole;
 	nodeType: LocalNodeType;
 	title: string;
 	url: string | null;
@@ -20,6 +22,7 @@ export function snapshotPeerTree(options: {
 	observationId: string;
 }) {
 	const result: LocalNodeSnapshot[] = [];
+	const folderRoles: Record<string, BookmarkFolderRole> = {};
 	const createMetadata: Record<
 		string,
 		NonNullable<BookmarkTransferNode["meta"]>
@@ -28,19 +31,22 @@ export function snapshotPeerTree(options: {
 		nodes: BookmarkTransferNode[],
 		parentClientExternalId: string,
 	) {
-		nodes.forEach(({ children, meta, ...node }, index) => {
+		nodes.forEach(({ children, meta, folderRole, ...node }, index) => {
 			const clientExternalId = `${options.observationId}/${result.length}`;
+			if (folderRole && node.nodeType === "folder")
+				folderRoles[clientExternalId] = folderRole;
 			if (meta) createMetadata[clientExternalId] = meta;
 			result.push({ ...node, clientExternalId, parentClientExternalId, index });
 			visit(children, clientExternalId);
 		});
 	}
 	visit(options.nodes, options.anchorId);
-	return { localNodes: result, createMetadata };
+	return { localNodes: result, createMetadata, folderRoles };
 }
 
 export function materializePeerTree(
 	output: PeerTreeOutput,
+	folderRoles: Record<string, BookmarkFolderRole> = {},
 ): BookmarkTransferNode[] {
 	const children = new Map<string, LocalNodeSnapshot[]>();
 	for (const node of output.nodes) {
@@ -53,6 +59,10 @@ export function materializePeerTree(
 			.sort((a, b) => a.index - b.index)
 			.map((node) => ({
 				nodeType: node.nodeType,
+				...(node.nodeType === "folder" &&
+				Object.hasOwn(folderRoles, node.clientExternalId)
+					? { folderRole: folderRoles[node.clientExternalId] }
+					: {}),
 				title: node.title,
 				url: node.url,
 				children: visit(node.clientExternalId),

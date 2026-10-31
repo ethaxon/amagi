@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BookmarkTransferNode } from "../../../sync/peer-tree";
-import {
-	BookmarkRepresentation,
-	representationForBrowser,
-	scopeBookmarkSelection,
-	supportsFileSeparators,
-} from "../index";
+import { BookmarkRepresentation } from "../index";
 import { compareBookmarkReadback } from "../readback";
 
 function bookmark(url: string, title = "Reference"): BookmarkTransferNode {
@@ -13,29 +8,6 @@ function bookmark(url: string, title = "Reference"): BookmarkTransferNode {
 }
 
 describe("file target representation", () => {
-	it("scopes unsupported shapes without modifying saved selections", () => {
-		const selection = {
-			excludePaths: ["Work"],
-			excludeTitles: [],
-			replaceDestination: true,
-		};
-		const target = representationForBrowser("Edge");
-		expect(
-			scopeBookmarkSelection({
-				selection,
-				supportsSeparators: supportsFileSeparators(target),
-			}),
-		).toEqual({ ...selection, excludeNodeTypes: ["separator"] });
-		expect(
-			scopeBookmarkSelection({
-				selection,
-				supportsSeparators: supportsFileSeparators(
-					representationForBrowser("Custom"),
-				),
-			}),
-		).toBe(selection);
-		expect(selection).not.toHaveProperty("excludeNodeTypes");
-	});
 	it("only accepts predicted transformations in the selected direction and preserves observed metadata", () => {
 		const expected = [bookmark("about:example?q=1")],
 			observed = [

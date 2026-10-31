@@ -200,18 +200,6 @@ impl SyncService {
         request: &SyncPreviewRequest,
     ) -> SyncResult<PreparedPreview> {
         let id = binding_id(&request.binding_id)?;
-        if request.representation_key.as_ref().is_some_and(|key| {
-            key.is_empty()
-                || key.len() > 64
-                || !key
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-        }) {
-            return Err(invalid(
-                "invalid_representation_key",
-                "representationKey must be a 1–64 character identifier",
-            ));
-        }
         if !request.local_snapshot_complete {
             return Err(invalid(
                 "local_snapshot_incomplete",
@@ -219,6 +207,31 @@ impl SyncService {
             ));
         }
         let local = local_snapshot(&request.local_anchor_external_id, &request.local_nodes)?;
+
+        if let Some(policy) = &request.write_policy {
+            let identifier = |key: &str| {
+                !key.is_empty()
+                    && key.len() <= 64
+                    && key
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+            };
+            if !identifier(&policy.target)
+                || policy.preferences.len() > 32
+                || !policy.preferences.keys().all(|k| identifier(k))
+                || !policy.folder_roles.iter().all(|(id, role)| {
+                    identifier(role)
+                        && local
+                            .get(id)
+                            .is_some_and(|node| node.node_type == NodeType::Folder)
+                })
+            {
+                return Err(invalid(
+                    "invalid_write_policy",
+                    "invalid write policy identifier or folder reference",
+                ));
+            }
+        }
 
         // Phase 1: load a consistent snapshot under RepeatableRead without taking row locks.
         let read_txn = self
@@ -330,7 +343,7 @@ impl SyncService {
         let remote_root = binding.remote_subtree_root_id.to_string();
         let library_id = library.id;
         let selection = request.selection.clone();
-        let representation_key = request.representation_key.clone();
+        let write_policy = request.write_policy.clone();
         let create_metadata = request.create_metadata.clone();
         let observation_scoped_ids = request.observation_scoped_ids;
         let computed_state = tokio::task::spawn_blocking(move || {
@@ -401,8 +414,14 @@ impl SyncService {
                 &anchors,
                 base_at.is_none() || observation_scoped_ids,
             );
+            // A structural container is not a removable wrapper around the binding.
+            let wrapper = wrapper.filter(|w| {
+                !selection.locked_parent_ids.contains(&local_anchor)
+                    && !selection.fixed_node_ids.contains(&w.wrapper_external_id)
+                    && !selection.fixed_node_ids.contains(&w.inner_external_id)
+            });
             let inputs = MergeInputs {
-                representation_key,
+                write_policy,
                 actor_spoke_id,
                 selection,
                 create_metadata,
@@ -1190,7 +1209,7 @@ fn plan_response_metadata(
     status: MergePlanStatus,
 ) -> SyncMergePlanResponse {
     SyncMergePlanResponse {
-        representation_key: inputs.representation_key.clone(),
+        write_policy: inputs.write_policy.clone(),
         plan_id: plan.id.to_string(),
         binding_id: plan.binding_id.to_string(),
         library_id: plan.library_id.to_string(),

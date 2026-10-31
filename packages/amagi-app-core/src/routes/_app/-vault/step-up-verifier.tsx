@@ -68,7 +68,7 @@ export function StepUpVerifier(props: {
 	};
 
 	return (
-		<div class="space-y-4">
+		<div class="form-stack">
 			<Show
 				fallback={
 					<Notice title={t("vault.stepUpTitle")} tone={NoticeTone.Warning}>
@@ -95,7 +95,10 @@ export function StepUpVerifier(props: {
 					</button>
 				</Show>
 				<Show when={props.canUseTotp}>
-					<form class="space-y-3" onSubmit={(event) => void verifyTotp(event)}>
+					<form
+						class="control-stack"
+						onSubmit={(event) => void verifyTotp(event)}
+					>
 						<Field
 							for="step-up-totp-input"
 							label={
@@ -120,7 +123,7 @@ export function StepUpVerifier(props: {
 								value={code()}
 							/>
 						</Field>
-						<div class="flex flex-wrap items-center justify-between gap-2">
+						<div class="action-group justify-between">
 							<button
 								class="btn btn-ghost btn-xs px-0"
 								disabled={isBusy()}

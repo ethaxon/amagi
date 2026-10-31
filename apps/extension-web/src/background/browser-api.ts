@@ -1,6 +1,6 @@
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
-import type { BookmarksApi } from "../bookmarks/api";
+import type { WebExtensionBookmarksApi } from "../bookmarks/webextension-api";
 import type { ContextMenuApi } from "../capture/context-menu";
 import type { ExtensionPagePath } from "../pages/paths";
 import {
@@ -22,7 +22,7 @@ export type BackgroundMessageListener = (
  * `tabs.query`, `windows.create`, and `permissions`.
  */
 export interface BackgroundExtensionApiTrait extends ExtensionStorageApiTrait {
-	bookmarks: BookmarksApi;
+	bookmarks: WebExtensionBookmarksApi;
 	storage: ExtensionStorageApiTrait["storage"] & {
 		onChanged: {
 			addListener(

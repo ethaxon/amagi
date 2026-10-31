@@ -1,7 +1,6 @@
 import type { LocalMergePlan } from "../../sync/local-bookmark-sync";
-import { SyncDirection, type SyncSelection } from "../../sync/preset";
+import { SyncDirection } from "../../sync/preset";
 import {
-	LocalNodeType,
 	MergeItemAction,
 	type SyncMergePlanResponse,
 } from "../../sync/protocol";
@@ -30,36 +29,6 @@ export function representationForBrowser(
 		default:
 			return BookmarkRepresentation.Lossless;
 	}
-}
-
-export function supportsFileSeparators(target: BookmarkRepresentation) {
-	return (
-		target === BookmarkRepresentation.Lossless ||
-		target === BookmarkRepresentation.Firefox
-	);
-}
-
-/** A native API can report its actual support independently of the file target. */
-export function scopeBookmarkSelection({
-	selection,
-	supportsSeparators,
-}: {
-	selection?: SyncSelection;
-	supportsSeparators: boolean;
-}): SyncSelection | undefined {
-	if (supportsSeparators) return selection;
-	return {
-		excludePaths: [],
-		excludeTitles: [],
-		replaceDestination: false,
-		...selection,
-		excludeNodeTypes: [
-			...new Set([
-				...(selection?.excludeNodeTypes ?? []),
-				LocalNodeType.Separator,
-			]),
-		],
-	};
 }
 
 export function projectedBookmarkUrl({

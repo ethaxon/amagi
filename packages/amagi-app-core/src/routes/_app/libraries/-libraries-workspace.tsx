@@ -4,6 +4,7 @@ import FolderOpen from "@lucide/solid/icons/folder-open";
 import PanelRight from "@lucide/solid/icons/panel-right";
 import Plus from "@lucide/solid/icons/plus";
 import Star from "@lucide/solid/icons/star";
+import Trash2 from "@lucide/solid/icons/trash";
 import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import type {
 	AppCoreBatchNodesAction,
@@ -202,89 +203,104 @@ export function LibrariesWorkspace(props: LibrariesWorkspaceProps) {
 							}
 							when={checkedNodes().length === 0}
 						>
-							<nav aria-label={t("common.folderPath")} class="min-w-0 flex-1">
-								<ol class="flex items-center overflow-hidden">
-									<For each={path()} keyed={(node) => node.id}>
-										{(node, index) => (
-											<li
-												class={[
-													"min-w-6 items-center",
-													// Narrow lists keep the current folder and a way back to its parent.
-													index() < path().length - 2
-														? "hidden @min-[30rem]/list:flex"
-														: "flex",
-													{
-														"min-w-0 flex-initial":
-															index() === path().length - 1,
-													},
-												]}
-											>
-												<Show when={index() > 0}>
-													<ChevronRight
-														aria-hidden="true"
-														class="mx-0.5 hidden size-3.5 flex-none opacity-50 @min-[30rem]/list:block"
-													/>
-												</Show>
-												<Show
-													fallback={
-														<h2
-															aria-current="page"
-															class="truncate font-semibold"
-														>
-															{displayTitle(node(), t)}
-														</h2>
-													}
-													when={index() < path().length - 1}
+							<div class="cluster">
+								{" "}
+								<nav aria-label={t("common.folderPath")} class="min-w-0">
+									<ol class="flex items-center overflow-hidden">
+										<For each={path()} keyed={(node) => node.id}>
+											{(node, index) => (
+												<li
+													class={[
+														"min-w-6 items-center",
+														// Narrow lists keep the current folder and a way back to its parent.
+														index() < path().length - 2
+															? "hidden @min-[30rem]/list:flex"
+															: "flex",
+														{
+															"min-w-0 flex-initial":
+																index() === path().length - 1,
+														},
+													]}
 												>
-													<button
-														class="muted truncate rounded-field px-1 py-1 hover:text-ink hover:underline"
-														onClick={() => props.onOpenFolder(node().id)}
-														type="button"
-													>
-														<ChevronLeft
+													<Show when={index() > 0}>
+														<ChevronRight
 															aria-hidden="true"
-															class="size-4 @min-[30rem]/list:hidden"
+															class="mx-0.5 hidden size-3.5 flex-none opacity-50 @min-[30rem]/list:block"
 														/>
-														<span class="sr-only @min-[30rem]/list:not-sr-only">
-															{displayTitle(node(), t)}
-														</span>
-													</button>
-												</Show>
-											</li>
-										)}
-									</For>
-								</ol>
-							</nav>
-							<Show when={deletedCount() > 0}>
-								<label class="flex flex-none items-center gap-1.5 text-[0.8125rem]">
-									<input
-										checked={props.showDeleted}
-										class="checkbox checkbox-xs"
-										onChange={(event) =>
-											props.onShowDeletedChange(event.currentTarget.checked)
-										}
-										type="checkbox"
-									/>
-									{t("libraries.countDeleted", { count: deletedCount() })}
-								</label>
-							</Show>
-							<StarToggle
-								iconOnly
-								label={t("libraries.starredOnly")}
-								onChange={(starredOnly) =>
-									props.onStarredOnlyChange(starredOnly)
-								}
-								pressed={props.starredOnly}
-							/>
-							<button
-								aria-label={t("common.folderDetails")}
-								class="btn btn-ghost btn-square btn-sm"
-								onClick={() => props.onSelectNode(props.folderId)}
-								title={t("common.folderDetails")}
-								type="button"
-							>
-								<PanelRight aria-hidden="true" class="size-4" />
-							</button>
+													</Show>
+													<Show
+														fallback={
+															<h2
+																aria-current="page"
+																class="truncate font-semibold"
+															>
+																{displayTitle(node(), t)}
+															</h2>
+														}
+														when={index() < path().length - 1}
+													>
+														<button
+															class="muted truncate rounded-field px-1 py-1 hover:text-ink hover:underline"
+															onClick={() => props.onOpenFolder(node().id)}
+															type="button"
+														>
+															<ChevronLeft
+																aria-hidden="true"
+																class="size-4 @min-[30rem]/list:hidden"
+															/>
+															<span class="sr-only @min-[30rem]/list:not-sr-only">
+																{displayTitle(node(), t)}
+															</span>
+														</button>
+													</Show>
+												</li>
+											)}
+										</For>
+									</ol>
+								</nav>
+								<button
+									aria-label={t("common.folderDetails")}
+									class="btn btn-ghost btn-square btn-sm"
+									onClick={() => props.onSelectNode(props.folderId)}
+									title={t("common.folderDetails")}
+									type="button"
+								>
+									<PanelRight aria-hidden="true" class="size-4" />
+								</button>
+							</div>{" "}
+							<div class="cluster ml-auto flex-none gap-2 pr-1 pl-2">
+								<Show when={deletedCount() > 0}>
+									<label class="flex flex-none items-center gap-1.5 text-[0.8125rem]">
+										<input
+											checked={props.showDeleted}
+											class="checkbox checkbox-xs"
+											onChange={(event) =>
+												props.onShowDeletedChange(event.currentTarget.checked)
+											}
+											type="checkbox"
+										/>
+										{/* Narrow lists leave the width to the folder's name. */}
+										<span
+											aria-hidden="true"
+											class="flex items-center gap-1 tabular-nums @min-[30rem]/list:hidden"
+										>
+											<Trash2 class="muted size-3.5" />
+											{deletedCount()}
+										</span>
+										<span class="sr-only @min-[30rem]/list:not-sr-only">
+											{t("libraries.countDeleted", { count: deletedCount() })}
+										</span>
+									</label>
+								</Show>
+								<StarToggle
+									iconOnly
+									label={t("libraries.starredOnly")}
+									onChange={(starredOnly) =>
+										props.onStarredOnlyChange(starredOnly)
+									}
+									pressed={props.starredOnly}
+								/>
+							</div>
 							<button
 								class="btn btn-tint btn-sm"
 								onClick={() => setComposing("bookmark")}

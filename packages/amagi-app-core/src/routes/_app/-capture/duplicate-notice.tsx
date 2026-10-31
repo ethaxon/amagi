@@ -97,7 +97,7 @@ export function DuplicateNotice(props: { url: string }) {
 						</For>
 					</ul>
 					<Show when={matches().length > VISIBLE_MATCHES}>
-						<p class="muted mt-1 text-[0.8125rem]">
+						<p class="caption">
 							{t("capture.andCountMore", {
 								count: matches().length - VISIBLE_MATCHES,
 							})}

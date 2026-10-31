@@ -217,30 +217,64 @@ function LibrariesRoute() {
 			actions={
 				<>
 					<Show when={selectedLibraryId()}>
-						<button
-							aria-label={t("libraries.duplicates")}
-							class="btn btn-ghost btn-sm"
-							onClick={() => setReviewingDuplicates(true)}
-							title={t("libraries.findBookmarksSavedMoreThan")}
-							type="button"
+						<div class="cluster">
+							<button
+								aria-label={t("libraries.duplicates")}
+								class="btn btn-ghost btn-sm"
+								onClick={() => setReviewingDuplicates(true)}
+								title={t("libraries.findBookmarksSavedMoreThan")}
+								type="button"
+							>
+								<Files aria-hidden="true" class="size-4" />
+								<span class="hidden @min-[52rem]/page:inline">
+									{t("libraries.duplicates")}
+								</span>
+							</button>
+							<button
+								aria-label={t("libraries.importExport")}
+								class="btn btn-ghost btn-sm"
+								onClick={() => setTransferring(true)}
+								title={t("libraries.importOrExportBookmarks")}
+								type="button"
+							>
+								<ArrowDownUp aria-hidden="true" class="size-4" />
+								<span class="hidden @min-[40rem]/page:inline">
+									{t("libraries.importExport")}
+								</span>
+							</button>
+						</div>
+					</Show>
+					<ReloadButton
+						busy={librariesQuery.isFetching}
+						onReload={() =>
+							// Tree and search keys extend this one.
+							void queryClient.invalidateQueries({ queryKey: librariesKey() })
+						}
+					/>
+				</>
+			}
+			context={
+				<div class="cluster flex-1">
+					<Show when={libraries().length > 0}>
+						<label class="sr-only" for="library-switcher">
+							{t("common.library")}
+						</label>
+						<select
+							class="select select-sm w-full max-w-72"
+							id="library-switcher"
+							onChange={(event) =>
+								void navigate({
+									search: { libraryId: event.currentTarget.value },
+								})
+							}
+							value={selectedLibraryId() ?? ""}
 						>
-							<Files aria-hidden="true" class="size-4" />
-							<span class="hidden @min-[52rem]/page:inline">
-								{t("libraries.duplicates")}
-							</span>
-						</button>
-						<button
-							aria-label={t("libraries.importExport")}
-							class="btn btn-ghost btn-sm"
-							onClick={() => setTransferring(true)}
-							title={t("libraries.importOrExportBookmarks")}
-							type="button"
-						>
-							<ArrowDownUp aria-hidden="true" class="size-4" />
-							<span class="hidden @min-[40rem]/page:inline">
-								{t("libraries.importExport")}
-							</span>
-						</button>
+							<For each={libraries()} keyed={(library) => library.id}>
+								{(library) => (
+									<option value={library().id}>{library().name}</option>
+								)}
+							</For>
+						</select>
 					</Show>
 					<Show when={selectedLibraryId()}>
 						<button
@@ -262,37 +296,7 @@ function LibrariesRoute() {
 					>
 						<BookPlus aria-hidden="true" class="size-4" />
 					</button>
-					<ReloadButton
-						busy={librariesQuery.isFetching}
-						onReload={() =>
-							// Tree and search keys extend this one.
-							void queryClient.invalidateQueries({ queryKey: librariesKey() })
-						}
-					/>
-				</>
-			}
-			context={
-				<Show when={libraries().length > 0}>
-					<label class="sr-only" for="library-switcher">
-						{t("common.library")}
-					</label>
-					<select
-						class="select select-sm w-full max-w-72"
-						id="library-switcher"
-						onChange={(event) =>
-							void navigate({
-								search: { libraryId: event.currentTarget.value },
-							})
-						}
-						value={selectedLibraryId() ?? ""}
-					>
-						<For each={libraries()} keyed={(library) => library.id}>
-							{(library) => (
-								<option value={library().id}>{library().name}</option>
-							)}
-						</For>
-					</select>
-				</Show>
+				</div>
 			}
 			hideTitleWhenNarrow={libraries().length > 0}
 			layout="fill"

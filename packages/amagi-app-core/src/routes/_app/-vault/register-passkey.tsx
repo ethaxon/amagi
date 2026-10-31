@@ -125,7 +125,7 @@ export function RegisterPasskey(props: {
 		<Show
 			fallback={
 				<form
-					class="space-y-4"
+					class="form-stack"
 					onSubmit={(event) => {
 						event.preventDefault();
 						void register();

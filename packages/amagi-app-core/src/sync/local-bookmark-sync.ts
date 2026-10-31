@@ -1,6 +1,7 @@
 import type { CryptoService } from "../crypto";
-import type { LocalBookmarkAdapter, LocalBookmarkAnchor } from "./adapter";
 import type { SyncBindingInput } from "./binding";
+import type { BookmarkAnchor } from "./bookmark-anchor";
+import type { BookmarkTreeAccess } from "./bookmark-tree-access";
 import type { RebuildMappingsResult } from "./mapping-rebuild";
 import type { ApplyAndAckSyncPlanResult } from "./plan-execution";
 import type { SyncBindingRef, SyncDirection, SyncSelection } from "./preset";
@@ -17,9 +18,9 @@ import type { OpenSyncSessionOptions } from "./session";
 export interface LocalSyncDependencies extends OpenSyncSessionOptions {
 	crypto: Pick<CryptoService, "sha256">;
 	api: Omit<AmagiSyncApi, "rebuildMappings">;
-	adapter: Pick<
-		LocalBookmarkAdapter,
-		"scopeSelection" | "loadSubtree" | "applyLocalPlan"
+	bookmarkTree: Pick<
+		BookmarkTreeAccess,
+		"constrainSelection" | "readSubtree" | "applyOperations"
 	>;
 }
 
@@ -30,7 +31,7 @@ export interface LocalSyncStatusView {
 	message: string;
 }
 
-/** Display hints supplied by the local adapter never become part of the wire plan. */
+/** Display hints supplied by the host never become part of the wire plan. */
 export interface LocalMergePlanItem extends MergePlanItemView {
 	projectedLocalUrl?: string;
 }
@@ -43,7 +44,7 @@ export interface LocalBookmarkSyncClient {
 	bindLocalPeer?(peerId: string): Promise<string>;
 	readStatus?(): Promise<LocalSyncStatusView>;
 	/** The local folders that can be linked, parents first. */
-	listLocalAnchors(): Promise<LocalBookmarkAnchor[]>;
+	listBookmarkAnchors(): Promise<BookmarkAnchor[]>;
 	listBindings(options?: {
 		libraryId?: string | null;
 	}): Promise<SyncPeerBindingView[]>;

@@ -1,6 +1,6 @@
 import { isEqual } from "es-toolkit/predicate";
 import type { CryptoService } from "../crypto";
-import type { LocalBookmarkAdapter } from "./adapter";
+import type { BookmarkTreeAccess } from "./bookmark-tree-access";
 import { LocalApplyError, SyncDomainError, SyncErrorCode } from "./errors";
 import type { SyncBindingRef } from "./preset";
 import type { AmagiSyncApi } from "./protocol";
@@ -29,13 +29,13 @@ export interface ApplyAndAckSyncPlanResult {
 export async function applyAndAckSyncPlan(options: {
 	crypto: Pick<CryptoService, "sha256">;
 	api: Pick<AmagiSyncApi, "applySyncPlan" | "ackSyncPlan">;
-	adapter: Pick<LocalBookmarkAdapter, "loadSubtree" | "applyLocalPlan">;
+	bookmarkTree: Pick<BookmarkTreeAccess, "readSubtree" | "applyOperations">;
 	storage: SyncStorage;
 	planId: string;
 	binding: SyncBindingRef;
 	now?: () => Temporal.Instant;
 }): Promise<ApplyAndAckSyncPlanResult> {
-	const { adapter, api, binding, planId, storage } = options;
+	const { bookmarkTree, api, binding, planId, storage } = options;
 	let state = await storage.loadState();
 	const stored = state.pendingPlans[binding.id];
 	if (!stored || stored.planId !== planId) {
@@ -47,13 +47,13 @@ export async function applyAndAckSyncPlan(options: {
 		});
 	}
 	if (!stored.serverApplied) {
-		const currentNodes = await adapter.loadSubtree({
+		const currentNodes = await bookmarkTree.readSubtree({
 			...binding,
 			localAnchorExternalId: stored.localAnchorExternalId,
 		});
 		const matches =
 			(await computeLocalNodesDigest({
-				nodes: currentNodes,
+				...currentNodes,
 				crypto: options.crypto,
 			})) === stored.localNodesDigest;
 		if (!matches) {
@@ -94,7 +94,7 @@ export async function applyAndAckSyncPlan(options: {
 	const targetBinding = { ...binding, localAnchorExternalId };
 	let createdMappings: PendingPlanState["createdMappings"];
 	try {
-		const local = await adapter.applyLocalPlan({
+		const local = await bookmarkTree.applyOperations({
 			binding: targetBinding,
 			ops: applied.localApplyOps,
 			knownMappings: [
@@ -115,7 +115,8 @@ export async function applyAndAckSyncPlan(options: {
 	}
 	await recordCreatedMappings(createdMappings);
 
-	const finalLocalNodes = await adapter.loadSubtree(targetBinding);
+	const { nodes: finalLocalNodes } =
+		await bookmarkTree.readSubtree(targetBinding);
 	const ack = await api.ackSyncPlan({
 		planId,
 		request: {

@@ -115,15 +115,15 @@ export function RecentActivity(props: {
 	return (
 		<section
 			aria-label={t("spokes.recentActivity")}
-			class="surface mx-4 mb-6 p-4 @min-[40rem]/page:mx-6 @min-[40rem]/page:p-5"
+			class="surface panel-padding"
 		>
-			<div class="flex flex-wrap items-center justify-between gap-2">
+			<div class="section-heading">
 				<h2 class="section-title">{t("spokes.recentActivity")}</h2>
 				<label class="sr-only" for="activity-type">
 					{t("spokes.showActivity")}
 				</label>
 				<select
-					class="select select-sm w-full @min-[30rem]/page:w-60"
+					class="select select-sm w-full @min-[30rem]/page:w-52 @min-[64rem]/page:w-full"
 					id="activity-type"
 					onChange={(event) => {
 						const value = event.currentTarget.value;
@@ -143,7 +143,7 @@ export function RecentActivity(props: {
 			</div>
 			<div
 				aria-busy={props.updating ? "true" : "false"}
-				class={["mt-3", { "opacity-60": props.updating }]}
+				class={["mt-4", { "opacity-60": props.updating }]}
 			>
 				<Switch>
 					<Match when={props.error}>

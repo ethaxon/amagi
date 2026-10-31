@@ -33,6 +33,7 @@ wire_enum!(MergeConflictKind {
     ObservedAbsence => "observed_absence", DeleteVsUpdate => "delete_vs_update", DeleteVsMove => "delete_vs_move",
     DeleteParentVsAddChild => "delete_parent_vs_add_child", MoveCycle => "move_cycle",
     ProjectionViolation => "projection_violation",
+    PeerWriteRestricted => "peer_write_restricted",
 });
 wire_enum!(MergeItemDecision {
     AcceptMatch => "accept_match", SplitMatch => "split_match", KeepLocal => "keep_local",
@@ -141,6 +142,10 @@ pub struct DeleteSyncBindingResponse {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct TreeSelection {
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub fixed_node_ids: std::collections::BTreeSet<String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub locked_parent_ids: std::collections::BTreeSet<String>,
     pub exclude_node_types: Vec<NodeType>,
     pub exclude_paths: Vec<String>,
     pub exclude_titles: Vec<String>,
@@ -161,11 +166,19 @@ pub struct PreviewScope {
     pub remote_subtree_root_id: uuid::Uuid,
 }
 
+/// Client-owned output settings. Only TreeSelection governs the merge.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerWritePolicy {
+    pub target: String,
+    pub preferences: std::collections::BTreeMap<String, bool>,
+    pub folder_roles: std::collections::BTreeMap<String, String>,
+}
+
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncPreviewRequest {
-    /// Opaque adapter identifier, echoed when resuming a plan.
-    pub representation_key: Option<String>,
+    pub write_policy: Option<PeerWritePolicy>,
     pub expected_scope: Option<PreviewScope>,
     /// Input ids distinguish nodes only within this observation.
     #[serde(default)]
@@ -213,7 +226,7 @@ pub struct PreviewSummaryQuery {
 #[serde(rename_all = "camelCase")]
 pub struct SyncMergePlanResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub representation_key: Option<String>,
+    pub write_policy: Option<PeerWritePolicy>,
     pub plan_id: String,
     pub binding_id: String,
     pub library_id: String,
@@ -232,6 +245,8 @@ pub struct SyncMergePlanResponse {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MergePlanSummary {
+    #[serde(default)]
+    pub excluded_node_count: usize,
     pub auto_resolved_count: usize,
     pub suggested_count: usize,
     pub hard_conflict_count: usize,
@@ -261,6 +276,8 @@ pub struct WrapperRootSuggestion {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MergePlanItem {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub peer_children_locked: bool,
     pub item_id: String,
     pub tier: MergeItemTier,
     pub action: MergeItemAction,

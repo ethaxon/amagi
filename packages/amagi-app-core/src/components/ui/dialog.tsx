@@ -53,7 +53,7 @@ export function Dialog(props: DialogProps) {
 			<Show when={props.open}>
 				<div
 					class={[
-						"modal-box @container/dialog p-6",
+						"modal-box @container/dialog p-(--panel-padding)",
 						props.wide ? "max-w-2xl" : "max-w-md",
 					]}
 				>
@@ -74,7 +74,7 @@ export function Dialog(props: DialogProps) {
 							<X aria-hidden="true" class="size-4" />
 						</button>
 					</div>
-					<div class="mt-3">{props.children}</div>
+					<div class="mt-4">{props.children}</div>
 				</div>
 			</Show>
 			<form class="modal-backdrop" method="dialog">
@@ -112,7 +112,7 @@ export function ConfirmDialog(props: {
 			title={props.title}
 		>
 			<div class="muted">{props.children}</div>
-			<div class="mt-6 grid gap-2 @min-[22rem]/dialog:flex @min-[22rem]/dialog:justify-end">
+			<div class="mt-4 dialog-actions">
 				<button
 					autofocus
 					class="btn"

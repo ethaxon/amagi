@@ -17,6 +17,7 @@ test("imports a Raindrop CSV through preview and apply, then exports HTML", asyn
 	await dialog
 		.getByRole("combobox", { name: "Format", exact: true })
 		.selectOption({ label: "Raindrop CSV" });
+	await expect(dialog.getByLabel("Target compatibility")).toHaveCount(0);
 	await expect(dialog.getByText(/Raindrop\.io’s CSV export/u)).toBeVisible();
 	const csv = [
 		"id,title,note,excerpt,url,folder,tags,created,cover,highlights,favorite",
@@ -109,10 +110,9 @@ test("resumes the selected target independently of the peer template and the fil
 		mimeType: "text/html",
 		buffer: Buffer.from(html),
 	});
-	await expect(dialog.getByLabel("Target representation")).toHaveValue(
-		"safari",
-	);
-	await dialog.getByLabel("Target representation").selectOption("chromium");
+	await expect(dialog.getByLabel("Target compatibility")).toHaveValue("safari");
+	await dialog.getByLabel("Target compatibility").selectOption("chrome");
+	await dialog.getByLabel("Exclude separators from sync").uncheck();
 	const entry = '<DT><A HREF="about:example">Reference</A>';
 	await dialog
 		.getByLabel("Choose the peer’s current bookmark file")
@@ -147,10 +147,14 @@ test("resumes the selected target independently of the peer template and the fil
 		.getByRole("group", { name: "Direction" })
 		.getByText("Two-way sync")
 		.click();
-	await expect(dialog.getByLabel("Target representation")).toBeDisabled();
-	await expect(dialog.getByLabel("Target representation")).toHaveValue(
-		"chromium",
-	);
+	await expect(dialog.getByLabel("Target compatibility")).toBeDisabled();
+	await expect(dialog.getByLabel("Target compatibility")).toHaveValue("chrome");
+	await expect(
+		dialog.getByLabel("Exclude separators from sync"),
+	).not.toBeChecked();
+	await expect(
+		dialog.getByLabel("Exclude separators from sync"),
+	).toBeDisabled();
 	const verify = dialog.getByRole("button", { name: "Verify exported tree" });
 	const observation = dialog.getByLabel("Select a new export from the peer");
 	await observation.setInputFiles(upload(`<DL>${entry}${entry}</DL>`));
@@ -186,6 +190,59 @@ test("resumes the selected target independently of the peer template and the fil
 	).toBeEnabled();
 });
 
+test("protects only marked folders and invalidates a preview when preferences change", async ({
+	page,
+}) => {
+	await signIn(page, dashboardBaseUrl);
+	await createLibrary(page, `Toolbar ${run}`);
+	const dialog = await openTransferDialog(page);
+	await dialog
+		.getByRole("group", { name: "Direction" })
+		.getByText("Two-way sync")
+		.click();
+	await dialog.getByLabel("Target compatibility").selectOption("chrome");
+	const paste = dialog.getByLabel("Or paste the document");
+	await paste.fill(
+		"<DL><DT><H3>Same</H3></DT><DL></DL><DT><H3>Same</H3></DT><DL></DL></DL>",
+	);
+	await dialog
+		.getByRole("button", { name: "Choose a toolbar folder from the file" })
+		.click();
+	const toolbar = dialog.getByLabel(
+		"Top-level folder to use as the bookmarks toolbar",
+	);
+	await toolbar.selectOption({ label: "2 · Same" });
+	await expect(toolbar).toHaveValue("1");
+	await paste.fill("<DL></DL>");
+	await expect(toolbar).toHaveCount(0);
+	await dialog
+		.getByLabel("Or paste the document")
+		.fill(
+			'<DL><DT><H3 PERSONAL_TOOLBAR_FOLDER="true">Toolbar</H3></DT><DL></DL><DT><H3>Other</H3></DT><DL></DL></DL>',
+		);
+	await dialog.getByRole("button", { name: "Merge preview" }).click();
+	await expect(
+		dialog.getByText(/Folders protected in this preview/),
+	).toHaveText("Folders protected in this preview — Toolbar");
+	const protect = dialog.getByLabel(
+		"Protect folders marked as special in the file",
+	);
+	await protect.uncheck();
+	await expect(dialog.getByRole("button", { name: "Apply merge" })).toHaveCount(
+		0,
+	);
+	await expect(dialog.getByText(/The input or target changed/)).toBeVisible();
+	await protect.check();
+	await dialog.getByRole("button", { name: "Apply merge" }).click();
+	const download = page.waitForEvent("download");
+	await dialog
+		.getByRole("button", { name: "Download merged bookmarks" })
+		.click();
+	const content = await readFile(await (await download).path(), "utf8");
+	expect(content).toContain('<H3 PERSONAL_TOOLBAR_FOLDER="true">Toolbar</H3>');
+	expect(content).toContain("<H3>Other</H3>");
+});
+
 test("warns before Safari HTML writeback and rejects an export with collapsed bookmarks", async ({
 	page,
 }) => {
@@ -196,7 +253,7 @@ test("warns before Safari HTML writeback and rejects an export with collapsed bo
 		.getByRole("group", { name: "Direction" })
 		.getByText("Two-way sync")
 		.click();
-	await dialog.getByLabel("Target representation").selectOption("safari");
+	await dialog.getByLabel("Target compatibility").selectOption("safari");
 	const start = "<H1>Bookmarks</H1><DT><H3>Favorites</H3><DL><p></DL><p>";
 	const first = '<DT><A HREF="https://one.example">Same</A>';
 	const last = '<DT><A HREF="https://two.example">Same</A>';

@@ -512,7 +512,7 @@ fn preview_request(binding: &SyncPeerBindingView) -> SyncPreviewRequest {
         actor: None,
         create_metadata: Default::default(),
         expected_scope: None,
-        representation_key: None,
+        write_policy: None,
         observation_scoped_ids: false,
         local_snapshot_complete: true,
         binding_id: binding.id.clone(),

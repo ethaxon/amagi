@@ -244,6 +244,10 @@ describe("LibrariesWorkspace", () => {
 			await screen.findByRole("button", { name: "Remove tag later" }),
 		).toBeTruthy();
 		expect(screen.getByRole("button", { name: "Save changes" })).toBeTruthy();
+		// Delete shrinks to its icon beside them, but keeps its name.
+		expect(
+			screen.getByRole("button", { name: "Delete bookmark" }),
+		).toBeTruthy();
 	});
 
 	it("gives folders no reading state, and the root no metadata", async () => {

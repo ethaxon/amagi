@@ -152,7 +152,7 @@ export function NodeComposer(props: {
 					</Field>
 				</Show>
 			</div>
-			<div class="mt-3 flex gap-2">
+			<div class="mt-3 action-group">
 				<button
 					class="btn btn-primary btn-sm"
 					disabled={props.busy}

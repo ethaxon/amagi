@@ -598,7 +598,7 @@ function VaultRoute() {
 
 	const recommendationBanner = () => (
 		<Show when={passkeyWithoutTotp()}>
-			<div class="mx-4 mb-5 @min-[40rem]/page:mx-6">
+			<div>
 				<Notice
 					actions={
 						<button
@@ -664,7 +664,36 @@ function VaultRoute() {
 	return (
 		<Page
 			actions={
-				<>
+				<ReloadButton
+					busy={
+						vaultsQuery.isFetching ||
+						credentialsQuery.isFetching ||
+						totpQuery.isFetching
+					}
+					onReload={refreshVaultStatus}
+				/>
+			}
+			context={
+				<div class="cluster flex-1">
+					<Show when={vaults().length > 0}>
+						<label class="sr-only" for="vault-switcher">
+							{t("vault.vaultLibrary")}
+						</label>
+						<select
+							class="select select-sm w-full max-w-72"
+							id="vault-switcher"
+							onChange={(event) =>
+								void navigate({
+									search: { libraryId: event.currentTarget.value },
+								})
+							}
+							value={selectedVault()?.id ?? ""}
+						>
+							<For each={vaults()} keyed={(vault) => vault.id}>
+								{(vault) => <option value={vault().id}>{vault().name}</option>}
+							</For>
+						</select>
+					</Show>
 					<Show when={unlockedVault()}>
 						<button
 							aria-label={t("vault.vaultSecurity")}
@@ -706,36 +735,7 @@ function VaultRoute() {
 							</span>
 						</button>
 					</Show>
-					<ReloadButton
-						busy={
-							vaultsQuery.isFetching ||
-							credentialsQuery.isFetching ||
-							totpQuery.isFetching
-						}
-						onReload={refreshVaultStatus}
-					/>
-				</>
-			}
-			context={
-				<Show when={vaults().length > 0}>
-					<label class="sr-only" for="vault-switcher">
-						{t("vault.vaultLibrary")}
-					</label>
-					<select
-						class="select select-sm w-full max-w-72"
-						id="vault-switcher"
-						onChange={(event) =>
-							void navigate({
-								search: { libraryId: event.currentTarget.value },
-							})
-						}
-						value={selectedVault()?.id ?? ""}
-					>
-						<For each={vaults()} keyed={(vault) => vault.id}>
-							{(vault) => <option value={vault().id}>{vault().name}</option>}
-						</For>
-					</select>
-				</Show>
+				</div>
 			}
 			hideTitleWhenNarrow={vaults().length > 0}
 			layout="fill"
@@ -752,7 +752,7 @@ function VaultRoute() {
 					)}
 				</Match>
 				<Match when={vaultsQuery.isLoading}>
-					<p class="muted px-4 @min-[40rem]/page:px-6" role="status">
+					<p class="muted page-gutter" role="status">
 						{t("vault.loadingVaults")}
 					</p>
 				</Match>
@@ -774,7 +774,9 @@ function VaultRoute() {
 								<Show
 									fallback={
 										<div class="h-full overflow-y-auto">
-											{securitySections()}
+											<div class="max-w-4xl form-stack page-gutter page-sections">
+												{securitySections()}
+											</div>
 										</div>
 									}
 									when={!showingSecurity()}
@@ -803,62 +805,65 @@ function VaultRoute() {
 				</Match>
 				<Match when={vaultsQuery.isSuccess}>
 					<div class="h-full overflow-y-auto">
-						<Show
-							fallback={
-								<EmptyState
-									actions={
-										<button
-											class="btn btn-primary"
-											onClick={() => setCreating(true)}
-											type="button"
-										>
-											{t("vault.newVault")}
-										</button>
-									}
-									icon={<LockKeyhole />}
-									title={t("vault.lockedRoomLinksKeepYourself")}
-								>
-									{t("vault.vaultLibraryOnlyOpensPasskey")}
-								</EmptyState>
-							}
-							when={selectedVault()?.id}
-							keyed
-						>
-							{(libraryId) => (
-								<LockedVault
-									callerOriginAllowed={callerOriginAllowed()}
-									checksElsewhere={hostConfig.passkeyChecksElsewhere ?? false}
-									dashboardVaultUrl={dashboardVaultUrl()}
-									hasAnyPasskey={credentials().length > 0}
-									hasAvailablePasskey={hasAvailablePasskey()}
-									hasTotp={hasTotp()}
-									name={selectedVault()?.name ?? ""}
-									onOpenDashboard={openDashboardVault}
-									onRefreshStatus={refreshVaultStatus}
-									onRegister={beginPasskeyRegistration}
-									onSetupTotp={() => openTotpSetup(false)}
-									onUnlockPasskey={async () => {
-										await unlockMutation.mutate(libraryId);
-									}}
-									onUnlockTotp={async (input) => {
-										await unlockTotpMutation.mutate({ libraryId, input });
-									}}
-									refreshing={
-										vaultsQuery.isFetching ||
-										credentialsQuery.isFetching ||
-										totpQuery.isFetching
-									}
-									supported={supported}
-									withoutAnyFactor={
-										credentialsQuery.isSuccess &&
-										totpQuery.isSuccess &&
-										credentials().length === 0 &&
-										!hasTotp()
-									}
-								/>
-							)}
-						</Show>
-						{securitySections()}
+						{/* Opening the vault leads; keeping its keys in order comes second. */}
+						<div class="page-columns page-gutter page-sections">
+							<Show
+								fallback={
+									<EmptyState
+										actions={
+											<button
+												class="btn btn-primary"
+												onClick={() => setCreating(true)}
+												type="button"
+											>
+												{t("vault.newVault")}
+											</button>
+										}
+										icon={<LockKeyhole />}
+										title={t("vault.lockedRoomLinksKeepYourself")}
+									>
+										{t("vault.vaultLibraryOnlyOpensPasskey")}
+									</EmptyState>
+								}
+								when={selectedVault()?.id}
+								keyed
+							>
+								{(libraryId) => (
+									<LockedVault
+										callerOriginAllowed={callerOriginAllowed()}
+										checksElsewhere={hostConfig.passkeyChecksElsewhere ?? false}
+										dashboardVaultUrl={dashboardVaultUrl()}
+										hasAnyPasskey={credentials().length > 0}
+										hasAvailablePasskey={hasAvailablePasskey()}
+										hasTotp={hasTotp()}
+										name={selectedVault()?.name ?? ""}
+										onOpenDashboard={openDashboardVault}
+										onRefreshStatus={refreshVaultStatus}
+										onRegister={beginPasskeyRegistration}
+										onSetupTotp={() => openTotpSetup(false)}
+										onUnlockPasskey={async () => {
+											await unlockMutation.mutate(libraryId);
+										}}
+										onUnlockTotp={async (input) => {
+											await unlockTotpMutation.mutate({ libraryId, input });
+										}}
+										refreshing={
+											vaultsQuery.isFetching ||
+											credentialsQuery.isFetching ||
+											totpQuery.isFetching
+										}
+										supported={supported}
+										withoutAnyFactor={
+											credentialsQuery.isSuccess &&
+											totpQuery.isSuccess &&
+											credentials().length === 0 &&
+											!hasTotp()
+										}
+									/>
+								)}
+							</Show>
+							<div class="form-stack">{securitySections()}</div>
+						</div>
 					</div>
 				</Match>
 			</Switch>
@@ -905,7 +910,7 @@ function VaultRoute() {
 				title={t("vault.sidecarTitle")}
 			>
 				<p class="muted text-[0.875rem]">{t("vault.sidecarBody")}</p>
-				<div class="mt-5 flex flex-col gap-2">
+				<div class="mt-4 flex flex-col gap-2">
 					<button
 						class="btn btn-primary btn-sm w-full"
 						onClick={() => {
@@ -947,7 +952,7 @@ function VaultRoute() {
 				title={t("vault.sessionReminderTitle")}
 			>
 				<p class="muted text-[0.875rem]">{t("vault.sessionReminderBody")}</p>
-				<div class="mt-5 flex flex-wrap justify-end gap-2">
+				<div class="mt-4 dialog-actions">
 					<button
 						class="btn btn-ghost btn-sm"
 						onClick={dismissSessionReminder}

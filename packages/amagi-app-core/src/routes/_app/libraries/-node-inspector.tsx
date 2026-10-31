@@ -1,4 +1,5 @@
 import ChevronRight from "@lucide/solid/icons/chevron-right";
+import Trash2 from "@lucide/solid/icons/trash";
 import X from "@lucide/solid/icons/x";
 import { pickBy } from "es-toolkit/object";
 import { isEqual } from "es-toolkit/predicate";
@@ -258,7 +259,7 @@ export function NodeInspector(props: {
 					<X aria-hidden="true" class="size-4" />
 				</button>
 			</header>
-			<div class="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
+			<div class="min-h-0 flex-1 form-stack overflow-y-auto p-4">
 				<Show when={props.node.isDeleted}>
 					<Show
 						fallback={
@@ -313,194 +314,185 @@ export function NodeInspector(props: {
 					</Notice>
 				</Show>
 				<form
-					class="space-y-4"
+					class="field-groups"
+					id="node-form"
 					onSubmit={(event) => {
 						event.preventDefault();
 						submit();
 					}}
 				>
+					{/* What it is, where it is filed, then what you made of it. */}
 					<Show when={props.node.nodeType !== "separator"}>
-						<Field for="node-title" label={t("common.title")}>
-							<input
-								class="input w-full"
-								disabled={readOnly()}
-								id="node-title"
-								ref={(element) => {
-									titleInput = element;
-								}}
-								onInput={(event) => {
-									change({ title: event.currentTarget.value });
-								}}
-								type="text"
-								value={draft().title}
-							/>
-						</Field>
-					</Show>
-					<Show when={props.node.nodeType === "bookmark"}>
-						<Field
-							error={urlError()}
-							for="node-url"
-							label={t("common.address")}
-						>
-							<textarea
-								aria-invalid={urlError() ? "true" : "false"}
-								class="textarea min-h-18 w-full break-all font-mono text-[0.8125rem]"
-								disabled={readOnly()}
-								id="node-url"
-								onInput={(event) => {
-									change({ url: event.currentTarget.value });
-								}}
-								rows={3}
-								spellcheck="false"
-								value={draft().url}
-							/>
-						</Field>
+						<div class="control-stack">
+							<Field for="node-title" label={t("common.title")}>
+								<input
+									class="input w-full"
+									disabled={readOnly()}
+									id="node-title"
+									ref={(element) => {
+										titleInput = element;
+									}}
+									onInput={(event) => {
+										change({ title: event.currentTarget.value });
+									}}
+									type="text"
+									value={draft().title}
+								/>
+							</Field>
+							<Show when={props.node.nodeType === "bookmark"}>
+								<Field
+									error={urlError()}
+									for="node-url"
+									label={t("common.address")}
+								>
+									<textarea
+										aria-invalid={urlError() ? "true" : "false"}
+										class="textarea min-h-14 w-full break-all font-mono text-[0.8125rem]"
+										disabled={readOnly()}
+										id="node-url"
+										onInput={(event) => {
+											change({ url: event.currentTarget.value });
+										}}
+										rows={2}
+										spellcheck="false"
+										value={draft().url}
+									/>
+								</Field>
+							</Show>
+						</div>
 					</Show>
 					<Show when={!isRoot()}>
-						<Field for="node-parent" label={t("common.folder")}>
-							<select
-								class="select w-full"
-								disabled={readOnly()}
-								id="node-parent"
-								onChange={(event) => {
-									change({ parentId: event.currentTarget.value });
-								}}
-								value={draft().parentId}
-							>
-								<For
-									each={props.tree.moveTargets(props.node.id)}
-									keyed={(row) => row.node.id}
-								>
-									{(row) => (
-										<option value={row().node.id}>
-											{`${"\u2003".repeat(row().depth)}${displayTitle(row().node, t)}`}
-										</option>
-									)}
-								</For>
-							</select>
-						</Field>
-					</Show>
-					<Show when={hasMeta()}>
-						<StarToggle
-							disabled={readOnly()}
-							label={t("common.starred")}
-							onChange={(starred) => change({ starred })}
-							pressed={draft().starred}
-						/>
-						<Field
-							for="node-tags"
-							hint={
-								readOnly() ? undefined : t("libraries.pressEnterOrCommaAdd")
-							}
-							label={t("common.tags")}
-						>
-							<TagInput
-								disabled={readOnly()}
-								id="node-tags"
-								onChange={(update) =>
-									setEdit((current) => ({
-										...current,
-										draft: {
-											...current.draft,
-											tags: update(current.draft.tags),
-										},
-									}))
-								}
-								tags={draft().tags}
-							/>
-						</Field>
-						<Field for="node-description" label={t("common.notes")}>
-							<textarea
-								class="textarea min-h-18 w-full"
-								disabled={readOnly() || fetching()}
-								id="node-description"
-								maxlength={DESCRIPTION_LIMIT}
-								onInput={(event) => {
-									change({ description: event.currentTarget.value });
-								}}
-								rows={3}
-								value={draft().description}
-							/>
-						</Field>
-						<Show when={props.node.nodeType === "bookmark"}>
-							<Field
-								for="node-reading-state"
-								label={t("libraries.readingState")}
-							>
+						<div class="control-stack">
+							<Field for="node-parent" label={t("common.folder")}>
 								<select
 									class="select w-full"
 									disabled={readOnly()}
-									id="node-reading-state"
+									id="node-parent"
 									onChange={(event) => {
-										const value = event.currentTarget.value;
-										change({
-											readingState:
-												readingStateOptions.find(
-													(option) => option.value === value,
-												)?.value ?? "",
-										});
+										change({ parentId: event.currentTarget.value });
 									}}
-									value={draft().readingState}
+									value={draft().parentId}
 								>
-									<option value="">{t("libraries.none")}</option>
-									<For each={readingStateOptions}>
-										{(option) => (
-											<option value={option.value}>{t(option.label)}</option>
+									<For
+										each={props.tree.moveTargets(props.node.id)}
+										keyed={(row) => row.node.id}
+									>
+										{(row) => (
+											<option value={row().node.id}>
+												{`${"\u2003".repeat(row().depth)}${displayTitle(row().node, t)}`}
+											</option>
 										)}
 									</For>
 								</select>
 							</Field>
-						</Show>
-					</Show>
-					<Show when={!isRoot()}>
-						<details class="group">
-							<summary class="-ml-1 flex w-fit list-none items-center gap-1 rounded-field px-1 text-[0.8125rem]">
-								<ChevronRight
-									aria-hidden="true"
-									class="muted size-3.5 transition-transform duration-150 group-open:rotate-90"
-								/>
-								{t("libraries.ordering")}
-							</summary>
-							<div class="pt-3">
-								<Field
-									for="node-sort-key"
-									hint={t("libraries.itemsFolderListedOrderKey")}
-									label={t("libraries.sortKey")}
-								>
-									<input
-										class="input w-full font-mono text-[0.8125rem]"
-										disabled={readOnly()}
-										id="node-sort-key"
-										onInput={(event) => {
-											change({ sortKey: event.currentTarget.value });
-										}}
-										spellcheck="false"
-										type="text"
-										value={draft().sortKey}
+							<details class="group">
+								<summary class="-ml-1 flex w-fit list-none items-center gap-1 rounded-field px-1 text-[0.8125rem]">
+									<ChevronRight
+										aria-hidden="true"
+										class="muted size-3.5 transition-transform duration-150 group-open:rotate-90"
 									/>
-								</Field>
-							</div>
-						</details>
+									{t("libraries.ordering")}
+								</summary>
+								<div class="pt-3">
+									<Field
+										for="node-sort-key"
+										hint={t("libraries.itemsFolderListedOrderKey")}
+										label={t("libraries.sortKey")}
+									>
+										<input
+											class="input w-full font-mono text-[0.8125rem]"
+											disabled={readOnly()}
+											id="node-sort-key"
+											onInput={(event) => {
+												change({ sortKey: event.currentTarget.value });
+											}}
+											spellcheck="false"
+											type="text"
+											value={draft().sortKey}
+										/>
+									</Field>
+								</div>
+							</details>
+						</div>
 					</Show>
-					<Show when={dirty() && !readOnly()}>
-						<div class="flex gap-2">
-							<button
-								class="btn btn-primary btn-sm"
-								disabled={busy()}
-								type="submit"
+					<Show when={hasMeta()}>
+						<div class="control-stack">
+							<div class="flex items-end gap-2">
+								<Show when={props.node.nodeType === "bookmark"}>
+									<Field
+										class="min-w-0 flex-1"
+										for="node-reading-state"
+										label={t("libraries.readingState")}
+									>
+										<select
+											class="select w-full"
+											disabled={readOnly()}
+											id="node-reading-state"
+											onChange={(event) => {
+												const value = event.currentTarget.value;
+												change({
+													readingState:
+														readingStateOptions.find(
+															(option) => option.value === value,
+														)?.value ?? "",
+												});
+											}}
+											value={draft().readingState}
+										>
+											<option value="">{t("libraries.none")}</option>
+											<For each={readingStateOptions}>
+												{(option) => (
+													<option value={option.value}>
+														{t(option.label)}
+													</option>
+												)}
+											</For>
+										</select>
+									</Field>
+								</Show>
+								<StarToggle
+									disabled={readOnly()}
+									label={t("common.starred")}
+									onChange={(starred) => change({ starred })}
+									pressed={draft().starred}
+									size="md"
+								/>
+							</div>
+							<Field
+								for="node-tags"
+								hint={
+									readOnly() ? undefined : t("libraries.pressEnterOrCommaAdd")
+								}
+								label={t("common.tags")}
 							>
-								{t("libraries.saveChanges")}
-							</button>
-							<button
-								class="btn btn-ghost btn-sm"
-								onClick={() => {
-									setUrlError(null);
-									change(saved());
-								}}
-								type="button"
-							>
-								{t("common.discard")}
-							</button>
+								<TagInput
+									disabled={readOnly()}
+									id="node-tags"
+									onChange={(update) =>
+										setEdit((current) => ({
+											...current,
+											draft: {
+												...current.draft,
+												tags: update(current.draft.tags),
+											},
+										}))
+									}
+									tags={draft().tags}
+								/>
+							</Field>
+							<Field for="node-description" label={t("common.notes")}>
+								<textarea
+									class="textarea min-h-18 w-full"
+									disabled={readOnly() || fetching()}
+									id="node-description"
+									maxlength={DESCRIPTION_LIMIT}
+									onInput={(event) => {
+										change({ description: event.currentTarget.value });
+									}}
+									rows={3}
+									value={draft().description}
+								/>
+							</Field>
 						</div>
 					</Show>
 				</form>
@@ -528,7 +520,7 @@ export function NodeInspector(props: {
 						titleInUse={draft().title}
 					/>
 				</Show>
-				<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 border-hairline border-t pt-4 text-[0.8125rem]">
+				<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 divided-section text-[0.8125rem]">
 					<dt class="muted">{t("libraries.added")}</dt>
 					<dd>{formatDateTime(props.node.createdAt)}</dd>
 					<dt class="muted">{t("libraries.changed")}</dt>
@@ -540,14 +532,37 @@ export function NodeInspector(props: {
 				</dl>
 			</div>
 			<Show when={!readOnly()}>
-				<footer class="flex-none border-hairline border-t px-4 py-3">
+				<footer class="flex flex-none items-center gap-2 border-hairline border-t px-4 py-3">
+					<Show when={dirty()}>
+						<button
+							class="btn btn-primary btn-sm"
+							disabled={busy()}
+							form="node-form"
+							type="submit"
+						>
+							{t("libraries.saveChanges")}
+						</button>
+						<button
+							class="btn btn-ghost btn-sm"
+							onClick={() => {
+								setUrlError(null);
+								change(saved());
+							}}
+							type="button"
+						>
+							{t("common.discard")}
+						</button>
+					</Show>
 					<button
-						class="btn btn-danger btn-sm"
+						class="btn btn-danger btn-sm ml-auto"
 						disabled={busy()}
 						onClick={() => setConfirmingDelete(true)}
+						title={deleteLabel()}
 						type="button"
 					>
-						{deleteLabel()}
+						<Trash2 aria-hidden="true" class="size-4" />
+						{/* Steps back while there are changes to settle. */}
+						<span class={{ "sr-only": dirty() }}>{deleteLabel()}</span>
 					</button>
 				</footer>
 			</Show>

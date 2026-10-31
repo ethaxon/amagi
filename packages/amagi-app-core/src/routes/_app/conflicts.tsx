@@ -36,8 +36,8 @@ import { formatPeerLabel } from "./-peer-labels";
 
 import {
 	conflictActionDescriptions,
+	conflictResolutionGroups,
 	conflictResolutionLabels,
-	conflictResolutionOrder,
 	conflictSummaryLabel,
 	conflictTypeLabel,
 	describeExecutedAction,
@@ -233,7 +233,7 @@ function ConflictsRoute() {
 			title={t("common.conflicts")}
 		>
 			<div class="flex h-full flex-col">
-				<div class="flex flex-none flex-col gap-2 px-4 pb-3 @min-[40rem]/page:flex-row @min-[40rem]/page:items-center @min-[40rem]/page:px-6">
+				<div class="flex flex-none flex-col gap-2 page-gutter pb-4 @min-[40rem]/page:flex-row @min-[40rem]/page:pb-5 @min-[40rem]/page:gap-(--cluster-gap) @min-[40rem]/page:items-center">
 					<div class="@min-[40rem]/page:w-72">
 						<SegmentedControl
 							legend={t("conflicts.showConflicts")}
@@ -505,17 +505,23 @@ function ConflictEntry(props: {
 					}
 					when={open()}
 				>
-					<div class="mt-3 flex flex-wrap gap-2">
-						<For each={conflictResolutionOrder}>
-							{(resolution) => (
-								<button
-									class="btn btn-sm"
-									disabled={props.busy}
-									onClick={() => props.onResolve(resolution)}
-									type="button"
-								>
-									{t(conflictResolutionLabels[resolution])}
-								</button>
+					<div class="mt-4 cluster-row">
+						<For each={conflictResolutionGroups}>
+							{(group) => (
+								<div class={["action-group", { "-ml-3": group.quiet }]}>
+									<For each={group.resolutions}>
+										{(resolution) => (
+											<button
+												class={["btn btn-sm", { "btn-ghost": group.quiet }]}
+												disabled={props.busy}
+												onClick={() => props.onResolve(resolution)}
+												type="button"
+											>
+												{t(conflictResolutionLabels[resolution])}
+											</button>
+										)}
+									</For>
+								</div>
 							)}
 						</For>
 					</div>

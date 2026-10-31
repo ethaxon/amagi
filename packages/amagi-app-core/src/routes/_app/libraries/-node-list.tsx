@@ -158,44 +158,40 @@ export function NodeList(props: {
 									}
 									when={node().nodeType !== "separator"}
 								>
-									{/* Tags sit under the title until the list has room beside it. */}
-									<span class="flex min-w-0 flex-1 flex-col py-1 @min-[34rem]/list:flex-row @min-[34rem]/list:items-baseline @min-[34rem]/list:gap-3 @min-[34rem]/list:py-0">
-										<span
-											class={[
-												"min-w-0 truncate",
-												{ "line-through opacity-70": node().isDeleted },
-											]}
-											title={displayTitle(node(), t)}
-										>
-											{displayTitle(node(), t)}
+									<span class="entry-line">
+										<span class="entry-name">
+											<span
+												class={[
+													"min-w-0 truncate",
+													{ "line-through opacity-70": node().isDeleted },
+												]}
+												title={displayTitle(node(), t)}
+											>
+												{displayTitle(node(), t)}
+											</span>
+											<StarMark node={node()} />
+											<Show when={node().isDeleted}>
+												<span class="flex-none text-error text-xs">
+													{t("libraries.deleted")}
+												</span>
+											</Show>
 										</span>
-										<TagLine
-											class="min-w-0 @min-[34rem]/list:max-w-[45%] @min-[34rem]/list:flex-none"
-											node={node()}
-										/>
-									</span>
-									<StarMark node={node()} />
-								</Show>
-								<Show when={node().isDeleted}>
-									<span class="flex-none text-error text-xs">
-										{t("libraries.deleted")}
-									</span>
-								</Show>
-								<Show when={node().nodeType === "bookmark"}>
-									<span class="muted max-w-[38%] flex-none truncate font-mono text-xs">
-										{urlHost(node().url)}
-									</span>
-								</Show>
-								<Show when={isLiveFolder()}>
-									<span class="muted flex-none text-xs tabular-nums">
-										{t("libraries.countInside", {
-											count: props.tree.countLiveDescendants(node().id),
-										})}
-									</span>
-								</Show>
-								<Show when={node().nodeType !== "separator"}>
-									<span class="muted hidden w-24 flex-none text-right text-xs tabular-nums @min-[38rem]/list:block">
-										{formatDate(node().updatedAt)}
+										<Show when={node().nodeType === "bookmark"}>
+											<span class="entry-place font-mono">
+												{urlHost(node().url)}
+											</span>
+										</Show>
+										<Show when={isLiveFolder()}>
+											<span class="entry-count">
+												{t("libraries.countInside", {
+													count: props.tree.countLiveDescendants(node().id),
+												})}
+											</span>
+										</Show>
+										<TagLine class="entry-tags" node={node()} />
+										<span class="entry-date">
+											{formatDate(node().updatedAt)}
+										</span>
 									</span>
 								</Show>
 							</button>

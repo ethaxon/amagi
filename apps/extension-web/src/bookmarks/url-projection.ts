@@ -5,11 +5,11 @@ import {
 } from "@ethaxon/amagi-app-core/bookmarks/representation";
 import type { StorageArea } from "@ethaxon/amagi-app-core/storage";
 import type {
-	LocalBookmarkScope,
+	BookmarkTreeScope,
 	SyncMergePlanResponse,
 } from "@ethaxon/amagi-app-core/sync";
 import { type } from "arktype";
-import type { BrowserBookmarkNode } from "./api";
+import type { WebExtensionBookmarkNode } from "./webextension-api";
 
 function nativeRepresentation() {
 	return representationForBrowser(import.meta.env.BROWSER);
@@ -49,7 +49,7 @@ export class BookmarkUrlProjections {
 		binding,
 	}: {
 		storage: StorageArea;
-		binding: LocalBookmarkScope;
+		binding: BookmarkTreeScope;
 	}) {
 		// Rebinding a folder can keep the binding ID while replacing its remote subtree.
 		const result = new BookmarkUrlProjections(
@@ -79,7 +79,7 @@ export class BookmarkUrlProjections {
 		return storage.remove(storageKey(bindingId));
 	}
 
-	record(node: BrowserBookmarkNode, originalUrl: string | null) {
+	record(node: WebExtensionBookmarkNode, originalUrl: string | null) {
 		if (
 			originalUrl &&
 			node.url &&
@@ -99,7 +99,7 @@ export class BookmarkUrlProjections {
 		this.dirty = true;
 	}
 
-	originalUrl(node: BrowserBookmarkNode) {
+	originalUrl(node: WebExtensionBookmarkNode) {
 		const entry = this.entries.get(node.id);
 		if (
 			entry &&
