@@ -2,6 +2,7 @@ import type { BookmarkMetadataPatch } from "../bookmarks/metadata";
 import type { HttpService } from "../http/service";
 import { apiBaseUrlError } from "../server-connection/settings";
 import { AmagiSyncApiClient } from "../sync/api-client";
+import type { Library, LibraryOperations, VaultLibrary } from "./contract";
 import {
 	type AppCoreApi,
 	type AppCoreApiClientFactory,
@@ -25,7 +26,6 @@ import {
 	type AppCoreGetVaultConfigOptions,
 	type AppCoreLibraryDuplicatesView,
 	type AppCoreLibraryTreeView,
-	type AppCoreLibraryView,
 	type AppCoreListAuditEventsOptions,
 	type AppCoreListConflictsOptions,
 	type AppCoreListSyncPreviewsOptions,
@@ -74,6 +74,7 @@ import {
 	type AppCoreWebAuthnStepUpStartInput,
 	type AppCoreWebAuthnStepUpStartResponse,
 	type AppCoreWebAuthnStepUpView,
+	type NormalLibrary,
 	type SpokeDetailView,
 	STEP_UP_TOKEN_HEADER,
 	type SyncPeerWithSpokeView,
@@ -88,6 +89,7 @@ import {
 	apiSyncPreviewsPath,
 	apiVaultConfigPath,
 	apiWebAuthnCredentialsPath,
+	vaultLibraryRoutes,
 } from "./routes";
 
 export interface AppCoreApiErrorPayload {
@@ -114,21 +116,153 @@ type LoadInstallation = () => Promise<
 	import("../installation").ClientInstallation
 >;
 export interface AppCoreApiClientOptions {
+	vaultContext: () => string;
 	loadInstallation?: LoadInstallation;
 	httpService: HttpService;
 	apiBaseUrl: string;
 	oidcSource: string;
 }
 
-export class AppCoreApiClient implements AppCoreApi {
+class LibraryClient<L extends Library> implements LibraryOperations<L> {
+	constructor(
+		private readonly send: <T>(path: string, init: RequestInit) => Promise<T>,
+		private readonly routes: typeof vaultLibraryRoutes,
+	) {}
+	updateLibrary(libraryId: string, input: AppCoreUpdateLibraryInput) {
+		return this.send<L>(this.routes.library({ libraryId }), {
+			method: "PATCH",
+			body: JSON.stringify(input),
+		});
+	}
+	deleteLibrary(libraryId: string) {
+		return this.send<AppCoreDeletedView>(this.routes.library({ libraryId }), {
+			method: "DELETE",
+		});
+	}
+	listLibraryDuplicates(libraryId: string) {
+		return this.send<AppCoreLibraryDuplicatesView>(
+			this.routes.libraryDuplicates({ libraryId }),
+			{ method: "GET" },
+		);
+	}
+	mergeLibraryDuplicates(
+		libraryId: string,
+		input: AppCoreMergeDuplicatesInput,
+	) {
+		return this.send<AppCoreMergeDuplicatesResponse>(
+			this.routes.libraryDuplicatesMerge({ libraryId }),
+			{ method: "POST", body: JSON.stringify(input) },
+		);
+	}
+	getLibraryTree(libraryId: string) {
+		return this.send<AppCoreLibraryTreeView<L>>(
+			this.routes.libraryTree({ libraryId }),
+			{
+				method: "GET",
+			},
+		);
+	}
+	getNode(nodeId: string) {
+		return this.send<AppCoreBookmarkNodeDetailView<L>>(
+			this.routes.node({ nodeId }),
+			{
+				method: "GET",
+			},
+		);
+	}
+	createNode(options: { libraryId: string; input: AppCoreCreateNodeInput }) {
+		return this.send<AppCoreBookmarkNodeView>(
+			this.routes.libraryNodes({ libraryId: options.libraryId }),
+			{
+				method: "POST",
+				body: JSON.stringify(options.input),
+			},
+		);
+	}
+	batchCreateNodes(options: {
+		libraryId: string;
+		input: AppCoreBatchCreateNodesInput;
+	}) {
+		return this.send<AppCoreBatchCreateNodesResponse>(
+			this.routes.libraryNodesBatchCreate({ libraryId: options.libraryId }),
+			{
+				method: "POST",
+				body: JSON.stringify(options.input),
+			},
+		);
+	}
+	updateNode(options: { nodeId: string; input: AppCoreUpdateNodeInput }) {
+		return this.send<AppCoreBookmarkNodeView>(
+			this.routes.node({ nodeId: options.nodeId }),
+			{
+				method: "PATCH",
+				body: JSON.stringify(options.input),
+			},
+		);
+	}
+	updateNodeMeta(options: { nodeId: string; input: BookmarkMetadataPatch }) {
+		return this.send<AppCoreBookmarkNodeView>(
+			this.routes.nodeMeta({ nodeId: options.nodeId }),
+			{
+				method: "PATCH",
+				body: JSON.stringify(options.input),
+			},
+		);
+	}
+	moveNode(options: { nodeId: string; input: AppCoreMoveNodeInput }) {
+		return this.send<AppCoreBookmarkNodeView>(
+			this.routes.nodeMove({ nodeId: options.nodeId }),
+			{
+				method: "POST",
+				body: JSON.stringify(options.input),
+			},
+		);
+	}
+	deleteNode(options: { nodeId: string; input?: { recursive?: boolean } }) {
+		return this.send<AppCoreBookmarkNodeView>(
+			this.routes.nodeDelete({ nodeId: options.nodeId }),
+			{
+				method: "POST",
+				body: JSON.stringify(options.input ?? {}),
+			},
+		);
+	}
+	restoreNode(nodeId: string, input?: AppCoreRestoreNodeInput) {
+		return this.send<AppCoreBookmarkNodeView>(
+			this.routes.nodeRestore({ nodeId }),
+			{
+				method: "POST",
+				body: JSON.stringify({ recursive: input?.recursive ?? false }),
+			},
+		);
+	}
+	batchNodes(input: AppCoreBatchNodesInput) {
+		return this.send<AppCoreBatchNodesResponse>(this.routes.nodesBatch, {
+			method: "POST",
+			body: JSON.stringify(input),
+		});
+	}
+}
+export class AppCoreApiClient
+	extends LibraryClient<NormalLibrary>
+	implements AppCoreApi
+{
+	readonly vaultLibraries = new LibraryClient<VaultLibrary>(
+		(path, init) => this.request(path, init, { includeVault: true }),
+		vaultLibraryRoutes,
+	);
+
 	public readonly syncPlans: AmagiSyncApiClient;
 
 	private readonly httpService: HttpService;
 	private readonly apiBaseUrl: string;
 	private readonly oidcSource: string;
+	private readonly vaultContext: () => string;
 
 	constructor(options: AppCoreApiClientOptions) {
+		super((path, init) => this.request(path, init), apiRoutes);
 		this.httpService = options.httpService;
+		this.vaultContext = options.vaultContext;
 		this.apiBaseUrl = options.apiBaseUrl.trim();
 		this.oidcSource = options.oidcSource.trim();
 		const error = apiBaseUrlError(this.apiBaseUrl);
@@ -155,94 +289,16 @@ export class AppCoreApiClient implements AppCoreApi {
 		});
 	}
 	listLibraries() {
-		return this.request<AppCoreLibraryView[]>(apiRoutes.libraries, {
+		return this.request<NormalLibrary[]>(apiRoutes.libraries, {
 			method: "GET",
 		});
 	}
 	createLibrary(input: AppCoreCreateLibraryInput) {
-		return this.request<AppCoreLibraryTreeView>(apiRoutes.libraries, {
-			method: "POST",
-			body: JSON.stringify(input),
-		});
-	}
-	updateLibrary(libraryId: string, input: AppCoreUpdateLibraryInput) {
-		return this.request<AppCoreLibraryView>(apiRoutes.library({ libraryId }), {
-			method: "PATCH",
-			body: JSON.stringify(input),
-		});
-	}
-	deleteLibrary(libraryId: string) {
-		return this.request<AppCoreDeletedView>(apiRoutes.library({ libraryId }), {
-			method: "DELETE",
-		});
-	}
-	listLibraryDuplicates(libraryId: string) {
-		return this.request<AppCoreLibraryDuplicatesView>(
-			apiRoutes.libraryDuplicates({ libraryId }),
-			{ method: "GET" },
-		);
-	}
-	mergeLibraryDuplicates(
-		libraryId: string,
-		input: AppCoreMergeDuplicatesInput,
-	) {
-		return this.request<AppCoreMergeDuplicatesResponse>(
-			apiRoutes.libraryDuplicatesMerge({ libraryId }),
-			{ method: "POST", body: JSON.stringify(input) },
-		);
-	}
-	getLibraryTree(libraryId: string) {
-		return this.request<AppCoreLibraryTreeView>(
-			apiRoutes.libraryTree({ libraryId }),
-			{
-				method: "GET",
-			},
-		);
-	}
-	getNode(nodeId: string) {
-		return this.request<AppCoreBookmarkNodeDetailView>(
-			apiRoutes.node({ nodeId }),
-			{
-				method: "GET",
-			},
-		);
-	}
-	createNode(options: { libraryId: string; input: AppCoreCreateNodeInput }) {
-		return this.request<AppCoreBookmarkNodeView>(
-			apiRoutes.libraryNodes({ libraryId: options.libraryId }),
+		return this.request<AppCoreLibraryTreeView<NormalLibrary>>(
+			apiRoutes.libraries,
 			{
 				method: "POST",
-				body: JSON.stringify(options.input),
-			},
-		);
-	}
-	batchCreateNodes(options: {
-		libraryId: string;
-		input: AppCoreBatchCreateNodesInput;
-	}) {
-		return this.request<AppCoreBatchCreateNodesResponse>(
-			apiRoutes.libraryNodesBatchCreate({ libraryId: options.libraryId }),
-			{
-				method: "POST",
-				body: JSON.stringify(options.input),
-			},
-		);
-	}
-	updateNode(options: { nodeId: string; input: AppCoreUpdateNodeInput }) {
-		return this.request<AppCoreBookmarkNodeView>(
-			apiRoutes.node({ nodeId: options.nodeId }),
-			{
-				method: "PATCH",
-				body: JSON.stringify(options.input),
-			},
-		);
-	}
-	updateNodeMeta(options: { nodeId: string; input: BookmarkMetadataPatch }) {
-		return this.request<AppCoreBookmarkNodeView>(
-			apiRoutes.nodeMeta({ nodeId: options.nodeId }),
-			{
-				method: "PATCH",
-				body: JSON.stringify(options.input),
+				body: JSON.stringify(input),
 			},
 		);
 	}
@@ -266,46 +322,15 @@ export class AppCoreApiClient implements AppCoreApi {
 		return this.request<AppCoreSearchBookmarksResponse>(
 			apiSearchPath(options),
 			{ method: "GET" },
+			options,
 		);
 	}
 	lookupNodesByUrl(options: AppCoreLookupNodesByUrlOptions) {
 		return this.request<AppCoreLookupNodesByUrlResponse>(
 			apiNodeLookupPath(options),
 			{ method: "GET" },
+			options,
 		);
-	}
-	moveNode(options: { nodeId: string; input: AppCoreMoveNodeInput }) {
-		return this.request<AppCoreBookmarkNodeView>(
-			apiRoutes.nodeMove({ nodeId: options.nodeId }),
-			{
-				method: "POST",
-				body: JSON.stringify(options.input),
-			},
-		);
-	}
-	deleteNode(options: { nodeId: string; input?: { recursive?: boolean } }) {
-		return this.request<AppCoreBookmarkNodeView>(
-			apiRoutes.nodeDelete({ nodeId: options.nodeId }),
-			{
-				method: "POST",
-				body: JSON.stringify(options.input ?? {}),
-			},
-		);
-	}
-	restoreNode(nodeId: string, input?: AppCoreRestoreNodeInput) {
-		return this.request<AppCoreBookmarkNodeView>(
-			apiRoutes.nodeRestore({ nodeId }),
-			{
-				method: "POST",
-				body: JSON.stringify({ recursive: input?.recursive ?? false }),
-			},
-		);
-	}
-	batchNodes(input: AppCoreBatchNodesInput) {
-		return this.request<AppCoreBatchNodesResponse>(apiRoutes.nodesBatch, {
-			method: "POST",
-			body: JSON.stringify(input),
-		});
 	}
 	listWebAuthnCredentials(options?: AppCoreListWebAuthnCredentialsOptions) {
 		return this.request<AppCoreWebAuthnCredentialView[]>(
@@ -397,6 +422,7 @@ export class AppCoreApiClient implements AppCoreApi {
 		return this.request<AppCoreVaultLibrarySummaryView[]>(
 			apiRoutes.vaultLibraries,
 			{ method: "GET" },
+			{ includeVault: true },
 		);
 	}
 	createVaultLibrary(input: AppCoreCreateVaultLibraryInput) {
@@ -421,6 +447,7 @@ export class AppCoreApiClient implements AppCoreApi {
 		return this.request<AppCoreVaultUnlockSessionView>(
 			apiRoutes.vaultLibraryUnlockFinish({ libraryId: options.libraryId }),
 			{ method: "POST", body: JSON.stringify(options.input) },
+			{ includeVault: true },
 		);
 	}
 	unlockVaultWithTotp(options: {
@@ -430,6 +457,7 @@ export class AppCoreApiClient implements AppCoreApi {
 		return this.request<AppCoreVaultUnlockSessionView>(
 			apiRoutes.vaultLibraryUnlockTotp({ libraryId: options.libraryId }),
 			{ method: "POST", body: JSON.stringify(options.input) },
+			{ includeVault: true },
 		);
 	}
 	lockVaultLibrary(libraryId: string) {
@@ -593,7 +621,11 @@ export class AppCoreApiClient implements AppCoreApi {
 		);
 	}
 
-	private async request<T>(path: string, init: RequestInit): Promise<T> {
+	private async request<T>(
+		path: string,
+		init: RequestInit,
+		access?: { includeVault?: boolean | undefined },
+	): Promise<T> {
 		const response = await this.httpService.request({
 			url: path,
 			apiBaseUrl: this.apiBaseUrl,
@@ -601,6 +633,9 @@ export class AppCoreApiClient implements AppCoreApi {
 			headers: {
 				accept: "application/json",
 				"x-amagi-oidc-source": this.oidcSource,
+				...(access?.includeVault
+					? { "x-amagi-vault-context": this.vaultContext() }
+					: {}),
 				...(init.method === "GET"
 					? {}
 					: { "content-type": "application/json" }),
@@ -653,13 +688,19 @@ export class AppCoreApiClient implements AppCoreApi {
 	}
 }
 
-export function createAppCoreApiClientFactory(
-	httpService: HttpService,
-	loadInstallation?: LoadInstallation,
-): AppCoreApiClientFactory {
+export function createAppCoreApiClientFactory({
+	httpService,
+	vaultContext,
+	loadInstallation,
+}: {
+	httpService: HttpService;
+	vaultContext: () => string;
+	loadInstallation?: LoadInstallation;
+}): AppCoreApiClientFactory {
 	return ({ apiBaseUrl, selectedAuthSource, hasAuthorization }) =>
 		selectedAuthSource?.trim() && hasAuthorization
 			? new AppCoreApiClient({
+					vaultContext,
 					loadInstallation,
 					httpService,
 					apiBaseUrl,

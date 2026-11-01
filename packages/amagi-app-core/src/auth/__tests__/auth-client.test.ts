@@ -123,7 +123,7 @@ describe("amagi auth client", () => {
 			});
 			return Response.json({
 				source: "default",
-				user_info: { subject: "user-1" },
+				subject: "user-1",
 				principal_resolution: { status: "resolved" },
 			});
 		});
@@ -139,6 +139,32 @@ describe("amagi auth client", () => {
 		expect(request).toHaveBeenCalledOnce();
 	});
 
+	it("uses the SDK user-info fallback and withholds the bearer for a different bound subject", async () => {
+		const info = {
+			subject: "alice",
+			display_name: "Alice",
+			source: "default",
+			principal_resolution: { status: "resolved" },
+		};
+		using client = setup(callback, undefined, {
+			environment: createEnvironmentForTest({
+				router: createRouterForTest({ currentUrl: callback }),
+				transport: {
+					execute: async () => ({ status: 200, headers: {}, body: info }),
+				},
+			}),
+			httpService: createFetchHttpService({
+				fetchImpl: async () => Response.json({ ...info, subject: "bob" }),
+			}),
+		}).client;
+		await client.start();
+		expect(
+			(await client.authResource.whenValue())?.metadata.principal?.subject,
+		).toBe("alice");
+		await expect(client.ensureBoundAuthorizationHeader()).rejects.toThrow(
+			"does not match",
+		);
+	});
 	it("uses the local alias at sign-in and clears it without changing installations", async () => {
 		const instanceStorage = createMemoryStorageArea();
 		await instanceStorage.setJson(APP_CORE_CLIENT_SETTINGS_STORAGE_KEY, {
@@ -152,7 +178,7 @@ describe("amagi auth client", () => {
 					observations.push(JSON.parse(String(init?.body)).spoke);
 					return Response.json({
 						source: "default",
-						user_info: {},
+						subject: "user-1",
 						principal_resolution: { status: "resolved" },
 					});
 				},
@@ -170,14 +196,14 @@ describe("amagi auth client", () => {
 			.mockResolvedValueOnce(
 				Response.json({
 					source: "default",
-					user_info: {},
+					subject: "user-1",
 					principal_resolution: { status: "unresolved" },
 				}),
 			)
 			.mockResolvedValueOnce(
 				Response.json({
 					source: "default",
-					user_info: {},
+					subject: "user-1",
 					principal_resolution: { status: "resolved" },
 				}),
 			);
@@ -245,7 +271,7 @@ describe("amagi auth client", () => {
 			.mockResolvedValueOnce(
 				Response.json({
 					source: "default",
-					user_info: {},
+					subject: "user-1",
 					principal_resolution: { status: "resolved" },
 				}),
 			);

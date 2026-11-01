@@ -4,6 +4,7 @@ import { APP_CORE_CLIENT_SETTINGS_STORAGE_KEY } from "@ethaxon/amagi-app-core/se
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import { describe, expect, it, vi } from "vitest";
+import { TAKE_CAPTURE } from "../../capture/menu-click";
 import type {
 	ExtensionPageApiLive,
 	ExtensionPageApiTrait,
@@ -17,7 +18,10 @@ import type {
 	BackgroundMessageListener,
 	backgroundBrowserLayer,
 } from "../browser-api";
-import { BackgroundLive } from "../event-handlers";
+import {
+	BackgroundLive,
+	createBackgroundEventHandlers,
+} from "../event-handlers";
 import { registerBackgroundListeners } from "../register-listeners";
 
 describe("extension background request helpers", () => {
@@ -384,48 +388,53 @@ describe("extension background request helpers", () => {
 	});
 });
 
+function backgroundBrowser() {
+	const listeners: Record<string, (...args: never[]) => unknown> = {};
+	const capture =
+		(name: string) =>
+		(handler: (...args: never[]) => unknown): void => {
+			listeners[name] = handler;
+		};
+	const stored: Record<string, unknown> = {};
+	const browserApi = {
+		bookmarks: {
+			getTree: async () => [],
+			create: async () => ({ id: "created" }),
+			update: async (id) => ({ id }),
+			move: async (id) => ({ id }),
+		},
+		storage: {
+			local: {
+				get: async () => ({ ...stored }),
+				set: async (items: Record<string, unknown>) => {
+					Object.assign(stored, items);
+				},
+			},
+			onChanged: { addListener: capture("storage.onChanged") },
+		},
+		runtime: {
+			getURL: (path) => `chrome-extension://amagi${path}`,
+			onMessage: { addListener: capture("runtime.onMessage") },
+			onInstalled: { addListener: capture("runtime.onInstalled") },
+		},
+		alarms: {
+			create: vi.fn(),
+			get: async () => undefined,
+			clear: async () => true,
+			onAlarm: { addListener: capture("alarms.onAlarm") },
+		},
+		contextMenus: {
+			create: vi.fn(),
+			removeAll: async () => {},
+			onClicked: { addListener: capture("contextMenus.onClicked") },
+		},
+	} satisfies BackgroundExtensionApiTrait;
+	return { listeners, browserApi, stored };
+}
+
 describe("background event registration", () => {
 	it("registers every listener synchronously before awaiting polyfills and dispatches messages once ready", async () => {
-		const listeners: Record<string, (...args: never[]) => unknown> = {};
-		const capture =
-			(name: string) =>
-			(handler: (...args: never[]) => unknown): void => {
-				listeners[name] = handler;
-			};
-		const stored: Record<string, unknown> = {};
-		const browserApi = {
-			bookmarks: {
-				getTree: async () => [],
-				create: async () => ({ id: "created" }),
-				update: async (id) => ({ id }),
-				move: async (id) => ({ id }),
-			},
-			storage: {
-				local: {
-					get: async () => ({ ...stored }),
-					set: async (items: Record<string, unknown>) => {
-						Object.assign(stored, items);
-					},
-				},
-				onChanged: { addListener: capture("storage.onChanged") },
-			},
-			runtime: {
-				getURL: (path) => `chrome-extension://amagi${path}`,
-				onMessage: { addListener: capture("runtime.onMessage") },
-				onInstalled: { addListener: capture("runtime.onInstalled") },
-			},
-			alarms: {
-				create: vi.fn(),
-				get: async () => undefined,
-				clear: async () => true,
-				onAlarm: { addListener: capture("alarms.onAlarm") },
-			},
-			contextMenus: {
-				create: vi.fn(),
-				removeAll: async () => {},
-				onClicked: { addListener: capture("contextMenus.onClicked") },
-			},
-		} satisfies BackgroundExtensionApiTrait;
+		const { listeners, browserApi } = backgroundBrowser();
 		let releasePolyfills!: () => void;
 		const polyfillsGate = new Promise<void>((resolve) => {
 			releasePolyfills = resolve;
@@ -464,6 +473,31 @@ describe("background event registration", () => {
 			status: "idle",
 			message: expect.any(String),
 		});
+	});
+
+	it("hands off one request in worker memory without writing to local storage", async () => {
+		const { browserApi, stored } = backgroundBrowser();
+		const page = { url: "https://private.example/", title: "Temporary" };
+		const request = { type: TAKE_CAPTURE };
+		{
+			await using worker = await createBackgroundEventHandlers(browserApi);
+			const writing = worker.contextMenu.handleCapture({
+				page,
+				popupOpened: Promise.resolve(true),
+			});
+			await expect(worker.handleMessage(request)).resolves.toEqual(page);
+			await writing;
+			await expect(worker.handleMessage(request)).resolves.toBeNull();
+			await worker.contextMenu.handleCapture({
+				page,
+				popupOpened: Promise.resolve(true),
+			});
+			expect(stored).toEqual({});
+		}
+		// Recreating the Effect graph leaves the worker's JavaScript realm alive.
+		await using rebuilt = await createBackgroundEventHandlers(browserApi);
+		await expect(rebuilt.handleMessage(request)).resolves.toEqual(page);
+		await expect(rebuilt.handleMessage(request)).resolves.toBeNull();
 	});
 
 	it("keeps foreground UI and background browser realms statically disjoint", () => {

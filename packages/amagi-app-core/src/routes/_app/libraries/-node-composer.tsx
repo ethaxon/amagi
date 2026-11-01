@@ -3,10 +3,10 @@ import type {
 	AppCoreBookmarkNodeType,
 	AppCoreCreateNodeInput,
 } from "../../../api-client";
+import { normalizeUrlInput, urlHost } from "../../../bookmarks/url";
 import { Field } from "../../../components/ui/field";
 import { SegmentedControl } from "../../../components/ui/segmented-control";
 import { type SimpleMessageKey, useI18n } from "../../../i18n";
-import { normalizeUrlInput, urlHost } from "./-tree-model";
 
 const nodeTypes: ReadonlyArray<{
 	value: AppCoreBookmarkNodeType;
@@ -30,15 +30,17 @@ const nodeTypes: ReadonlyArray<{
 export function NodeComposer(props: {
 	parentId: string;
 	folderName: string;
-	initialType: AppCoreBookmarkNodeType;
+	type: AppCoreBookmarkNodeType;
+	title: string;
+	url: string;
+	onTypeChange: (next: AppCoreBookmarkNodeType) => void;
+	onChange: (patch: { title?: string; url?: string }) => void;
 	busy: boolean;
 	onCreate: (input: AppCoreCreateNodeInput) => Promise<boolean>;
 	onClose: () => void;
 }) {
 	const { t } = useI18n();
-	const [type, setType] = createSignal(() => props.initialType);
-	const [url, setUrl] = createSignal("");
-	const [title, setTitle] = createSignal("");
+
 	const [error, setError] = createSignal<string | null>(null);
 	let form: HTMLFormElement | undefined;
 
@@ -48,17 +50,17 @@ export function NodeComposer(props: {
 	onSettled(focusFirst);
 
 	const submit = async () => {
-		const nodeType = type();
+		const nodeType = props.type;
 		let normalizedUrl: string | undefined;
 		if (nodeType === "bookmark") {
-			const parsed = normalizeUrlInput(url());
+			const parsed = normalizeUrlInput(props.url);
 			if (!parsed) {
 				setError(t("common.enterWebAddressSuchExample"));
 				return;
 			}
 			normalizedUrl = parsed;
 		}
-		const enteredTitle = title().trim();
+		const enteredTitle = props.title.trim();
 		if (nodeType === "folder" && !enteredTitle) {
 			setError(t("libraries.enterAFolderName"));
 			return;
@@ -72,8 +74,7 @@ export function NodeComposer(props: {
 			url: normalizedUrl,
 		});
 		if (created) {
-			setUrl("");
-			setTitle("");
+			props.onChange({ url: "", title: "" });
 			focusFirst();
 		}
 	};
@@ -101,21 +102,21 @@ export function NodeComposer(props: {
 					legend={t("libraries.type")}
 					name="composer-type"
 					onChange={(next) => {
-						setType(next);
+						props.onTypeChange(next);
 						setError(null);
 					}}
 					options={nodeTypes.map(({ value, label }) => ({
 						value,
 						label: t(label),
 					}))}
-					value={type()}
+					value={props.type}
 				/>
 				<span class="muted min-w-0 truncate">
 					{t("common.inPlace", { place: props.folderName })}
 				</span>
 			</div>
 			<div class="grid gap-3 @min-[34rem]/list:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-				<Show when={type() === "bookmark"}>
+				<Show when={props.type === "bookmark"}>
 					<Field error={error()} for="composer-url" label={t("common.address")}>
 						<input
 							aria-describedby={error() ? "composer-url-error" : undefined}
@@ -123,20 +124,22 @@ export function NodeComposer(props: {
 							autocomplete="off"
 							class="input input-sm w-full font-mono"
 							id="composer-url"
-							onInput={(event) => setUrl(event.currentTarget.value)}
+							onInput={(event) =>
+								props.onChange({ url: event.currentTarget.value })
+							}
 							placeholder="example.org/page"
 							spellcheck="false"
 							type="text"
-							value={url()}
+							value={props.url}
 						/>
 					</Field>
 				</Show>
-				<Show when={type() !== "separator"}>
+				<Show when={props.type !== "separator"}>
 					<Field
-						error={type() === "folder" ? error() : null}
+						error={props.type === "folder" ? error() : null}
 						for="composer-title"
 						label={
-							type() === "folder"
+							props.type === "folder"
 								? t("libraries.folderName")
 								: t("libraries.titleOptional")
 						}
@@ -145,9 +148,11 @@ export function NodeComposer(props: {
 							autocomplete="off"
 							class="input input-sm w-full"
 							id="composer-title"
-							onInput={(event) => setTitle(event.currentTarget.value)}
+							onInput={(event) =>
+								props.onChange({ title: event.currentTarget.value })
+							}
 							type="text"
-							value={title()}
+							value={props.title}
 						/>
 					</Field>
 				</Show>
@@ -159,7 +164,7 @@ export function NodeComposer(props: {
 					type="submit"
 				>
 					{t(
-						nodeTypes.find((option) => option.value === type())?.add ??
+						nodeTypes.find((option) => option.value === props.type)?.add ??
 							"libraries.addBookmark",
 					)}
 				</button>

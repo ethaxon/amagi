@@ -57,6 +57,10 @@ export interface LocalBookmarkSyncClient {
 		directionOverride?: SyncDirection | null;
 		selection?: SyncSelection;
 	}): Promise<LocalMergePlan>;
+	reopenPreview?(options: {
+		planId: string;
+		binding: SyncBindingRef;
+	}): Promise<LocalMergePlan | null>;
 	resolve(options: {
 		planId: string;
 		request: SyncResolvePlanRequest;

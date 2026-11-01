@@ -4,7 +4,7 @@ use std::{
 };
 
 use amagi_db::entities::audit_events;
-use amagi_securitydept::VerifiedOidcUserInfo;
+use amagi_securitydept::BackendOidcModeUserInfoResponse;
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, Set};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -197,7 +197,7 @@ impl AuthAuditWriter {
     pub fn preview_user_info_succeeded(
         &self,
         source_key: &str,
-        user_info: &VerifiedOidcUserInfo,
+        user_info: &BackendOidcModeUserInfoResponse,
     ) -> AuditPreviewEnvelope {
         self.record_preview(self.protocol_payload(
             AuthAuditEventType::OidcUserInfoSucceeded,
@@ -329,7 +329,7 @@ impl AuthAuditWriter {
     }
 }
 
-fn sanitize_claim_keys(claims: Option<&serde_json::Map<String, Value>>) -> Vec<String> {
+fn sanitize_claim_keys(claims: Option<&std::collections::HashMap<String, Value>>) -> Vec<String> {
     let mut keys = claims
         .into_iter()
         .flat_map(|claims| claims.keys())
@@ -419,7 +419,7 @@ mod tests {
 
     #[test]
     fn sanitize_claim_keys_filters_sensitive_material() {
-        let keys = sanitize_claim_keys(Some(&serde_json::Map::from_iter([
+        let keys = sanitize_claim_keys(Some(&std::collections::HashMap::from_iter([
             ("email".to_owned(), json!("user@example.org")),
             ("name".to_owned(), json!("User")),
             ("access_token".to_owned(), json!("must-not-appear")),

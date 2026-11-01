@@ -9,7 +9,11 @@ import {
 	AppCoreWebAuthnRpMode,
 	AppCoreWebAuthnUnavailableReason,
 } from "../../../api-client";
-import { ConfirmDialog, Dialog } from "../../../components/ui/dialog";
+import {
+	ConfirmDialog,
+	Dialog,
+	DialogClosedBy,
+} from "../../../components/ui/dialog";
 import { IconTile } from "../../../components/ui/icon-tile";
 import { Notice, NoticeTone } from "../../../components/ui/notice";
 import { StatusText, StatusTone } from "../../../components/ui/status-text";
@@ -335,6 +339,7 @@ export function Passkeys(props: {
 				</Switch>
 			</div>
 			<Dialog
+				closedBy={DialogClosedBy.CloseRequest}
 				onClose={() => setDeleting(null)}
 				open={props.checksElsewhere && deleting() !== null}
 				title={t("vault.deleteItInTheDashboard")}
@@ -358,6 +363,7 @@ export function Passkeys(props: {
 				</Show>
 			</Dialog>
 			<ConfirmDialog
+				closedBy={DialogClosedBy.CloseRequest}
 				busy={busy()}
 				confirmLabel={
 					busy() ? t("vault.waitingForYourPasskey") : t("vault.verifyAndDelete")
@@ -390,6 +396,7 @@ export function Passkeys(props: {
 				</Show>
 			</ConfirmDialog>
 			<Dialog
+				closedBy={DialogClosedBy.CloseRequest}
 				onClose={() => setDeleting(null)}
 				open={!props.checksElsewhere && props.canUseTotp && deleting() !== null}
 				title={t("common.deleteName", { name: passkeyName(deleting(), t) })}

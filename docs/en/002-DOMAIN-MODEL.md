@@ -107,6 +107,8 @@ The peer resolves its name from its custom name, its bound spoke’s display nam
 
 ### 4.1 Library
 
+`NormalLibrary` and `VaultLibrary` have the discriminants `normal` and `vault` respectively. They share tables, tree algorithms and revision tracking. Only normal libraries participate in sync and file transfers. Unlocking changes access to a private library without changing its kind. Search and URL lookup report `libraryKind` for each hit.
+
 Represents a logical bookmark space.
 
 Core attributes:
@@ -372,7 +374,7 @@ A persisted plan captures one binding's input snapshot, projection, base and rem
 
 ### 8.1 VaultLibrary
 
-Essentially a `kind=vault` library, but should be treated separately semantically.
+Each private library has its own library ID. Vault manages credentials and grants without a separate container ID.
 
 Characteristics:
 
@@ -381,9 +383,9 @@ Characteristics:
 - Not visible in normal search by default
 - Unlock state has a TTL
 
-### 8.2 UnlockSession
+### 8.2 VaultUnlockSession
 
-Represents temporary access authorization from a user to a vault.
+A grant binds a user, a private library and the current authenticated client context. Each private library requires its own unlock.
 
 Key attributes:
 

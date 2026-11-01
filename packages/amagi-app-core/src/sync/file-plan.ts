@@ -1,3 +1,4 @@
+import { type } from "arktype";
 import { isEqual } from "es-toolkit/predicate";
 import { DocumentFormat } from "../bookmarks/codec";
 import { previewBookmarkUrls } from "../bookmarks/representation";
@@ -9,13 +10,48 @@ import {
 	writeRepresentation,
 } from "../bookmarks/write-policy";
 import { previewBookmarkWriteRisks } from "../bookmarks/write-policy/risks";
-import type { SyncDirection } from "./preset";
+import type { SyncDirection, SyncSelection } from "./preset";
+import { syncSelectionSchema } from "./preset";
+import { isPendingPreview } from "./preview";
 import type { SyncMergePlanResponse } from "./protocol";
 
 export function policyForFilePlan(
 	plan?: Pick<SyncMergePlanResponse, "writePolicy"> | null,
 ) {
 	return plan?.writePolicy ?? defaultWritePolicy(BookmarkWriteTarget.Generic);
+}
+
+/** A plan id identifies the server's immutable input observation. No file or handle is retained. */
+export const filePreviewReferenceSchema = type({
+	planId: "string",
+	bindingId: "string",
+	remoteClock: "number",
+	selection: syncSelectionSchema,
+	inputFormat: "string",
+	outputFormat: type.enumerated(...Object.values(DocumentFormat)),
+});
+export type FilePreviewReference = typeof filePreviewReferenceSchema.infer;
+export function matchesFilePreview(options: {
+	plan?: Pick<
+		SyncMergePlanResponse,
+		"planId" | "bindingId" | "remoteClock" | "expiresAt" | "status"
+	> | null;
+	reference: FilePreviewReference | null;
+	selection: SyncSelection;
+	inputFormat: string;
+	outputFormat: DocumentFormat;
+}) {
+	const { plan, reference } = options;
+	return (
+		!!plan &&
+		!!reference &&
+		plan.planId === reference.planId &&
+		plan.bindingId === reference.bindingId &&
+		reference.inputFormat === options.inputFormat &&
+		reference.outputFormat === options.outputFormat &&
+		isEqual(reference.selection, options.selection) &&
+		isPendingPreview(plan, reference.remoteClock)
+	);
 }
 
 export function filePlanSettings(options: {
@@ -51,7 +87,7 @@ export function filePlanSettings(options: {
 			!applied &&
 			hasInput &&
 			policy.target !== BookmarkWriteTarget.Generic,
-		previewMatches:
+		writePolicyMatches:
 			!hasInput &&
 			plan?.direction === direction &&
 			policy.target === saved.target &&

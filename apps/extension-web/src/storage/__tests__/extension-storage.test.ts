@@ -1,13 +1,53 @@
-import { describe, expect, it } from "vitest";
-import { createExtensionStorageService } from "../extension-storage";
+import { Storage } from "@ethaxon/amagi-app-core/app/ports";
+import { createScopedStorageArea } from "@ethaxon/amagi-app-core/storage";
+import * as Effect from "effect/Effect";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { createExtensionAuthRecordStores } from "../../auth/record-stores";
+import { ExtensionStorageApi, type ExtensionStorageApiTrait } from "../api";
+import {
+	createExtensionStorageService,
+	ExtensionStorageLive,
+} from "../extension-storage";
+
+function storageFor(browser: ExtensionStorageApiTrait) {
+	return Effect.runSync(
+		Storage.pipe(
+			Effect.provide(ExtensionStorageLive),
+			Effect.provideService(ExtensionStorageApi, browser),
+		),
+	);
+}
 
 describe("extension storage service", () => {
+	it("keeps session data in this context when only local storage is available", async () => {
+		const local = createBrowserStorageArea();
+		const browser = { storage: { local } };
+		const first = storageFor(browser);
+		onTestFinished(() => first.session.clear());
+		expect(first.sharedSession).toBeNull();
+		const page = createExtensionAuthRecordStores(first);
+		await page.persistentStorage.set("login", "persisted");
+		await page.sessionStorage.set("temporary", "page only");
+		await first.session.setRaw("reminder", "dismissed");
+		expect(await page.sessionStorage.get("temporary")).toBe("page only");
+		expect([...local.values.values()]).toEqual(["persisted"]);
+		const rebuilt = storageFor(browser);
+		expect(await rebuilt.session.getRaw("reminder")).toBe("dismissed");
+		const auth = createExtensionAuthRecordStores(rebuilt);
+		expect(await auth.persistentStorage.get("login")).toBe("persisted");
+		expect(await auth.sessionStorage.get("temporary")).toBe("page only");
+		await first.session.clear();
+		expect(await auth.persistentStorage.get("login")).toBe("persisted");
+	});
+
 	it("provides raw and json access over local and session storage scopes", async () => {
 		const localStorageArea = createBrowserStorageArea();
 		const sessionStorageArea = createBrowserStorageArea();
-		const storageService = createExtensionStorageService({
+		const browser = {
 			storage: { local: localStorageArea, session: sessionStorageArea },
-		});
+		};
+		const storageService = storageFor(browser);
+		expect(storageService.sharedSession).toBe(storageService.session);
 
 		await storageService.local.setJson("settings", {
 			apiBaseUrl: "http://localhost:7800",
@@ -27,7 +67,7 @@ describe("extension storage service", () => {
 		expect(await storageService.local.getRaw("auth.token")).toBe(
 			"persistent-token",
 		);
-		expect(await storageService.session.getRaw("auth.token")).toBe(
+		expect(await storageFor(browser).sharedSession?.getRaw("auth.token")).toBe(
 			"session-token",
 		);
 		expect(await storageService.local.keys()).toEqual([
@@ -47,7 +87,7 @@ describe("extension storage service", () => {
 		const removeCalls: Array<string | string[]> = [];
 		let getKeysCalls = 0;
 		const base = createBrowserStorageArea();
-		const localStorageArea = {
+		const nativeSession = {
 			...base,
 			async get(key?: string | string[] | Record<string, unknown> | null) {
 				getCalls.push(key);
@@ -63,23 +103,24 @@ describe("extension storage service", () => {
 			},
 		};
 		const storageService = createExtensionStorageService({
-			storage: { local: localStorageArea },
+			storage: { local: createBrowserStorageArea(), session: nativeSession },
 		});
+		const scoped = createScopedStorageArea({
+			area: storageService.session,
+			prefix: "view.",
+		});
+		await storageService.session.setRaw("keep", "1");
+		await scoped.setRaw("a", "1");
+		await scoped.setRaw("b", "2");
 
-		await storageService.local.setRaw("keep", "1");
-		await storageService.session.setRaw("a", "1");
-		await storageService.session.setRaw("b", "2");
-
-		expect(await storageService.session.keys()).toEqual(["a", "b"]);
+		expect(await scoped.keys()).toEqual(["a", "b"]);
 		expect(getKeysCalls).toBe(1);
 		expect(getCalls).toEqual([]);
 
-		await storageService.session.clear();
-		expect(removeCalls).toEqual([
-			["amagi.extension.session.a", "amagi.extension.session.b"],
-		]);
-		expect(await storageService.session.keys()).toEqual([]);
-		expect(await storageService.local.getRaw("keep")).toBe("1");
+		await scoped.clear();
+		expect(removeCalls).toEqual([["view.a", "view.b"]]);
+		expect(await scoped.keys()).toEqual([]);
+		expect(await storageService.session.getRaw("keep")).toBe("1");
 	});
 });
 

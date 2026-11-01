@@ -7,20 +7,12 @@
 		<style>
 			:root {
 				--boot-canvas: #faf7f0;
-				--boot-rail: #f1ebe0;
-				--boot-surface: #fffdf9;
-				--boot-border: rgba(74, 61, 53, 0.12);
 				--boot-ink: #4a3d35;
-				--boot-shimmer: rgba(74, 61, 53, 0.08);
 			}
 			@media (prefers-color-scheme: dark) {
 				:root {
 					--boot-canvas: #252724;
-					--boot-rail: #1e201d;
-					--boot-surface: #2d302b;
-					--boot-border: rgba(244, 238, 226, 0.1);
 					--boot-ink: #f4eee2;
-					--boot-shimmer: rgba(244, 238, 226, 0.09);
 				}
 			}
 			html,
@@ -41,104 +33,33 @@
 					"Segoe UI",
 					sans-serif;
 			}
-			.popup-boot-skeleton {
+			/* Matches the spinner of BootScreen, which follows it. */
+			.popup-boot {
 				position: fixed;
 				inset: 0;
 				display: grid;
-				grid-template-rows: 40px minmax(0, 1fr) 54px;
-				width: 100%;
-				height: 100%;
-				overflow: hidden;
-				background: var(--boot-canvas);
+				place-items: center;
 			}
-			.popup-boot-strip {
-				display: flex;
-				align-items: center;
-				justify-content: space-between;
-				padding: 0 16px;
-				background: var(--boot-rail);
-				font-size: 14px;
-				font-weight: 600;
-				letter-spacing: -0.01em;
+			.popup-boot-spinner {
+				box-sizing: border-box;
+				width: 28px;
+				height: 28px;
+				border: 2px solid color-mix(in srgb, currentcolor 20%, transparent);
+				border-top-color: currentcolor;
+				border-radius: 50%;
+				animation: popup-boot-spin 1s linear infinite;
 			}
-			.popup-boot-body {
-				padding: 16px;
-				display: flex;
-				flex-direction: column;
-				gap: 12px;
-				overflow: hidden;
-			}
-			.popup-boot-card {
-				border-radius: 10px;
-				border: 1px solid var(--boot-border);
-				background: var(--boot-surface);
-				padding: 14px;
-				display: flex;
-				flex-direction: column;
-				gap: 10px;
-			}
-			.popup-boot-line {
-				height: 12px;
-				border-radius: 6px;
-				background: var(--boot-shimmer);
-				animation: popup-boot-pulse 1.3s ease-in-out infinite;
-			}
-			.popup-boot-line.w-40 {
-				width: 40%;
-				height: 16px;
-			}
-			.popup-boot-line.w-75 {
-				width: 75%;
-			}
-			.popup-boot-line.w-55 {
-				width: 55%;
-			}
-			.popup-boot-tabs {
-				display: grid;
-				grid-template-columns: repeat(5, minmax(0, 1fr));
-				gap: 6px;
-				padding: 6px 8px;
-				background: var(--boot-rail);
-			}
-			.popup-boot-tab {
-				border-radius: 8px;
-				background: var(--boot-shimmer);
-			}
-			@keyframes popup-boot-pulse {
-				0%,
-				100% {
-					opacity: 0.55;
-				}
-				50% {
-					opacity: 1;
+			@keyframes popup-boot-spin {
+				to {
+					transform: rotate(360deg);
 				}
 			}
 		</style>
 	</head>
 	<body>
 		<div id="root">
-			<div aria-busy="true" aria-label="Opening Amagi" class="popup-boot-skeleton" role="status">
-				<div class="popup-boot-strip">
-					<span>Amagi</span>
-				</div>
-				<div class="popup-boot-body">
-					<div class="popup-boot-card">
-						<div class="popup-boot-line w-40"></div>
-						<div class="popup-boot-line w-75"></div>
-						<div class="popup-boot-line w-55"></div>
-					</div>
-					<div class="popup-boot-card">
-						<div class="popup-boot-line w-40"></div>
-						<div class="popup-boot-line w-75"></div>
-					</div>
-				</div>
-				<div aria-hidden="true" class="popup-boot-tabs">
-					<div class="popup-boot-tab"></div>
-					<div class="popup-boot-tab"></div>
-					<div class="popup-boot-tab"></div>
-					<div class="popup-boot-tab"></div>
-					<div class="popup-boot-tab"></div>
-				</div>
+			<div aria-label="Opening Amagi" class="popup-boot" role="status">
+				<div class="popup-boot-spinner"></div>
 			</div>
 		</div>
 		<script type="module" src="./main.tsx"></script>

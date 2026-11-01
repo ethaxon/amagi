@@ -40,7 +40,7 @@ export async function createLibrary(page: Page, name: string): Promise<void> {
 		nameField.or(page.getByRole("tree", { name: "Folders" })),
 	).toBeVisible();
 	if (!(await nameField.isVisible())) {
-		await page.getByRole("button", { name: "New library" }).click();
+		await page.getByRole("link", { name: "New library" }).click();
 	}
 	await nameField.fill(name);
 	await page.getByRole("button", { name: "Create library" }).click();

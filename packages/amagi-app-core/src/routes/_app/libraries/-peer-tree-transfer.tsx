@@ -1,12 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/solid-query";
-
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { apiLibrariesQueryKey } from "../../../api-client";
 import { useAppServices } from "../../../app";
 import type { DocumentFormat } from "../../../bookmarks/codec";
-import type {
-	BookmarkWritePolicy,
-	BookmarkWriteTarget,
+import {
+	type BookmarkWritePolicy,
+	type BookmarkWriteTarget,
+	bookmarkWritePolicySchema,
 } from "../../../bookmarks/write-policy";
 import type { BookmarkWriteRisks } from "../../../bookmarks/write-policy/risks";
 import { ConfirmDialog } from "../../../components/ui/dialog";
@@ -18,16 +18,29 @@ import {
 	FileSyncError,
 	scopeFileObservation,
 } from "../../../sync/file-bookmark-sync";
-import { describeFilePreview, filePlanSettings } from "../../../sync/file-plan";
+import {
+	describeFilePreview,
+	type FilePreviewReference,
+	filePlanSettings,
+	filePreviewReferenceSchema,
+	matchesFilePreview,
+} from "../../../sync/file-plan";
 import type { BookmarkTransferNode } from "../../../sync/peer-tree";
 import { parseSyncSelection, type SyncDirection } from "../../../sync/preset";
 import type { SyncResolvePlanRequest } from "../../../sync/protocol";
+import { draftSchema, useDraft, useViewState } from "../../../view-session";
 import { MergePreviewTree } from "../-sync/merge-preview-tree";
 import { WrapperRootCard } from "../-sync/wrapper-root-card";
 import { Exclusions, FolderField } from "../-transfer-parts";
 import { BookmarkWritePolicyFields } from "./-bookmark-write-policy-fields";
 import type { BookmarkTree } from "./-tree-model";
 
+const scopeSchema = draftSchema({
+	excludePaths: "string",
+	excludeTitles: "string",
+	replace: "boolean",
+	override: bookmarkWritePolicySchema.or("null"),
+});
 const fileSyncMessages = {
 	invalidWrapper: "transfer.invalidWrapper",
 	incompleteReplace: "transfer.incompleteReplace",
@@ -50,19 +63,28 @@ interface Props {
 	accept: string;
 }
 
-export function PeerTreeTransfer(props: Props & { tree: BookmarkTree }) {
+export function PeerTreeTransfer(
+	props: Props & {
+		tree: BookmarkTree;
+		onFolderChange: (folderId: string) => void;
+	},
+) {
 	const { t } = useI18n();
-	const [folder, setFolder] = createSignal(() => props.folderId);
+
 	return (
 		<section class="control-stack">
 			<FolderField
 				id="peer-tree-folder"
 				tree={props.tree}
 				label={t("transfer.syncFolder")}
-				value={folder()}
-				onChange={setFolder}
+				value={props.folderId}
+				onChange={props.onFolderChange}
 			/>
-			<Show keyed when={folder()}>
+			<Show
+				keyed
+				when={props.folderId}
+				fallback={<p role="alert">{t("transfer.folderMissing")}</p>}
+			>
 				{(id) => <ScopedTransfer {...props} folderId={id} />}
 			</Show>
 		</section>
@@ -96,9 +118,31 @@ function ScopedTransfer(props: Props) {
 	const services = useAppServices();
 	const cache = useQueryClient();
 
-	const [excludePaths, setExcludePaths] = createSignal("");
-	const [excludeTitles, setExcludeTitles] = createSignal("");
-	const [replace, setReplace] = createSignal(false);
+	const scope = useDraft(() => ({
+		key: ["scope", props.folderId, props.peerId, props.direction],
+		schema: scopeSchema,
+		base: {
+			excludePaths: "",
+			excludeTitles: "",
+			replace: false,
+			override: null as BookmarkWritePolicy | null,
+		},
+	}));
+	const [excludePaths, setExcludePaths] = scope.field("excludePaths");
+	const [excludeTitles, setExcludeTitles] = scope.field("excludeTitles");
+	const [replace, setReplace] = scope.field("replace");
+	const [reference, setReference] = useViewState(() => ({
+		key: ["file-preview", props.folderId, props.peerId, props.direction],
+		initial: null as FilePreviewReference | null,
+		schema: filePreviewReferenceSchema,
+	}));
+	const selectionForPreview = () =>
+		parseSyncSelection({
+			direction: props.direction,
+			paths: excludePaths(),
+			titles: excludeTitles(),
+			replace: replace(),
+		});
 	const [pasted, setPasted] = createSignal("");
 	const [warnings, setWarnings] = createSignal<string[]>([]);
 	const [file, setFile] = createSignal<File | null>(null);
@@ -130,12 +174,10 @@ function ScopedTransfer(props: Props) {
 			queryKey: key(),
 			staleTime: props.peerId ? 0 : Number.POSITIVE_INFINITY,
 			enabled: !!session,
-			queryFn: () => session?.latestPlan() ?? Promise.resolve(null),
+			queryFn: () => session?.readBindingPlan() ?? Promise.resolve(null),
 		};
 	});
-	const [override, setOverride] = createSignal<BookmarkWritePolicy | null>(
-		null,
-	);
+	const [override, setOverride] = scope.field("override");
 	const [unwrap, setUnwrap] = createSignal(false);
 	const settings = createMemo(() =>
 		filePlanSettings({
@@ -147,6 +189,15 @@ function ScopedTransfer(props: Props) {
 			peerId: props.peerId,
 		}),
 	);
+	const matchesPreview = () =>
+		settings().writePolicyMatches &&
+		matchesFilePreview({
+			plan: current.data,
+			reference: reference(),
+			selection: selectionForPreview(),
+			inputFormat: props.inputFormat,
+			outputFormat: props.outputFormat,
+		});
 	const preview = createMemo(() =>
 		describeFilePreview({ plan: current.data, format: props.outputFormat }),
 	);
@@ -194,12 +245,9 @@ function ScopedTransfer(props: Props) {
 					inspectedInput = inspection();
 				if (!settings().canPreview) throw new FileSyncError("previewAgain");
 				const chosen = settings().policy;
-				const selection = parseSyncSelection({
-					direction,
-					paths: excludePaths(),
-					titles: excludeTitles(),
-					replace: replace(),
-				});
+				const selection = selectionForPreview();
+				const inputFormat = props.inputFormat,
+					outputFormat = props.outputFormat;
 				const { nodes, warnings } =
 					inspectedInput ??
 					(input || pasted()
@@ -241,6 +289,20 @@ function ScopedTransfer(props: Props) {
 					previous: plan,
 				});
 				cache.setQueryData(queryKey, next);
+				if (
+					observationSource !== source() ||
+					direction !== props.direction ||
+					session !== sync()
+				)
+					return;
+				setReference({
+					planId: next.planId,
+					bindingId: next.bindingId,
+					remoteClock: next.remoteClock,
+					inputFormat,
+					outputFormat,
+					selection,
+				});
 				setInspected(null);
 				setOverride(null);
 				setUnwrap(false);
@@ -251,7 +313,7 @@ function ScopedTransfer(props: Props) {
 			if (!plan) throw new FileSyncError("previewAgain");
 			const { planId } = plan;
 			if (typeof action === "object" || action === "apply") {
-				if (!settings().previewMatches) throw new FileSyncError("previewAgain");
+				if (!matchesPreview()) throw new FileSyncError("previewAgain");
 				cache.setQueryData(
 					queryKey,
 					action === "apply"
@@ -436,7 +498,7 @@ function ScopedTransfer(props: Props) {
 						<Show when={preview()}>
 							{(previewPlan) => (
 								<Show
-									when={settings().previewMatches}
+									when={matchesPreview()}
 									fallback={<p role="status">{t("transfer.previewAgain")}</p>}
 								>
 									<Show when={plan().wrapperRootSuggestion}>

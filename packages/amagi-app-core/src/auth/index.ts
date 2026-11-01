@@ -16,6 +16,7 @@ export {
 } from "./registry";
 export {
 	type AppCoreAuthEntryFactory,
+	type AuthenticatedIdentity,
 	AuthService,
 	type CreateAppCoreAuthEntryOptions,
 } from "./service";

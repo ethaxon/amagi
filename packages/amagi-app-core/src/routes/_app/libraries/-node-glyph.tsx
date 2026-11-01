@@ -10,9 +10,9 @@ import {
 	Switch,
 } from "solid-js";
 import type { AppCoreBookmarkNodeType } from "../../../api-client";
+import { urlHost } from "../../../bookmarks/url";
 import { IconTile, IconTileTone } from "../../../components/ui/icon-tile";
 import { useOptionalNativeResources } from "../../../resource-grants";
-import { urlHost } from "./-tree-model";
 
 /** Bare folder outline for the tree, where a tile per row would be too heavy. */
 export function FolderGlyph(props: { open: boolean }) {

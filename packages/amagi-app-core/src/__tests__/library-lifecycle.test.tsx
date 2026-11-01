@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
 	AppCoreApi,
 	AppCoreLibraryDuplicatesView,
-	AppCoreLibraryView,
+	NormalLibrary,
 } from "../api-client";
 import { renderApp, testLibrary } from "../testing/app.fixture";
 import { bookmarkNode, libraryNodes } from "../testing/bookmark.fixture";
@@ -19,7 +19,7 @@ vi.mock("solid-sonner", () => ({
 	Toaster: () => null,
 }));
 
-const second: AppCoreLibraryView = {
+const second: NormalLibrary = {
 	...testLibrary,
 	id: "library-2",
 	name: "Work",
@@ -105,7 +105,7 @@ describe("Library settings", () => {
 			nodes: libraryNodes.map((node) => ({ ...node, libraryId: id })),
 		}));
 		const app = await renderApp({
-			path: "/libraries?libraryId=library&folderId=dev",
+			path: "/libraries/library/dev",
 			client: {
 				listLibraries: async () => [testLibrary, second],
 				deleteLibrary,

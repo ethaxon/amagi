@@ -5,10 +5,25 @@ import { createEffect, createUniqueId, Show, untrack } from "solid-js";
 import { useI18n } from "../../i18n";
 import { IconTile, IconTileTone } from "./icon-tile";
 
+/** What closes a dialog besides its own buttons; the values of `closedby`. */
+export const DialogClosedBy = {
+	/** The backdrop and Escape. */
+	Any: "any",
+	/** Escape only: people leave for another app here and click their way back. */
+	CloseRequest: "closerequest",
+	/** Nothing else: what it shows cannot be shown again. */
+	None: "none",
+} as const;
+
+export type DialogClosedBy =
+	(typeof DialogClosedBy)[keyof typeof DialogClosedBy];
+
 export interface DialogProps {
 	open: boolean;
 	title: string;
 	onClose: () => void;
+	/** Defaults to `Any`. */
+	closedBy?: DialogClosedBy;
 	/** A framed icon beside the title. */
 	icon?: JSX.Element;
 	/** Room for a list instead of a short form. */
@@ -40,6 +55,23 @@ export function Dialog(props: DialogProps) {
 		<dialog
 			aria-labelledby={titleId}
 			class="modal"
+			closedby={
+				props.closedBy === DialogClosedBy.None
+					? DialogClosedBy.None
+					: DialogClosedBy.CloseRequest
+			}
+			onCancel={(event) => {
+				// For browsers without `closedby`.
+				if (props.closedBy === DialogClosedBy.None) {
+					event.preventDefault();
+				}
+			}}
+			onKeyDown={(event) => {
+				// They honour that only once in a row, so a second Escape would close it.
+				if (event.key === "Escape" && props.closedBy === DialogClosedBy.None) {
+					event.preventDefault();
+				}
+			}}
 			onClose={() => {
 				// `close()` above can dispatch this event inside the effect.
 				if (untrack(() => props.open)) {
@@ -77,11 +109,15 @@ export function Dialog(props: DialogProps) {
 					<div class="mt-4">{props.children}</div>
 				</div>
 			</Show>
-			<form class="modal-backdrop" method="dialog">
-				<button tabindex={-1} type="submit">
-					{t("common.dismiss")}
-				</button>
-			</form>
+			<Show
+				when={(props.closedBy ?? DialogClosedBy.Any) === DialogClosedBy.Any}
+			>
+				<form class="modal-backdrop" method="dialog">
+					<button tabindex={-1} type="submit">
+						{t("common.dismiss")}
+					</button>
+				</form>
+			</Show>
 		</dialog>
 	);
 }
@@ -93,6 +129,7 @@ export function ConfirmDialog(props: {
 	destructive?: boolean;
 	/** Already confirmed; what was asked for is under way. */
 	busy?: boolean;
+	closedBy?: DialogClosedBy;
 	onConfirm: () => void;
 	onCancel: () => void;
 	children?: JSX.Element;
@@ -100,6 +137,7 @@ export function ConfirmDialog(props: {
 	const { t } = useI18n();
 	return (
 		<Dialog
+			closedBy={props.closedBy}
 			onClose={() => props.onCancel()}
 			icon={
 				<Show when={props.destructive}>

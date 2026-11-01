@@ -28,6 +28,7 @@ function result(id: string, title = id): AppCoreSearchResultItemView {
 				readingState: null,
 			},
 		}),
+		libraryKind: "normal" as const,
 		libraryName: "Daily library",
 		path: ["Daily library", "Development"],
 	};
@@ -76,7 +77,7 @@ describe("Search route", () => {
 		expect(link.textContent).toContain("https://rust.example/");
 		expect(link.textContent).toContain("Daily library / Development");
 		expect(link.getAttribute("href")).toBe(
-			"/libraries?libraryId=library&folderId=dev&nodeId=rust",
+			"/libraries/library/dev?nodeId=rust",
 		);
 		expect(app.solidDiagnostics()).toEqual([]);
 	});
@@ -143,7 +144,12 @@ describe("Search route", () => {
 				listLibraries: async () => [
 					testLibrary,
 					{ ...testLibrary, id: "second", name: "Second" },
-					{ ...testLibrary, id: "vault", name: "Secrets", kind: "vault" },
+					{
+						...testLibrary,
+						id: "vault",
+						name: "Secrets",
+						kind: "vault" as const,
+					},
 				],
 			},
 		});
@@ -275,6 +281,7 @@ describe("Search route", () => {
 									...result("secret", "Secret").node,
 									libraryId: "vault",
 								},
+								libraryKind: "vault" as const,
 								libraryName: "Private",
 							},
 						],
@@ -285,7 +292,20 @@ describe("Search route", () => {
 		);
 		const app = await renderApp({
 			path: "/search?q=rust",
-			client: { searchBookmarks },
+			client: {
+				searchBookmarks,
+				listVaultLibraries: async () => [
+					{
+						...testLibrary,
+						kind: "vault",
+						id: "vault",
+						unlocked: true,
+						unlockSessionId: "session",
+						expiresAt: "2999-01-01T00:00:00Z",
+						authMethod: "webauthn",
+					},
+				],
+			},
 		});
 		expect(await screen.findByText("1 match")).toBeTruthy();
 		const toggle = screen.getByRole<HTMLInputElement>("checkbox", {
@@ -303,11 +323,11 @@ describe("Search route", () => {
 		const secret = screen.getByRole("link", { name: /Secret/ });
 		expect(secret.textContent).toContain("In a vault");
 		expect(secret.getAttribute("href")).toBe(
-			"/vault?libraryId=vault&folderId=dev&nodeId=secret",
+			"/vault/libraries/vault/dev?nodeId=secret",
 		);
 		const normal = screen.getByRole("link", { name: /Rust/ });
 		expect(normal.textContent).not.toContain("In a vault");
-		expect(normal.getAttribute("href")).toContain("/libraries?");
+		expect(normal.getAttribute("href")).toContain("/libraries/");
 
 		app.history.push("/libraries");
 		await waitFor(() =>

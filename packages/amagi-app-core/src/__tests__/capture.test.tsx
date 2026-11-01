@@ -11,12 +11,12 @@ import {
 	APP_CORE_CAPTURE_TARGET_STORAGE_KEY,
 	type AppCoreTabCaptureClient,
 } from "../capture";
-import { createI18n } from "../i18n";
 import {
 	draftFromShare,
 	parseWebAddress,
 	sessionFolderTitle,
-} from "../routes/_app/-capture/capture-model";
+} from "../capture/draft";
+import { createI18n } from "../i18n";
 import { createMemoryStorageService } from "../storage";
 import { renderApp, testLibrary } from "../testing/app.fixture";
 import { bookmarkNode, libraryNodes } from "../testing/bookmark.fixture";
@@ -45,6 +45,7 @@ const found: AppCoreLookupNodesByUrlResponse = {
 				title: "The guide",
 				url: "https://example.com/guide",
 			}),
+			libraryKind: "normal" as const,
 			libraryName: "Daily library",
 			path: ["Daily", "Dev", "Rust"],
 		},
@@ -64,7 +65,7 @@ function fakeTabs(
 			{ url: "https://two.example/a", title: "" },
 			{ url: "https://one.example/", title: "One again" },
 		],
-		consumePendingContextCapture: async () => null,
+
 		...overrides,
 	};
 }
@@ -234,7 +235,28 @@ describe("Capture route", () => {
 	});
 
 	it("looks an address up once typing pauses and links to where it is", async () => {
-		const lookupNodesByUrl = vi.fn<Lookup>(async () => found);
+		const lookupNodesByUrl = vi.fn<Lookup>(async () => ({
+			...found,
+			matches: [
+				...found.matches,
+				{
+					libraryKind: "vault",
+					node: bookmarkNode({ id: "secret", title: "Private" }),
+					libraryName: "Vault",
+					path: [],
+				},
+				{
+					libraryKind: "normal",
+					node: bookmarkNode({
+						id: "removed",
+						title: "Deleted",
+						isDeleted: true,
+					}),
+					libraryName: "Daily",
+					path: [],
+				},
+			],
+		}));
 		const app = await renderApp({
 			path: "/capture",
 			client: { lookupNodesByUrl },
@@ -248,9 +270,11 @@ describe("Capture route", () => {
 			[{ url: "https://example.com/guide" }],
 		]);
 		expect(link.getAttribute("href")).toBe(
-			"/libraries?libraryId=library&folderId=rust&nodeId=book",
+			"/libraries/library/rust?nodeId=book",
 		);
 		expect(screen.getByText("Already saved")).toBeTruthy();
+		expect(screen.queryByText("Private")).toBeNull();
+		expect(screen.queryByText("Deleted")).toBeNull();
 		expect(screen.getByText(/Daily \/ Dev \/ Rust/)).toBeTruthy();
 		// It informs; it does not stop anyone.
 		expect((await saveButton()).disabled).toBe(false);
@@ -278,6 +302,28 @@ describe("Capture route", () => {
 		fail(new Error("server is down"));
 		expect(await screen.findByText(/You can save it anyway/)).toBeTruthy();
 		expect(title.value).toBe("Slow");
+		expect(app.solidDiagnostics()).toEqual([]);
+	});
+
+	it("takes no edits while saving, and gives the form back on failure", async () => {
+		const saving = Promise.withResolvers<never>();
+		const createNode = vi.fn(() => saving.promise);
+		const app = await renderApp({
+			path: "/capture?url=https%3A%2F%2Fa.example%2F&title=A",
+			client: { createNode },
+		});
+		const title = await field("Title");
+		fireEvent.click(await saveButton());
+		await waitFor(() => expect(createNode).toHaveBeenCalledOnce());
+		// Disabling the group is what disables every control in it.
+		const group = title.closest("fieldset");
+		await waitFor(() => expect(group?.disabled).toBe(true));
+		for (const name of ["Address", "Folder", "Tags", "Notes"])
+			expect(group?.contains(await field(name))).toBe(true);
+		saving.reject(new Error("server is down"));
+		await screen.findByText("server is down");
+		await waitFor(() => expect(group?.disabled).toBe(false));
+		expect(title.value).toBe("A");
 		expect(app.solidDiagnostics()).toEqual([]);
 	});
 
@@ -317,7 +363,12 @@ describe("Capture route", () => {
 				listLibraries: async () => [
 					testLibrary,
 					{ ...testLibrary, id: "second", name: "Second" },
-					{ ...testLibrary, id: "vault", name: "Secrets", kind: "vault" },
+					{
+						...testLibrary,
+						id: "vault",
+						name: "Secrets",
+						kind: "vault" as const,
+					},
 				],
 			},
 		});
@@ -377,24 +428,6 @@ describe("Capture route in a browser extension", () => {
 		);
 		expect((await field("Title")).value).toBe("The tab");
 		expect(app.solidDiagnostics()).toEqual([]);
-	});
-
-	it("prefers what the context menu was used on", async () => {
-		const getActiveTab = vi.fn(async () => null);
-		await renderApp({
-			path: "/capture",
-			tabCapture: fakeTabs({
-				getActiveTab,
-				consumePendingContextCapture: async () => ({
-					url: "https://menu.example/",
-					title: "Menu",
-				}),
-			}),
-		});
-		await waitFor(async () =>
-			expect((await field("Address")).value).toBe("https://menu.example/"),
-		);
-		expect(getActiveTab).not.toHaveBeenCalled();
 	});
 
 	it("leaves alone what someone has started typing, until asked", async () => {

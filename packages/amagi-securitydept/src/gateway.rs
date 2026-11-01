@@ -11,7 +11,7 @@ use securitydept_core::{
             BackendOidcModeAuthService, BackendOidcModeAuthorizeQuery,
             BackendOidcModeMetadataRedemptionRequest, BackendOidcModeMetadataRedemptionResponse,
             BackendOidcModeRefreshPayload, BackendOidcModeRuntime, BackendOidcModeUserInfoRequest,
-            MokaPendingAuthStateMetadataRedemptionStore,
+            BackendOidcModeUserInfoResponse, MokaPendingAuthStateMetadataRedemptionStore,
         },
         frontend_oidc_mode::{
             FrontendOidcModeConfigProjection, FrontendOidcModeRuntime, FrontendOidcModeService,
@@ -26,7 +26,7 @@ use crate::{
     model::{
         ResolvedSecurityDeptSourceConfig, SecurityDeptHttpResponse, SecurityDeptOidcGateway,
         SecurityDeptOidcSourceEntry, SecurityDeptOidcSourceHostConfig, SecurityDeptSourceClients,
-        VerifiedBearerPrincipalFacts, VerifiedOidcUserInfo,
+        VerifiedBearerPrincipalFacts,
     },
     paths::{
         backend_oidc_redirect_path, frontend_oidc_config_projection_path,
@@ -173,7 +173,7 @@ impl SecurityDeptOidcGateway {
         source: &str,
         request: &BackendOidcModeUserInfoRequest,
         access_token: &str,
-    ) -> Result<VerifiedOidcUserInfo, SecurityDeptError> {
+    ) -> Result<BackendOidcModeUserInfoResponse, SecurityDeptError> {
         let source_entry = self.source_entry(source)?;
         let clients = self.source_clients(source_entry, source).await?;
         let service = backend_auth_service(source_entry, &clients)?;
@@ -181,13 +181,6 @@ impl SecurityDeptOidcGateway {
         service
             .user_info(request, access_token)
             .await
-            .map(|response| VerifiedOidcUserInfo {
-                subject: response.subject,
-                display_name: response.display_name,
-                picture: response.picture,
-                issuer: response.issuer,
-                claims: response.claims.map(|claims| claims.into_iter().collect()),
-            })
             .map_err(|error| SecurityDeptError::from_securitydept(source, &error))
     }
 

@@ -28,6 +28,7 @@ export const zhCnSyncPlan = {
 	"syncPlan.autoMergedCount": "已自动合并 {count} 项",
 	"syncPlan.blockedByConflicts": "解决 {count} 个冲突后即可应用。",
 	"syncPlan.blockedByDraft": "此计划尚不能应用。",
+	"syncPlan.reopenFailed": "无法核实上次预览是否仍然有效。合并前请重新预览。",
 	"syncPlan.blockedByExpiry": "此预览已过期，请重新预览。",
 	"syncPlan.blockedByFinished": "此计划已应用。",
 	"syncPlan.blockedByWrapper": "请先选择如何处理外层文件夹。",

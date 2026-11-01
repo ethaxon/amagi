@@ -1,7 +1,7 @@
 import type {
 	AppCoreApi,
 	AppCoreLibraryTreeView,
-	AppCoreLibraryView,
+	NormalLibrary,
 	SyncProfileDetailView,
 } from "@ethaxon/amagi-app-core/api-client";
 import type { QueryOptions } from "@tanstack/solid-query";
@@ -20,9 +20,9 @@ export const dashboardQueryKeys = {
 export function dashboardLibrariesQueryOptions(
 	client: LibrariesClient,
 ): QueryOptions<
-	AppCoreLibraryView[],
+	NormalLibrary[],
 	Error,
-	AppCoreLibraryView[],
+	NormalLibrary[],
 	typeof dashboardQueryKeys.libraries
 > {
 	return {

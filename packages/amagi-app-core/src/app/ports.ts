@@ -1,7 +1,7 @@
 import * as Context from "effect/Context";
 import type { AppCoreAuthEntryFactory } from "../auth/service";
 import type { WebAuthnClient } from "../auth/webauthn";
-import type { AppCoreTabCaptureClient } from "../capture";
+import type { AppCoreCapturedPage, AppCoreTabCaptureClient } from "../capture";
 import type { HttpService } from "../http/service";
 import type { AppCoreSettingsInitializer } from "../settings/service";
 import type { StorageService } from "../storage/service";
@@ -63,6 +63,10 @@ export const ScheduledSync = Context.Reference<ScheduledSyncClient | null>(
 	"amagi/ScheduledSync",
 	{ defaultValue: () => null },
 );
+/** A host may have a page waiting to be saved when it opens. */
+export const CaptureRequest = Context.Reference<
+	(() => Promise<AppCoreCapturedPage | null>) | null
+>("amagi/CaptureRequest", { defaultValue: () => null });
 /** Reads the browser's tabs; `null` for hosts that cannot. */
 export const TabCapture = Context.Reference<AppCoreTabCaptureClient | null>(
 	"amagi/TabCapture",

@@ -2,16 +2,20 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
+import { combineLatest, filter, switchMap, take, takeUntil } from "rxjs";
 import { createAppCoreApiClientFactory } from "../api-client/client";
 import { createDefaultAuthHttpInterceptor } from "../auth/http-interceptor";
+import { LoginSessionStorage } from "../auth/login-session-storage";
 import { AuthService } from "../auth/service";
-import { CaptureTargets } from "../capture";
+import { CaptureService } from "../capture";
 import { createFetchHttpService } from "../http/service";
 import { ServerConnectionService } from "../server-connection/service";
 import { SettingsService } from "../settings/service";
+import { ViewSessionService } from "../view-session/service";
 import { createAppCoreDestroyRef } from "./destroy-ref";
 import {
 	AuthEntryFactory,
+	CaptureRequest,
 	FetchImpl,
 	HostConfig,
 	InstallationLoader,
@@ -79,7 +83,14 @@ export class ServerConnection extends Context.Service<ServerConnection>()(
 
 export class Auth extends Context.Service<Auth>()("amagi/Auth", {
 	make: Effect.gen(function* () {
+		const { sharedSession } = yield* Storage;
 		const service = new AuthService({
+			loginStorage: sharedSession
+				? new LoginSessionStorage({
+						area: sharedSession,
+						crypto: (yield* HostConfig).crypto,
+					})
+				: null,
 			fetchImpl: yield* FetchImpl,
 			destroyRef: yield* Lifetime,
 			settingsService: yield* Settings,
@@ -116,24 +127,68 @@ export class AuthenticatedHttp extends Context.Service<AuthenticatedHttp>()(
 export class ApiClient extends Context.Service<ApiClient>()("amagi/ApiClient", {
 	make: Effect.gen(function* () {
 		const load = yield* InstallationLoader;
-		const { clientApp } = yield* HostConfig;
+		const { clientApp, crypto } = yield* HostConfig;
+		const auth = yield* Auth;
+		const lifetime = yield* Lifetime;
+		// Keep the proof in memory only. Token renewal leaves the login intact.
+		let vaultContext: string | undefined;
+		const subscription = auth.loginInvalidated$.subscribe(() => {
+			vaultContext = undefined;
+		});
+		lifetime.onDestroy(() => subscription.unsubscribe());
 		const { local } = yield* Storage;
-		return createAppCoreApiClientFactory(yield* AuthenticatedHttp, () =>
-			load({ clientApp, storage: local }),
-		);
+		return createAppCoreApiClientFactory({
+			httpService: yield* AuthenticatedHttp,
+			vaultContext: () => (vaultContext ??= crypto.randomUuid()),
+			loadInstallation: () => load({ clientApp, storage: local }),
+		});
 	}),
 }) {
 	static readonly layer = Layer.effect(this, this.make);
 }
 
-export class CaptureTargetsService extends Context.Service<CaptureTargetsService>()(
-	"amagi/CaptureTargets",
+export class ViewSession extends Context.Service<ViewSession>()(
+	"amagi/ViewSession",
 	{
 		make: Effect.gen(function* () {
-			return new CaptureTargets({ storageService: yield* Storage });
+			return new ViewSessionService({
+				destroyRef: yield* Lifetime,
+				authService: yield* Auth,
+				resumes: (yield* HostConfig).resumesViewSession === true,
+			});
 		}),
 	},
 ) {
+	static readonly layer = Layer.effect(this, this.make);
+}
+
+export class Capture extends Context.Service<Capture>()("amagi/Capture", {
+	make: Effect.gen(function* () {
+		const viewSession = yield* ViewSession;
+		const capture = new CaptureService({
+			crypto: (yield* HostConfig).crypto,
+			storageService: yield* Storage,
+			viewSession,
+		});
+		const receive = yield* CaptureRequest;
+		if (receive) {
+			const auth = yield* Auth;
+			const lifetime = yield* Lifetime;
+			combineLatest([auth.isAuthenticated$, viewSession.opened$])
+				.pipe(
+					filter(([authenticated]) => authenticated),
+					take(1),
+					switchMap(() => receive().catch(() => null)),
+					takeUntil(auth.loginInvalidated$),
+					takeUntil(lifetime.destroyed$),
+				)
+				.subscribe((page) => {
+					if (page) capture.begin(page);
+				});
+		}
+		return capture;
+	}),
+}) {
 	static readonly layer = Layer.effect(this, this.make);
 }
 
@@ -148,7 +203,8 @@ export class App extends Context.Service<App>()("amagi/App", {
 			localBookmarkSync: yield* LocalBookmarkSync,
 			scheduledSync: yield* ScheduledSync,
 			tabCapture: yield* TabCapture,
-			captureTargets: yield* CaptureTargetsService,
+			capture: yield* Capture,
+			viewSession: yield* ViewSession,
 			storageService: yield* Storage,
 			requestOriginPermission: yield* OriginPermission,
 			webAuthn: yield* WebAuthn,
@@ -171,10 +227,8 @@ export type AppHostLayer<E = never> = Layer.Layer<
 	Lifetime
 >;
 
-const domainLayer = Layer.mergeAll(
-	ApiClient.layer,
-	CaptureTargetsService.layer,
-).pipe(
+const domainLayer = Layer.mergeAll(ApiClient.layer, Capture.layer).pipe(
+	Layer.provideMerge(ViewSession.layer),
 	Layer.provideMerge(AuthenticatedHttp.layer),
 	Layer.provideMerge(Auth.layer),
 	Layer.provideMerge(ServerConnection.layer),

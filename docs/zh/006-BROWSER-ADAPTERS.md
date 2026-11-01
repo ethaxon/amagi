@@ -203,14 +203,21 @@ WXT 只用于：
 - manifest 不引入 `<all_urls>`
 - 默认本地开发 host permission 只允许 `http://localhost/*` 与 `http://127.0.0.1/*`
 - 选项页和后台同步从 `amagi.client.settings` 读取同一份 `ClientSettings`，统一校验 API 地址与认证来源。未配置时扩展不会自行连接开发服务器。
-- extension app-core host 应提供一套 generic `StorageService`，底层封装 browser local/session storage area；Client Settings、auth 的 persistent/session record store 与其它领域数据都应从这套 raw storage boundary 派生自己的 key 与 codec，避免在 popup/options/background 控制器里重复拼接 storage key 与 prefix
+- 扩展页面和后台通过 `ExtensionStorageLive` 注入同一个类型的 `StorageService`。宿主将 `storage.local` 用于设置、登录记录和同步状态，将原生 `storage.session` 声明为可共享的内存区域。此时 `sharedSession` 和 `session` 指向同一存储区。没有原生会话区时，`sharedSession` 为 `null`，`session` 只使用当前 JavaScript realm 的内存，禁止回退到 `local`。
+- 弹窗、选项页、侧栏和后台 Worker 各有独立的 realm。重建同一 realm 内的 Effect 容器会保留内存数据。页面重载或 Worker 重启会丢弃该 realm 的数据。
+- 认证适配器在页面和后台复用 `createExtensionAuthRecordStores`。SecurityDept 后端 OIDC 模式通过 `persistentStorage` 恢复登录，由路由接收回调。认证的临时记录使用 `sessionStorage`，与持久登录记录分区。
+- 扩展只用原生 `storage.session` 保存视图会话。不可用时关闭恢复。仅 Popup 在挂载前通过 `AuthService.openLoginStorage({ namespace: "view" })` 打开当前登录的视图存储区。认证服务根据规范化的 API 地址、OIDC 来源和 SecurityDept 的 `metadata.principal.subject` 确定归属。主体缺失时不开放存储区。
+- 认证领域的 `LoginSessionStorage` 管理扩展页面共享的登录代次。令牌续期保留存储区。登出、发起新登录、切换主体或连接时，认证服务更新代次并清理失效存储区。已分配的存储区始终绑定原登录，旧页面晚到的写入无法覆盖新登录的数据。选项页和侧边栏即使不恢复视图，也会触发相同的失效处理。
+- `ViewSessionService` 校验快照版本、地址、条目和时限。读取完成后仅在原登录仍有效时发布恢复结果。五分钟从最后一次导航、编辑或 15 秒心跳计时。过期快照在下次读取时拒绝并尝试清空当前视图存储区。
 - popup 是 extension 的主操作面，提供登录/清理认证、云端书签 CRUD、搜索、sync preview/apply、HTML import/export 与 native browser tree transfer 的主要入口；options 主要承载连接设置、权限、调试、长表单和高级配置，并与 popup/side panel 复用同一套 routes 与 feature components
 - 后台同步通过共享 SecurityDept 客户端与扩展存储恢复当前来源的会话；后台不挂载 SolidJS 页面服务容器，也不接受手填 bearer。
 - 自托管 HTTPS 使用 `optional_host_permissions: ["https://*/*"]`。安装时不授予任何项：检查或保存非 localhost 的 HTTPS 地址时，通过宿主能力 `requestOriginPermission` 只申请 `https://<host>/*`。Firefox 要求在点击内、任何 await 之前发起申请；不允许弹出提示时由 `permissions.contains` 给出结果。manifest 检查验证这两个列表
 - API 权限恰好是 `bookmarks`、`storage`、`tabs`、`contextMenus`、`alarms`，Chrome 另有 `sidePanel`；manifest 检查拒绝任何其他权限。`tabs` 只用于读取用户将要保存的内容，`alarms` 只用于唤醒后台扫描
 - 宿主能力 `AppCoreTabCaptureClient` 读取当前标签页和本窗口的标签页，只保留 `http(s)` 页面
-- 右键菜单项（英文 `Save page to Amagi` / `Save link to Amagi`，中文对应本地化标题）在安装时按已存语言偏好（`system` 时按浏览器语言）创建，并在 `storage.onChanged` 时动态更新，同时避免向后台 worker 打包全量 UI 词典。点击后地址在 session storage 中至多保留十分钟，并打开 popup 的 `/capture`，由它取用一次。两者都在任何 await 之前启动，因为 Firefox 只允许在点击内打开 popup；无法打开时在标签页打开 `options.html?capture`
-- 当服务端在 `[clients.<key>]` 中声明扩展客户端并将其加入 `vault.webauthn.allow_clients`（或 `vault.webauthn.additional_origins`）时，扩展页面（`chrome-extension://<id>`，以及 Firefox 150+ 结合 `internal_uuid` 与 `webauthn_origin_hash` 的 `moz-extension://`）可直接原生注册和验证 Passkey：默认采用绑定当前扩展 origin 的方案 A，也支持在具备对应 host permission 时与 Dashboard 共享 `vault.webauthn.rp_id` 的方案 B（认证自动优先方案 A、回退方案 B）。当 `GET /api/v1/vault/config` 返回 `callerOriginAllowed = false` 时，Vault 页面会隐藏当前扩展页的 Passkey 注册与解锁入口，并引导使用 TOTP 或前往 Dashboard；Passkey 列表会逐条展示在当前扩展页的可用性与不可用原因。扩展同时支持跨域名 TOTP 验证码与一次性恢复码解锁 Vault 及完成 step-up，也可继续在 Dashboard 解锁并共享账户级解锁会话
+- 右键菜单项（英文 `Save page to Amagi` / `Save link to Amagi`，中文对应本地化标题）在安装时按已存语言偏好（`system` 时按浏览器语言）创建，并在 `storage.onChanged` 时动态更新，同时避免向后台 worker 打包全量 UI 词典。点击时立即请求打开 popup，以满足 Firefox 对用户手势的要求。无法打开 popup 时，扩展在新标签页打开 `options.html?capture`，在设置页上显示同一对话框。
+- 后台 Effect 层将 `StorageService.session` 注入 `CaptureRequestStore`。右键菜单通过 `PendingCaptureRequests` 写入请求，后台消息处理器从同一实例领取。缺少原生会话区时，后台停止即丢失尚未交付的请求。popup 和捕获用的设置页通过宿主提供的 `CaptureRequest` 领取请求。后台依次处理写入和 `amagi.capture.take` 消息，读取时删除记录并丢弃已满十分钟的请求。只有尚未交付的输入使用这一时限。
+- 完成认证并读取视图快照后即领取请求，不等待页面导航或列表加载，交给 `CaptureService.begin` 创建带独立 ID 的捕获任务。任务由当前登录的视图会话持有，跨普通路由保留。任务 ID、编辑版本和草稿均不写入后台请求存储或路由地址。表单不监听浏览器存储或后台消息。
+- 当服务端在 `[clients.<key>]` 中声明扩展客户端并将其加入 `vault.webauthn.allow_clients`（或 `vault.webauthn.additional_origins`）时，扩展页面（`chrome-extension://<id>`，以及 Firefox 150+ 结合 `internal_uuid` 与 `webauthn_origin_hash` 的 `moz-extension://`）可直接原生注册和验证 Passkey：默认采用绑定当前扩展 origin 的方案 A，也支持在具备对应 host permission 时与 Dashboard 共享 `vault.webauthn.rp_id` 的方案 B（认证自动优先方案 A、回退方案 B）。当 `GET /api/v1/vault/config` 返回 `callerOriginAllowed = false` 时，Vault 页面会隐藏当前扩展页的 Passkey 注册与解锁入口，并引导使用 TOTP 或前往 Dashboard；Passkey 列表会逐条展示在当前扩展页的可用性与不可用原因。扩展同时支持跨域名 TOTP 验证码与一次性恢复码解锁 Vault 及完成 step-up。共享 Passkey 的页面仍需各自解锁。
 - `just dev` 和 `just dev-extension-chrome` 通过 `pnpm dev:chrome` 启动 WXT。Chrome for Testing 使用独立的持久化目录 `apps/extension-web/.wxt/chrome-for-testing-data`，重开浏览器时仍使用相同的可执行文件和目录。每次启动使用独立的开发后台脚本地址和就绪回调地址，扩展目录及 ID 保持稳定。只有本次构建的后台服务初始化完成后才回报就绪，避免持久化目录唤醒旧后台时误判。浏览器打开后 15 秒内未收到回报，或构建完成后启动浏览器失败，命令会关闭本次实例并重试一次。再次失败时报告错误。构建失败直接报告。
 
 ### 4.5 不建议做的事情
@@ -363,11 +370,12 @@ Safari 文件预设保留原始 URL 拼写，包括主机名大小写和显式�
 | 目录 | 职责 |
 | --- | --- |
 | `bookmarks/` | 判断书签读写与分隔符支持情况、读取快照、解析原生 ID、执行本地操作 |
-| `storage/` | 将 `browser.storage` 适配成通用的本地和会话存储 |
+| `storage/` | 适配本地与会话存储，提供当前 JavaScript realm 独享的内存存储 |
 | `sync/` | 定义同步消息，处理页面请求，调度扫描与自动应用。由 `createSyncStorage(storage.local)` 持久化同步状态 |
 | `auth/` | 读取连接配置，按服务器和认证来源维护后台登录会话 |
 | `capture/` | 读取标签页、处理右键菜单、暂存待保存的页面或链接 |
 | `permissions/` | 申请具体来源的访问权限 |
+| `view-session.ts` | 为刚关闭的 popup 提供保留页面与未提交内容的存储区 |
 
 ### 8.3 WXT 入口与装配
 

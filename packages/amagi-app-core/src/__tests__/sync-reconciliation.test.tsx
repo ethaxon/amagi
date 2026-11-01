@@ -1,6 +1,12 @@
 // @vitest-environment happy-dom
 
-import { fireEvent, screen, waitFor, within } from "@solidjs/testing-library";
+import {
+	cleanup,
+	fireEvent,
+	screen,
+	waitFor,
+	within,
+} from "@solidjs/testing-library";
 import { flush } from "solid-js";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createI18n, loadMessageCatalog } from "../i18n";
@@ -16,6 +22,7 @@ import {
 	mergePlanRows,
 	searchMergePlanRows,
 } from "../routes/_app/-sync/merge-plan-model";
+import { createMemoryStorageArea, type StorageArea } from "../storage";
 import type {
 	BookmarkAnchor,
 	LocalBookmarkSyncClient,
@@ -23,7 +30,7 @@ import type {
 	LocalMergePlanItem,
 	SyncPeerBindingView,
 } from "../sync";
-import { renderApp, testLibrary } from "../testing/app.fixture";
+import { leftIn, renderApp, testLibrary } from "../testing/app.fixture";
 
 const { toastMock } = vi.hoisted(() => ({
 	toastMock: { success: vi.fn(), error: vi.fn() },
@@ -137,7 +144,7 @@ function planOf(
 		baseClock: 40,
 		remoteClock: 42,
 		isInitialReconcile: false,
-		expiresAt: "2026-12-01T15:00:00Z",
+		expiresAt: "2999-12-01T15:00:00Z",
 		summary: {
 			autoResolvedCount: items.filter((entry) => entry.tier === "auto_resolved")
 				.length,
@@ -209,8 +216,11 @@ async function open(
 	return { app, panel };
 }
 
-async function openPreview(client: LocalBookmarkSyncClient) {
-	const opened = await open(client);
+async function openPreview(
+	client: LocalBookmarkSyncClient,
+	options?: Parameters<typeof open>[1],
+) {
+	const opened = await open(client, options);
 	const button = await enabledButton(opened.panel, "Preview merge");
 	fireEvent.click(button);
 	const preview = await within(opened.panel).findByRole("region", {
@@ -422,7 +432,12 @@ describe("Peer binding bar", () => {
 			client: {
 				listLibraries: async () => [
 					testLibrary,
-					{ ...testLibrary, id: "vault", kind: "vault", name: "Secrets" },
+					{
+						...testLibrary,
+						id: "vault",
+						kind: "vault" as const,
+						name: "Secrets",
+					},
 				],
 			},
 		});
@@ -1559,5 +1574,55 @@ describe("merge plan model", () => {
 				t,
 			),
 		).toBe("此预览已过期，请重新预览。");
+	});
+});
+
+describe("a preview left on screen by a closed host", () => {
+	const keptPreview = async (area: StorageArea) => {
+		const key = (await area.keys()).find((name) => name.includes("preview"));
+		return key && JSON.stringify(await area.getJson(key));
+	};
+	const left = async () => {
+		const area = createMemoryStorageArea();
+		await openPreview(syncClient(), { viewSession: area });
+		await waitFor(async () => expect(await keptPreview(area)).toBeTruthy());
+		const copy = await leftIn(area);
+		cleanup();
+		return { path: undefined, viewSession: copy };
+	};
+
+	it("comes back once checked, without applying it", async () => {
+		const reopenPreview = vi.fn(async () => planOf([]));
+		const client = { ...syncClient(), reopenPreview };
+		const host = await left();
+		const { panel, app } = await open(client, host);
+		await within(panel).findByRole("region", { name: "Merge preview" });
+		expect(reopenPreview).toHaveBeenCalledExactlyOnceWith({
+			planId: "plan-1",
+			binding: expect.objectContaining({
+				id: "binding-1",
+				localAnchorExternalId: "1",
+			}),
+		});
+		expect(client.preview).not.toHaveBeenCalled();
+		expect(client.applyAndAck).not.toHaveBeenCalled();
+		expect(await keptPreview(host.viewSession)).toContain("plan-1");
+		expect(app.solidDiagnostics()).toEqual([]);
+	});
+
+	it("says once that it no longer holds, and makes way for a new one", async () => {
+		const client = { ...syncClient(), reopenPreview: vi.fn(async () => null) };
+		const host = await left();
+		const { panel } = await open(client, host);
+		await within(panel).findByText(/previous preview could not be verified/);
+		expect(await keptPreview(host.viewSession)).toBeUndefined();
+		fireEvent.click(await enabledButton(panel, "Preview merge"));
+		await within(panel).findByRole("region", { name: "Merge preview" });
+		expect(
+			within(panel).queryByText(/previous preview could not be verified/),
+		).toBeNull();
+		await waitFor(async () =>
+			expect(await keptPreview(host.viewSession)).toContain("plan-1"),
+		);
 	});
 });

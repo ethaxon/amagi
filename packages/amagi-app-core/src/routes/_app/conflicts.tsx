@@ -75,7 +75,8 @@ const resolutionQuestions: Record<AppCoreConflictResolution, SimpleMessageKey> =
 	};
 
 export const Route = createFileRoute("/_app/conflicts")({
-	validateSearch: conflictsSearchSchema,
+	staticData: { resume: true },
+	validateSearch: conflictsSearchSchema.onUndeclaredKey("delete"),
 	component: ConflictsRoute,
 });
 

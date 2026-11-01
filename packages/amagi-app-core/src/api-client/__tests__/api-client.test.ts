@@ -11,12 +11,35 @@ import type { AppCoreBatchNodesAction } from "../contract";
 
 function clientFor(httpService: HttpService) {
 	return new AppCoreApiClient({
+		vaultContext: () => "test-context",
 		apiBaseUrl: "http://127.0.0.1:7800",
 		oidcSource: "default",
 		httpService,
 	});
 }
 describe("AppCoreApiClient", () => {
+	it("keeps vault context on private operations and explicit cross-library reads", async () => {
+		const calls: Array<[string, string | null]> = [];
+		const client = clientFor({
+			async request(input) {
+				calls.push([
+					String(input.url),
+					new Headers(input.headers).get("x-amagi-vault-context"),
+				]);
+				return Response.json({});
+			},
+		});
+		await client.getLibraryTree("a");
+		await client.vaultLibraries.getLibraryTree("a");
+		await client.vaultLibraries.getNode("n");
+		await client.searchBookmarks({ includeVault: true });
+		expect(calls).toEqual([
+			["/api/v1/libraries/a/tree", null],
+			["/api/v1/vault/libraries/a/tree", "test-context"],
+			["/api/v1/vault/nodes/n", "test-context"],
+			["/api/v1/search?includeVault=true", "test-context"],
+		]);
+	});
 	it("asks the server to look up a page and keeps its refusal codes", async () => {
 		const calls: HttpRequestOptions[] = [];
 		let refusal: string | null = null;
@@ -675,6 +698,7 @@ describe("AppCoreApiClient", () => {
 		expect(
 			() =>
 				new AppCoreApiClient({
+					vaultContext: () => "test-context",
 					apiBaseUrl: "http://example.com:7800",
 					oidcSource: "default",
 					httpService: { request } satisfies HttpService,
@@ -685,7 +709,10 @@ describe("AppCoreApiClient", () => {
 		expect(request).not.toHaveBeenCalled();
 	});
 	it("creates a client only with a selected source and usable authorization", () => {
-		const factory = createAppCoreApiClientFactory({ request: vi.fn() });
+		const factory = createAppCoreApiClientFactory({
+			httpService: { request: vi.fn() },
+			vaultContext: () => "test-context",
+		});
 		const ready = {
 			apiBaseUrl: "https://amagi.example",
 			selectedAuthSource: "default",

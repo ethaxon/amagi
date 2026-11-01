@@ -20,6 +20,7 @@ export const enLibraries = {
 	"libraries.amagiServerReadsPageS":
 		"Your Amagi server reads the page's title, description, and icon.",
 	"libraries.archived": "Archived",
+	"libraries.backToBookmarks": "Back to bookmarks",
 	"libraries.bookmark": "Bookmark",
 	"libraries.bookmarkDetails": "Bookmark details",
 	"libraries.bookmarksLiveLibraryOnServer":
@@ -110,7 +111,6 @@ export const enLibraries = {
 		"It leaves the library now and is removed from browsers at their next sync. You can restore it from the deleted items in this folder.",
 	"libraries.libraryDeleted": "Library deleted.",
 	"libraries.libraryName": "Library name",
-	"libraries.libraryNotLoadedYet": "This library has not loaded yet.",
 	"libraries.librarySeparateBookmarkTreeOwn":
 		"A library is a separate bookmark tree with its own sync rules.",
 	"libraries.librarySettings": "Library settings",

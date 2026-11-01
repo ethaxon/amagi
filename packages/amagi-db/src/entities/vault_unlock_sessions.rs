@@ -31,6 +31,17 @@ pub fn active_for_user(user_id: Uuid) -> Select<Entity> {
         .filter(Expr::col((Entity, Column::ExpiresAt)).gt(Func::cust("statement_timestamp")))
 }
 
+pub fn active_for_context(user_id: Uuid, context: Uuid) -> Select<Entity> {
+    active_for_user(user_id).filter(
+        Expr::expr(
+            Func::cust("jsonb_extract_path_text")
+                .arg(Expr::col(Column::AuthContextJson))
+                .arg("vaultContext"),
+        )
+        .eq(context.to_string()),
+    )
+}
+
 impl Model {
     pub fn auth_method(&self) -> Option<&str> {
         self.auth_context_json

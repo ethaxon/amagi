@@ -27,6 +27,7 @@ const REGISTER_START: &str = "/api/v1/auth/webauthn/register/start";
 const REGISTER_FINISH: &str = "/api/v1/auth/webauthn/register/finish";
 const STEP_UP_START: &str = "/api/v1/auth/webauthn/step-up/start";
 const STEP_UP_FINISH: &str = "/api/v1/auth/webauthn/step-up/finish";
+const VAULT_CONTEXT: &str = "461016c1-45a3-4b74-9cd8-04a40c5c58a7";
 const VAULTS: &str = "/api/v1/vault/libraries";
 const LIBRARIES: &str = "/api/v1/libraries";
 const SEARCH: &str = "/api/v1/search";
@@ -132,6 +133,7 @@ async fn delete_passkey(app: &Router, path: &str, token: &str, status: u16) -> V
         .uri(path)
         .header(header::AUTHORIZATION, "Bearer test")
         .header("x-amagi-oidc-source", "test")
+        .header("x-amagi-vault-context", VAULT_CONTEXT)
         .header("x-amagi-step-up-token", token)
         .body(Body::empty())
         .unwrap();
@@ -143,7 +145,8 @@ async fn call(app: &Router, method: &str, path: &str, payload: Value, status: u1
         .method(method)
         .uri(path)
         .header(header::AUTHORIZATION, "Bearer test")
-        .header("x-amagi-oidc-source", "test");
+        .header("x-amagi-oidc-source", "test")
+        .header("x-amagi-vault-context", VAULT_CONTEXT);
     let body = if payload.is_null() {
         Body::empty()
     } else {
@@ -226,6 +229,7 @@ async fn deletion_status(app: &Router, path: &str) -> StatusCode {
                 .uri(path)
                 .header(header::AUTHORIZATION, "Bearer test")
                 .header("x-amagi-oidc-source", "test")
+                .header("x-amagi-vault-context", VAULT_CONTEXT)
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -246,7 +250,8 @@ async fn call_with_headers(
         .method(method)
         .uri(path)
         .header(header::AUTHORIZATION, "Bearer test")
-        .header("x-amagi-oidc-source", "test");
+        .header("x-amagi-oidc-source", "test")
+        .header("x-amagi-vault-context", VAULT_CONTEXT);
     for (name, value) in extra_headers {
         request = request.header(*name, *value);
     }

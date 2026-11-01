@@ -2,11 +2,14 @@ import {
 	ClientError,
 	ClientErrorKind,
 	type FoundationEnvironment,
+	type IdentityPrincipal,
+	parseIdentityPrincipalWire,
 	ResourceStatus,
 	UserRecovery,
 } from "@securitydept/client";
 import { BackendOidcModeClient } from "@securitydept/token-set-context-client/backend-oidc-mode";
 import { TokenSetAuthorizationErrorCode } from "@securitydept/token-set-context-client/orchestration";
+import { type } from "arktype";
 import { BehaviorSubject, from, Subject } from "rxjs";
 import { tryParseJson } from "../http/json";
 import type { HttpService } from "../http/service";
@@ -42,10 +45,14 @@ export interface LoadAmagiBoundUserInfoOptions {
 	httpService?: HttpService;
 }
 
+const bindingResponse = type({
+	source: "string",
+	principal_resolution: { status: "string" },
+});
 export interface AmagiBoundUserInfoResponse {
 	source: string;
-	userInfo: Record<string, unknown>;
-	principalResolution: unknown;
+	userInfo: IdentityPrincipal;
+	principalResolution: typeof bindingResponse.infer.principal_resolution;
 }
 
 /**
@@ -169,12 +176,7 @@ export class AmagiAuthClient implements Disposable {
 		if (!header) return null;
 		if (this.binding?.header !== header) {
 			const ready = this.loadBoundUserInfo().then(({ principalResolution }) => {
-				if (
-					typeof principalResolution !== "object" ||
-					principalResolution === null ||
-					!("status" in principalResolution) ||
-					principalResolution.status !== "resolved"
-				) {
+				if (principalResolution.status !== "resolved") {
 					throw new Error(
 						"The authenticated identity could not be bound to an Amagi account.",
 					);
@@ -292,33 +294,23 @@ export class AmagiAuthClient implements Disposable {
 			});
 		}
 
-		if (!isAmagiBoundUserInfoResponsePayload(parsed)) {
+		if (!bindingResponse.allows(parsed) || parsed.source !== this.source) {
 			throw new Error("amagi user-info endpoint returned an invalid payload");
 		}
 
+		const userInfo = parseIdentityPrincipalWire(parsed);
+		const subject = snapshot.metadata.principal?.subject;
+		if (subject && userInfo.subject !== subject) {
+			throw new Error(
+				"The bound identity does not match the authenticated principal.",
+			);
+		}
 		return {
 			source: parsed.source,
-			userInfo: parsed.user_info,
+			userInfo,
 			principalResolution: parsed.principal_resolution,
 		};
 	}
-}
-
-function isAmagiBoundUserInfoResponsePayload(value: unknown): value is {
-	source: string;
-	user_info: Record<string, unknown>;
-	principal_resolution: unknown;
-} {
-	return (
-		typeof value === "object" &&
-		value !== null &&
-		"source" in value &&
-		typeof value.source === "string" &&
-		"user_info" in value &&
-		typeof value.user_info === "object" &&
-		value.user_info !== null &&
-		"principal_resolution" in value
-	);
 }
 
 export function isUnrecoverableSessionError(error: unknown): boolean {

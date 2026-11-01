@@ -1,5 +1,4 @@
 import { AmagiAuthClient } from "@ethaxon/amagi-app-core/auth/client";
-import { createStorageAreaRecordStore } from "@ethaxon/amagi-app-core/auth/record-store";
 import {
 	createFetchHttpService,
 	fetchForWeb,
@@ -13,6 +12,7 @@ import type { StorageService } from "@ethaxon/amagi-app-core/storage";
 import { SyncSessionCache } from "@ethaxon/amagi-app-core/sync";
 import { createFoundationEnvironment } from "@securitydept/client";
 import type { BackgroundConnection } from "./connection";
+import { createExtensionAuthRecordStores } from "./record-stores";
 
 interface BackgroundSignInOptions {
 	storage: StorageService;
@@ -96,15 +96,8 @@ function createExtensionAuthClient(
 		httpService: createFetchHttpService({ fetchImpl: fetchForWeb }),
 		defaultPostAuthRedirectUri: optionsPageUrl,
 		autoStart: true,
-		environment: createFoundationEnvironment({
-			persistentStorage: createStorageAreaRecordStore({
-				storageArea: storageService.local,
-				prefix: "amagi.extension.auth.",
-			}),
-			sessionStorage: createStorageAreaRecordStore({
-				storageArea: storageService.session,
-				prefix: "amagi.extension.auth.",
-			}),
-		}),
+		environment: createFoundationEnvironment(
+			createExtensionAuthRecordStores(storageService),
+		),
 	});
 }

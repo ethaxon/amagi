@@ -16,7 +16,7 @@ describe("Spokes route", () => {
 		expect(screen.getByText("12 / 15")).toBeTruthy();
 		expect(screen.getByText("3 behind")).toBeTruthy();
 		const profile = screen.getByRole("link", { name: "Desktop browsers" });
-		expect(profile.getAttribute("href")).toBe("/sync?profileId=profile-1");
+		expect(profile.getAttribute("href")).toBe("/sync/profile-1");
 		expect(profile.parentElement?.textContent).toContain("Default");
 		expect(
 			screen

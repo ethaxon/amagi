@@ -2,7 +2,10 @@ import { firstValueFrom, take } from "rxjs";
 import { describe, expect, it, vi } from "vitest";
 import { createAppCoreDestroyRef } from "../../app";
 import { ClientLogLevel } from "../../logging";
-import type { StorageService } from "../../storage/service";
+import {
+	createMemoryStorageService,
+	type StorageService,
+} from "../../storage/service";
 import {
 	type ClientSettings,
 	defaultClientPreferences,
@@ -59,42 +62,14 @@ function createTestStorageService(options?: {
 		return options?.loadSettings?.() ?? null;
 	}) as StorageService["local"]["getJson"];
 
-	const localArea: StorageService["local"] = {
-		async getRaw() {
-			return null;
-		},
-		async setRaw() {},
-		getJson,
-		async setJson(key: string, value: unknown) {
-			if (key !== APP_CORE_CLIENT_SETTINGS_STORAGE_KEY) {
-				return;
-			}
+	const storage = createMemoryStorageService();
+	storage.local.getJson = getJson;
+	storage.local.setJson = async (key, value) => {
+		if (key === APP_CORE_CLIENT_SETTINGS_STORAGE_KEY) {
 			await options?.saveSettings?.(key, value as ClientSettings);
-		},
-		async remove() {},
-		async clear() {},
-		async keys() {
-			return [];
-		},
-	} satisfies StorageService["local"];
-	return {
-		local: localArea,
-		session: {
-			async getRaw() {
-				return null;
-			},
-			async setRaw() {},
-			async getJson() {
-				return null;
-			},
-			async setJson() {},
-			async remove() {},
-			async clear() {},
-			async keys() {
-				return [];
-			},
-		},
+		}
 	};
+	return storage;
 }
 
 async function readCurrentSettings(

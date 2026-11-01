@@ -1,4 +1,5 @@
 import { createSignal, createUniqueId, For, Show, untrack } from "solid-js";
+import { normalizeUrlInput } from "../../../bookmarks/url";
 import { Field } from "../../../components/ui/field";
 import { useI18n } from "../../../i18n";
 import {
@@ -7,7 +8,6 @@ import {
 	type MergeItemStateView,
 	type SyncItemResolutionInput,
 } from "../../../sync";
-import { normalizeUrlInput } from "../libraries/-tree-model";
 import { isChangedField, MergeSide } from "./merge-plan-model";
 
 const versions = [

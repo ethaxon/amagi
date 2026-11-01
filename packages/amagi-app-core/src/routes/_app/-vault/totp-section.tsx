@@ -7,7 +7,7 @@ import type {
 	AppCoreTotpStatusView,
 	AppCoreTotpVerifyInput,
 } from "../../../api-client";
-import { Dialog } from "../../../components/ui/dialog";
+import { Dialog, DialogClosedBy } from "../../../components/ui/dialog";
 import { IconTile, IconTileTone } from "../../../components/ui/icon-tile";
 import { Notice, NoticeTone } from "../../../components/ui/notice";
 import { StatusText, StatusTone } from "../../../components/ui/status-text";
@@ -206,6 +206,7 @@ export function TotpSection(props: {
 			</div>
 
 			<Dialog
+				closedBy={DialogClosedBy.None}
 				onClose={() => {
 					setRegenerating(false);
 					setFreshCodes(null);
@@ -253,6 +254,7 @@ export function TotpSection(props: {
 			</Dialog>
 
 			<Dialog
+				closedBy={DialogClosedBy.CloseRequest}
 				onClose={() => {
 					setDisabling(false);
 					setActionError(null);

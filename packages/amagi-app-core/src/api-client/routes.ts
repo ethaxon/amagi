@@ -7,7 +7,38 @@ import type {
 	AppCoreLookupNodesByUrlOptions,
 	AppCoreSearchBookmarksOptions,
 } from "./contract";
+
+function libraryRoutes(base: string) {
+	return {
+		library: ({ libraryId }: { libraryId: string }) =>
+			`${base}/libraries/${encodeURIComponent(libraryId)}`,
+		libraryDuplicates: ({ libraryId }: { libraryId: string }) =>
+			`${base}/libraries/${encodeURIComponent(libraryId)}/duplicates`,
+		libraryDuplicatesMerge: ({ libraryId }: { libraryId: string }) =>
+			`${base}/libraries/${encodeURIComponent(libraryId)}/duplicates/merge`,
+		libraryNodes: ({ libraryId }: { libraryId: string }) =>
+			`${base}/libraries/${encodeURIComponent(libraryId)}/nodes`,
+		libraryNodesBatchCreate: ({ libraryId }: { libraryId: string }) =>
+			`${base}/libraries/${encodeURIComponent(libraryId)}/nodes/batch-create`,
+		libraryTree: ({ libraryId }: { libraryId: string }) =>
+			`${base}/libraries/${encodeURIComponent(libraryId)}/tree`,
+		node: ({ nodeId }: { nodeId: string }) =>
+			`${base}/nodes/${encodeURIComponent(nodeId)}`,
+		nodeDelete: ({ nodeId }: { nodeId: string }) =>
+			`${base}/nodes/${encodeURIComponent(nodeId)}/delete`,
+		nodeMeta: ({ nodeId }: { nodeId: string }) =>
+			`${base}/nodes/${encodeURIComponent(nodeId)}/meta`,
+		nodeMove: ({ nodeId }: { nodeId: string }) =>
+			`${base}/nodes/${encodeURIComponent(nodeId)}/move`,
+		nodeRestore: ({ nodeId }: { nodeId: string }) =>
+			`${base}/nodes/${encodeURIComponent(nodeId)}/restore`,
+		nodesBatch: `${base}/nodes/batch`,
+	};
+}
+export const vaultLibraryRoutes = libraryRoutes("/api/v1/vault");
 export const apiRoutes = {
+	...libraryRoutes("/api/v1"),
+
 	authResourceGrants: "/api/v1/auth/resource-grants",
 	authTotp: "/api/v1/auth/totp",
 	authTotpRecoveryCodesRegenerate:
@@ -30,31 +61,8 @@ export const apiRoutes = {
 		`/api/v1/conflicts/${encodeURIComponent(conflictId)}/resolve`,
 	spokes: "/api/v1/spokes",
 	libraries: "/api/v1/libraries",
-	library: ({ libraryId }: { libraryId: string }) =>
-		`/api/v1/libraries/${encodeURIComponent(libraryId)}`,
-	libraryDuplicates: ({ libraryId }: { libraryId: string }) =>
-		`/api/v1/libraries/${encodeURIComponent(libraryId)}/duplicates`,
-	libraryDuplicatesMerge: ({ libraryId }: { libraryId: string }) =>
-		`/api/v1/libraries/${encodeURIComponent(libraryId)}/duplicates/merge`,
-	libraryNodes: ({ libraryId }: { libraryId: string }) =>
-		`/api/v1/libraries/${encodeURIComponent(libraryId)}/nodes`,
-	libraryNodesBatchCreate: ({ libraryId }: { libraryId: string }) =>
-		`/api/v1/libraries/${encodeURIComponent(libraryId)}/nodes/batch-create`,
-	libraryTree: ({ libraryId }: { libraryId: string }) =>
-		`/api/v1/libraries/${encodeURIComponent(libraryId)}/tree`,
-	node: ({ nodeId }: { nodeId: string }) =>
-		`/api/v1/nodes/${encodeURIComponent(nodeId)}`,
-	nodeDelete: ({ nodeId }: { nodeId: string }) =>
-		`/api/v1/nodes/${encodeURIComponent(nodeId)}/delete`,
 	nodeEnrich: ({ nodeId }: { nodeId: string }) =>
 		`/api/v1/nodes/${encodeURIComponent(nodeId)}/enrich`,
-	nodeMeta: ({ nodeId }: { nodeId: string }) =>
-		`/api/v1/nodes/${encodeURIComponent(nodeId)}/meta`,
-	nodeMove: ({ nodeId }: { nodeId: string }) =>
-		`/api/v1/nodes/${encodeURIComponent(nodeId)}/move`,
-	nodeRestore: ({ nodeId }: { nodeId: string }) =>
-		`/api/v1/nodes/${encodeURIComponent(nodeId)}/restore`,
-	nodesBatch: "/api/v1/nodes/batch",
 	syncProfile: ({ profileId }: { profileId: string }) =>
 		`/api/v1/sync-profiles/${encodeURIComponent(profileId)}`,
 	syncProfileRule: ({

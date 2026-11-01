@@ -34,7 +34,8 @@ const spokesSearchSchema = type({
 });
 
 export const Route = createFileRoute("/_app/spokes")({
-	validateSearch: spokesSearchSchema,
+	staticData: { resume: true },
+	validateSearch: spokesSearchSchema.onUndeclaredKey("delete"),
 	component: SpokesRoute,
 });
 
@@ -285,8 +286,8 @@ function SyncPeerEntry(props: { peer: SyncPeerDetailView; label: string }) {
 											<li class="break-words">
 												<Link
 													class="text-link"
-													search={{ profileId: profile().id }}
-													to="/sync"
+													params={{ profileId: profile().id }}
+													to="/sync/$profileId"
 												>
 													{profile().name}
 												</Link>

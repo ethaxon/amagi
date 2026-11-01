@@ -22,10 +22,11 @@ import type { AppCoreVaultLibrarySummaryView } from "../../api-client";
 import {
 	apiAuditEventsQueryKey,
 	apiLibrariesQueryKey,
-	apiLibraryTreeQueryKey,
 	apiSearchQueryKey,
 	apiVaultLibrariesQueryKey,
+	apiVaultTreeQueryKey,
 } from "../../api-client";
+import { useVaultLibraries } from "../../api-client/vault-queries";
 import { useAppServices } from "../../app";
 import { ClientDensity, ClientTheme } from "../../appearance";
 
@@ -140,20 +141,7 @@ export function CommandPalette(props: { onClose: () => void }) {
 		};
 	});
 	// Names and lock states only; nothing here opens a vault.
-	const vaultsQuery = useQuery(() => {
-		const activeClient = client();
-		return {
-			queryKey: apiVaultLibrariesQueryKey(connectionOptions()),
-			queryFn: async () => {
-				if (!activeClient) {
-					throw new Error("API client is unavailable");
-				}
-				return activeClient.listVaultLibraries();
-			},
-			enabled: activeClient !== null,
-			staleTime: 0,
-		};
-	});
+	const { grants } = useVaultLibraries();
 	const searchQuery = useQuery(() => {
 		const activeClient = client();
 		// Without `includeVault`, the server leaves every vault out.
@@ -171,17 +159,7 @@ export function CommandPalette(props: { onClose: () => void }) {
 	});
 
 	const unlockedVaultIds = createMemo(() =>
-		vaultsQuery.isSuccess
-			? (vaultsQuery.data ?? [])
-					.filter(
-						(vault) =>
-							vault.unlocked &&
-							(!vault.expiresAt ||
-								Temporal.Instant.from(vault.expiresAt).epochMilliseconds >
-									Temporal.Now.instant().epochMilliseconds),
-					)
-					.map((vault) => vault.id)
-			: [],
+		grants().map(({ vault }) => vault.id),
 	);
 	const query = createMemo(() => text().trim());
 	/** What is typed is ahead of what has been asked for. */
@@ -219,7 +197,7 @@ export function CommandPalette(props: { onClose: () => void }) {
 				),
 		);
 		for (const libraryId of locked) {
-			const queryKey = apiLibraryTreeQueryKey(connection, libraryId);
+			const queryKey = apiVaultTreeQueryKey(connection, libraryId);
 			await queryClient.cancelQueries({ queryKey });
 			queryClient.removeQueries({ queryKey });
 		}
@@ -272,7 +250,10 @@ export function CommandPalette(props: { onClose: () => void }) {
 						label: name,
 						icon: LibraryBig,
 						run: () =>
-							void navigate({ to: "/libraries", search: { libraryId: id } }),
+							void navigate({
+								params: { libraryId: id, folderId: undefined },
+								to: "/libraries/$libraryId/{-$folderId}",
+							}),
 					})),
 			},
 			{
@@ -330,12 +311,12 @@ export function CommandPalette(props: { onClose: () => void }) {
 						nodeType === "folder" ? IconTileTone.Brass : IconTileTone.Neutral,
 					run: () =>
 						void navigate({
-							to: "/libraries",
-							search: {
+							params: {
 								libraryId,
 								folderId: nodeType === "folder" ? id : (parentId ?? undefined),
-								nodeId: id,
 							},
+							search: { nodeId: id },
+							to: "/libraries/$libraryId/{-$folderId}",
 						}),
 				};
 			},

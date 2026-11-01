@@ -1,7 +1,7 @@
 import ChevronRight from "@lucide/solid/icons/chevron-right";
 import Trash2 from "@lucide/solid/icons/trash";
 import X from "@lucide/solid/icons/x";
-import { pickBy } from "es-toolkit/object";
+import { type } from "arktype";
 import { isEqual } from "es-toolkit/predicate";
 import { createMemo, createSignal, For, Show } from "solid-js";
 import type {
@@ -15,19 +15,17 @@ import {
 	type BookmarkMetadataPatch,
 	ReadingState,
 } from "../../../bookmarks/metadata";
+import { normalizeUrlInput } from "../../../bookmarks/url";
 import { ConfirmDialog } from "../../../components/ui/dialog";
 import { Field } from "../../../components/ui/field";
 import { Notice, NoticeTone } from "../../../components/ui/notice";
 import { StarToggle } from "../../../components/ui/star-toggle";
 import { TagInput } from "../../../components/ui/tag-input";
 import { type SimpleMessageKey, useI18n } from "../../../i18n";
+import { draftSchema, useDraft } from "../../../view-session";
 import { NodeTile } from "./-node-glyph";
 import { PageInfo, type PageLookup } from "./-page-info";
-import {
-	type BookmarkTree,
-	displayTitle,
-	normalizeUrlInput,
-} from "./-tree-model";
+import { type BookmarkTree, displayTitle } from "./-tree-model";
 
 // What the server accepts, so typing stops where a save would be refused.
 const DESCRIPTION_LIMIT = 4000;
@@ -48,17 +46,18 @@ export interface NodeSaveInput {
 	meta: BookmarkMetadataPatch | null;
 }
 
-interface NodeDraft {
-	id: string;
-	title: string;
-	url: string;
-	sortKey: string;
-	parentId: string;
-	description: string;
-	tags: readonly string[];
-	starred: boolean;
-	readingState: ReadingState | "";
-}
+const nodeDraftSchema = draftSchema({
+	id: "string",
+	title: "string",
+	url: "string",
+	sortKey: "string",
+	parentId: "string",
+	description: "string",
+	tags: "string[]",
+	starred: "boolean",
+	readingState: type.enumerated(...Object.values(ReadingState), ""),
+});
+type NodeDraft = typeof nodeDraftSchema.infer.base;
 
 export function NodeInspector(props: {
 	node: AppCoreBookmarkNodeView;
@@ -88,37 +87,23 @@ export function NodeInspector(props: {
 			sortKey: props.node.sortKey,
 			parentId: props.node.parentId ?? "",
 			description: props.node.meta?.description ?? "",
-			tags: props.node.meta?.tags ?? [],
+			tags: [...(props.node.meta?.tags ?? [])],
 			starred: props.node.meta?.starred ?? false,
 			readingState: props.node.meta?.readingState ?? "",
 		}),
 		{ equals: isEqual },
 	);
-	const [edit, setEdit] = createSignal<{ base: NodeDraft; draft: NodeDraft }>(
-		(previous) => {
-			const base = saved();
-			if (previous?.base.id !== base.id) {
-				return { base, draft: base };
-			}
-			// A save spans several requests, so one can land without the next. Fields
-			// the server did not change keep what was typed.
-			return {
-				base,
-				draft: {
-					...base,
-					...pickBy(previous.draft, (_, key) =>
-						isEqual(base[key], previous.base[key]),
-					),
-				},
-			};
-		},
-	);
-	const draft = () => edit().draft;
-	const change = (fields: Partial<NodeDraft>) =>
-		setEdit((current) => ({
-			...current,
-			draft: { ...current.draft, ...fields },
-		}));
+	// A save spans several requests, so one can land without the next. Fields the
+	// server did not change keep what was typed.
+	const {
+		values: draft,
+		change,
+		reset,
+	} = useDraft(() => ({
+		key: ["edit", saved().id],
+		schema: nodeDraftSchema,
+		base: saved(),
+	}));
 	const [urlError, setUrlError] = createSignal<string | null>(null);
 	const [confirmingDelete, setConfirmingDelete] = createSignal(false);
 
@@ -253,7 +238,10 @@ export function NodeInspector(props: {
 				<button
 					aria-label={t("libraries.closeDetails")}
 					class="btn btn-ghost btn-square btn-sm"
-					onClick={() => props.onClose()}
+					onClick={() => {
+						reset();
+						props.onClose();
+					}}
 					type="button"
 				>
 					<X aria-hidden="true" class="size-4" />
@@ -468,15 +456,7 @@ export function NodeInspector(props: {
 								<TagInput
 									disabled={readOnly()}
 									id="node-tags"
-									onChange={(update) =>
-										setEdit((current) => ({
-											...current,
-											draft: {
-												...current.draft,
-												tags: update(current.draft.tags),
-											},
-										}))
-									}
+									onChange={(update) => change({ tags: update(draft().tags) })}
 									tags={draft().tags}
 								/>
 							</Field>

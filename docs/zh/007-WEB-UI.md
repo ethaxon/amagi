@@ -109,8 +109,9 @@ Welcome 是状态引导页，不是 marketing landing page。
 
 主工作区，由树、列表、inspector 组成。页面工具栏左侧紧邻库切换放库设置和新建库，因为它们都针对“哪个库”；右侧是作用于内容的 Duplicates 与 Import / Export，再隔开一段放重新加载。列表工具栏同理：文件夹名旁放文件夹详情，另一端依次是过滤和 Add。
 
-- URL 承载 `libraryId`、`folderId`、`nodeId`、`deleted`、`starred`。缺失或过期的值通过派生回退，页面不会把默认值写回 URL。
-- 列表一次显示一个文件夹。打开文件夹改变 `folderId`；选中条目设置 `nodeId` 并打开 inspector。
+- `/libraries/{libraryId}/{folderId}` 省略文件夹时表示根。仅 `/libraries` 可默认选择第一个库。显式库或文件夹失效时显示错误。`nodeId`、`deleted`、`starred`、`dialog` 控制当前视图。`/libraries/{libraryId}/transfer` 用 `folderId` 选择范围，文件夹、对端或方向改变会重新建立任务，目标失效时不能执行。
+- 列表一次显示一个文件夹。打开文件夹改变路径；选中条目设置 `nodeId` 并打开 inspector。切换文件夹时保留正在录入的新条目，列表回到顶部。
+- 新建库是独立页面 `/libraries/new`，取消时回到来处。库设置与 Duplicates 是覆盖在当前页面上的对话框，由查询参数 `dialog` 打开。
 - 新条目在列表上方就地录入。没有 scheme 的地址补 `https://`；不能成为 URL 的文本在请求前拒绝。
 - 可以拖到文件夹上移动，也可以在 inspector 的文件夹字段移动。文件夹自身及其后代不会成为移动目标。
 - 创建和移动不发送 sort key，由服务端决定位置。只有在 inspector 中明确编辑时才发送。
@@ -118,14 +119,14 @@ Welcome 是状态引导页，不是 marketing landing page。
 - 已删除的文件夹若含有已删除内容，恢复时可选 `Restore folder & contents`（`recursive: true`）或 `Restore folder only`，并说明前者会带回更早删除的内容。其余条目只有 Restore。
 - 库根节点只读，因为服务端拒绝修改它。
 
-页面工具栏的 Import / Export 打开传输对话框，所有宿主共用：
+页面工具栏的 Import / Export 打开独立页面 `/libraries/{libraryId}/transfer`，所有宿主共用。`folderId`、`peerId`、`direction`、`inputFormat`、`outputFormat` 是查询参数，从文件夹打开时带上该文件夹，页首可返回它：
 
 - 选择已有对端或一次性文件，指定范围和方向后，通过共享计划预览、裁决、确认。可以粘贴文档或选择文件。Netscape HTML 和有序书签树 JSON 支持读写，外部格式导入保留新建书签的元数据。导出下载已确认计划的对端树。
 - 文件输入格式、输出格式与目标兼容性独立选择。拉取和双向同步展示通用书签树、Chrome、Edge、Firefox、Safari 和自定义选项。可选择保护已标记的目录、禁止根下新增条目、跳过分隔符，以及在支持时识别网址转换。原生写入限制只读。
 - 文件未标记书签栏时，可按位置指定一个顶层文件夹。更换文件、输入格式或范围后重新选择。
 - 预览区分跳过数量、受保护目录、写入冲突和导入风险。改变方向或兼容性设置后需重新预览。已应用的计划锁定写入策略。文件可下载和目标树已验证是两个状态，用户须重新导出并核对目标树才能确认。额外的外层文件夹须显式选取其内容。
 - 拉取和双向同步的预览会提示 HTML 写回风险。下载前再次检查实际输出，若目标端可能合并、移动或丢弃条目，用户可以取消并改用书签树 JSON，或确认下载保留原始条目的 HTML。此确认仅用于下载。
-- 失败留在对话框内显示。应用成功后刷新库树与搜索数据，对话框保留下载和核对入口。
+- 失败留在页面上显示。应用成功后刷新库树与搜索数据，页面保留下载和核对入口。
 
 元数据：
 
@@ -177,7 +178,7 @@ Duplicates 对话框（`GET /libraries/{id}/duplicates`，仅在打开时读取�
 
 - 接入端显示名称、平台、接入端类型、信任等级和最近活跃时间。
 - 同步对端显示服务端解析的名称、可用的浏览器与配置文件信息、书签读写能力和最近活跃时间。列表、策略模拟器和文件传输选择器均用短 ID 区分同名对端。
-- 匹配到的 sync profile 链接到 `/sync?profileId=…`，并标出默认匹配项和已停用项。
+- 匹配到的 sync profile 链接到 `/sync/{profileId}`，并标出默认匹配项和已停用项。
 - 每个库显示游标 `已应用 / 库当前 clock`、落后数和最近同步时间。
 - 有待处理冲突时链接到 Conflicts。
 - 没有接入端时说明如何通过登录登记接入端。
@@ -201,6 +202,7 @@ Duplicates 对话框（`GET /libraries/{id}/duplicates`，仅在打开时读取�
 - Profile 分为 Manual 与 Scheduled。Scheduled 另有 `Schedule interval (minutes)`（整数，5–1440，默认 30），列表与 profile 标题显示间隔。配置决定默认扫描间隔。自动应用由本地定时同步设置单独控制。唯一启用的 manual profile 不能改为 scheduled 并说明原因；服务端拒绝时显示同样的说明。
 - Simulate projection 询问服务端：按已保存的规则，库中每个条目会落在哪里（`POST /sync-profiles/{id}/simulate`）。可选择库（包括 vault），也可指定同步对端。结果显示 Included、Readonly、Excluded 数量，所选对端是否匹配并使用此 profile，以及按层级缩进的条目；每个条目给出投影和起决定作用的规则，或说明没有规则命中。对 vault 只说明为何排除，不列出任何内容。之后 profile 有变化时，结果标为过期。失败留在该区块内。
 - 宿主提供本地书签同步时（即仅扩展），profile 上方的“文件夹同步”区块承载整个同步：关联、预览、裁决、应用与重建映射（见 4.4.1 节）。Dashboard Web 只显示 profile 与历史。
+- `/sync` 可选择首个配置。`/sync/new` 用于新建。`/sync/{profileId}` 只编辑指定配置，找不到时显示错误。文件夹同步和预览由共同的同步布局持有。
 - 页面分为三段：本浏览器的同步（文件夹同步与定时同步紧邻）、profile、Recent previews。新建 profile 与窄屏的 profile 切换在 profile 段自己的标题行上。宽屏时 profile 的设置与 target 并排，规则和模拟占满整行。
 - Recent previews 列出所有对端最近 15 个合并计划：时间、对端名称快照与可用的浏览器信息、库、状态，以及到对端、到云端和未解决冲突的数量。预览、裁决、应用或重建之后重新读取。加载、空和错误状态只影响该区块，profile 仍可使用。
 - 扩展的同步页共用一次状态查询来展示预设、调度间隔（5–1440 分钟）、自动应用开关和最近结果。“立即扫描”始终只读。只有启用自动应用的定时任务可以提交无冲突计划。
@@ -214,7 +216,7 @@ Duplicates 对话框（`GET /libraries/{id}/duplicates`，仅在打开时读取�
 - Extension popup 是完整 amagi extension SPA 的紧凑形态，应承载云端 bookmark CRUD、搜索、sync preview/apply、HTML import/export、native browser tree transfer 的主要入口；由于宽度受限，popup 可以用 navigation menu、tabs、drill-down、command palette 与 bottom actions 重排层级，但不能把核心功能长期转移到 options 才能操作。
 - Extension options / side panel 复用同一套 routes、feature components 与数据层。Options 主要承载连接设置、权限、调试、长表单和高级配置；side panel 提供更适合持续管理的宽布局。只有浏览器能力或文件选择限制明确要求时，某个动作才可以在 options 中作为唯一入口。
 - Dashboard 使用浏览器 history；popup、options 和 side panel 使用同一路由树、各自的 memory history 和服务容器。宿主通过 `hostConfig` 指定界面名称、应用标识、应用名称翻译键和登录后的首页，在自己的样式入口导入共享样式并声明 Tailwind 扫描路径。宿主传入存储、认证入口、HTTP 传输，以及本地书签同步与标签页捕获能力；不支持的能力显式传 `null`。没有后台的宿主可省略 `scheduledSync`，无需申请访问 origin 的宿主可省略 `requestOriginPermission`。
-- 宿主获得类型化的 `AppServices` 后挂载共享路由与 Solid shell；这不等待存储恢复、网络探测或登录判定。需要这些结果的页面只等待对应的领域输出。扩展还会读取是否有待处理的右键菜单捕获，因为它决定首个路由。
+- 宿主获得类型化的 `AppServices` 后挂载共享路由与 Solid shell。扩展 popup 在挂载前读取视图会话，用恢复的地址初始化内存历史。路由确定前只显示居中的 spinner，不用骨架屏：popup 可能回到任意页面，无法预知其布局。popup 的 HTML 内联同样的 spinner，脚本加载前即可显示。应用外壳出现后，内容区在页面就绪前由 `BootScreen` 显示同样的 spinner。
 - UI 必须响应式适配：
   - PC Dashboard 宽屏
   - mobile Web / PWA 窄屏
@@ -224,6 +226,23 @@ Duplicates 对话框（`GET /libraries/{id}/duplicates`，仅在打开时读取�
 - DaisyUI 主题配置、Tailwind tokens 与共享布局/原语应放在 `packages/amagi-app-core`，避免 Dashboard 与 Extension 各自 fork 一套按钮、表格、树节点样式。
 - feature components 不应长期持有 API fetch、auth header 拼装、URL 拼接、browser API mock 或用多层 effect 传递数据；这些逻辑应下沉到 route loaders、TanStack Query、client packages、TanStack Store 或 RxJS stream 边界。
 - shell 级不应再人为引入一个“全局 bootstrap ready”来挂住整个应用；是否通过 `<Loading>` 挂起还是保留初值，必须由具体输出的资源语义决定。当前 `settings$` 通过 `useObservable` 表达“首个真实 settings 值”这一 ready，而 session 行状态等读桥接则保留有意义的 initial value；路由等待必须绑定具体输出，而不是绑定一个假的全局初始化阶段。
+
+**地址与视图会话**
+
+- 一个页面是关于什么的，放进路径：库、文件夹、vault、sync profile，以及新建和导入导出这类独立任务。怎样看它，用 TanStack Router 的 `validateSearch` 声明为查询参数：搜索词、筛选、选中的条目、库对话框、传输的对象与格式。复制 Dashboard 链接不携带未提交的编辑内容。
+- `/libraries`、`/sync`、`/vault` 与 `/vault/libraries` 不指明对象，供导航、默认首页和删除后的返回使用。路由在 `beforeLoad` 中读取列表并重定向到第一个，因此中途的地址不会成为已进入的页面：不留在历史里，不进视图会话，也不清除任何条目。读取与页面共用 TanStack Query 缓存。不要在组件挂载后再用 `<Navigate>` 选择默认对象。
+- 没有可选对象时，`/libraries` 转到新建页，`/sync` 和 `/vault` 停留并显示空状态。列表读取失败时停留在原地址，由布局显示错误与重试，读到后重新进入该地址。
+- 布局路由持有跨子地址不变的部分。子路由可以只是一个地址：书签面板在布局中，文件夹路由只说明列出哪一个，因此切换文件夹不会重建面板。
+- `useDraft` 用 `draftSchema` 校验原值和修改过的字段。恢复和部分保存后逐字段合并，只保留原值未变且仍有差异的编辑。`useViewState` 按声明的 Schema 恢复勾选、滚动位置和预览引用。组件卸载只解除订阅，取消、保存成功或切换编辑对象时清除对应草稿。
+- 传输页的新建对端和编辑已有对端使用独立草稿。已有对端的编辑在取得该对端的最新元数据后按字段恢复。提交成功、切换对端、目标文件夹或传输方向都会清除旧草稿。
+- `useDraft` 和 `useViewState` 的 `key` 只在所在的路由内有意义，例如 `"create"` 或 `["edit", nodeId]`。路由由组件的挂载位置决定，包含该路由自身路径中的参数，所以同一表单在不同的库中互不相干，组件也不必知道自己被放在哪里。
+- `ViewSessionService` 管理当前登录的页面历史和资源。路由和领域服务都通过 `viewSession.resource({ owner, key, schema })` 获取 `ViewResource<T>`，以 `owner` 和 `key` 共同标识资源。同一资源复用同一份 Schema 和可观察值。可在读取快照后按需声明资源，恢复的值通过 Standard Schema 校验后才发布。校验失败仅移除该条目，迟到的校验结果不能覆盖新编辑。
+- `useRouteResource` 以最近的路由匹配作为所有者（`kind: "route"`）。确认导航后释放已退出匹配的资源，仍生效的父布局保留自己的资源。跨页面任务由领域服务声明为会话资源（`kind: "session"`），`open()` 确认登录仍有效后立即恢复，不等待首次导航。`opened$` 在恢复结束或失败后发出，此后写入的值不会被快照覆盖。完成或放弃时调用 `clear()` 清空值，`release()` 结束资源生命周期并拒绝迟到的写入。关闭界面保留快照，登录失效或会话过期后不可恢复。
+- 扩展提供仅驻留内存的 `StorageService.sharedSession`。仅 Popup 开启 `resumesViewSession`，认证服务提供独立的视图存储区，视图快照只保存地址、条目引用、版本与活动时间。Popup 失焦没有退出路由，活跃匹配的草稿可供恢复。普通导航以确认后的匹配链为准，预加载和取消导航不清理条目。
+- `staticData.resume` 显式允许恢复路径和校验过的查询参数，最多 30 条地址。只有用户会停留的页面才声明：`/sync` 在没有配置时仍可同步文件夹，因此可恢复；`/libraries` 只在列表读取失败时停留，不声明。历史地址不持有草稿。进入 Vault、包含私密库的搜索、认证回调或捕获页时清除已退出匹配的条目，这些页面本身不写入。
+- `staticData.privateView` 标记 Vault 和包含私密库的搜索。进入私密区域时清除已保存的任务，区域内的新任务只驻留内存，离开时丢弃。仅改变查询参数也会触发检查。普通页面即使不保留地址，也不会结束独立任务。
+- 文件夹展开、合并预览的筛选和查询结果不保留。查询结果重新获取。地址中已有库 ID 时，书签树与库列表同时请求，列表确认该库存在后才显示。
+- 本机同步只保留预览引用和同步范围，不保留计划内容。重开时重新检查绑定、计划状态和有效期、云端修订及本地树摘要。失效时需重新预览，恢复过程不会执行应用操作。文件传输需重新选择文件。
 
 #### 4.4.1 文件夹同步
 
@@ -268,7 +287,7 @@ Duplicates 对话框（`GET /libraries/{id}/duplicates`，仅在打开时读取�
 
 需要通过 Passkey 或身份验证器（TOTP / 一次性恢复码）二次解锁的私密库。行为见第 8 节。
 
-- URL 与 Libraries 相同，承载 `libraryId`、`folderId`、`nodeId`、`deleted`、`starred`。工具栏切换和新建 vault。锁定时解锁区块在前，Passkeys 与 TOTP 在其后；页面宽度达到 64rem 时两者左右分栏。
+- `/vault` 与 `/vault/libraries` 为私密区入口。`/vault/libraries/new` 创建私密库。`/vault/libraries/{vaultLibraryId}/{folderId}` 打开指定库，省略文件夹表示根，锁定时保留目标地址。`/vault/security` 管理用户凭证。
 - Passkeys 区块列出、注册（昵称可选；扩展页默认绑定当前扩展 origin，也可选择与 Dashboard 共享）和删除 passkey。每条 passkey 明确显示在当前页面的可用状态（`Available` / `Available (shared with Dashboard)` / `Unavailable`）以及不可用原因（绑定到其他域名、绑定到其他扩展、origin 未放行或当前窗口不支持 WebAuthn）。
 - 身份验证器（TOTP）区块展示启用状态、剩余恢复码数量、纯向量 SVG 二维码配置向导、一次性恢复码复制/下载、恢复码重新生成与停用入口。
 - 伴生引导与强推荐提醒：未启用 TOTP 时点击注册 Passkey，会先弹出伴生引导确认（提示仅用 Passkey 存在更换域名死锁风险，推荐先配置 TOTP 并在保存恢复码后用 `stepUpToken` 无缝续接 Passkey 注册，也允许跳过仅注册 Passkey）。只要账号已启用 Passkey 但尚未启用 TOTP，页面常驻强推荐警告横幅，且每个浏览器会话（基于 `storageService.session`）首次进入 Vault 页自动弹出可关闭的提醒弹窗。
@@ -323,8 +342,10 @@ Client Settings 的结构必须与以下语义一致：
 - 只接受 `http(s)` 地址，因为任何页面都能链接到这里。没有提交就不会保存。
 - 库与文件夹默认为本客户端上次保存的位置（`amagi.capture.target`），否则为首个普通库的根。不提供 vault。
 - 输入停顿且地址有效时执行 `lookupNodesByUrl`。匹配结果原位显示路径和到 Libraries 的链接，从不阻止保存。结果不缓存，查询失败只作低调说明。
-- 保存是一次带内联 `meta` 的 `createNode` 请求，`meta` 只含填写过的字段。之后清空表单与 URL，并使库树、搜索和审计事件失效。失败时保留表单。
-- 提供 `tabCapture` 的宿主会用右键菜单捕获的内容填写未动过的表单，没有时用当前标签页。`Save open tabs` 列出本窗口的网页，提供复选框、目标、可选的新文件夹和 `Skip duplicates`，经 `batchCreateNodes` 发送至多 200 个。其他宿主不显示这些。
+- 保存是一次带内联 `meta` 的 `createNode` 请求，`meta` 只含填写过的字段。成功后清空表单，捕获页同时清除分享参数，并使库树、搜索和审计事件失效。失败时保留表单。
+- 提供 `tabCapture` 的宿主可在捕获页用当前标签页预填尚未输入地址的表单。`Save open tabs` 列出本窗口的网页，提供复选框、目标、可选的新文件夹和 `Skip duplicates`，经 `batchCreateNodes` 发送至多 200 个。其他宿主不显示这些。
+- 右键捕获在会话资源 `capture.activeTask` 中保留一个 `CaptureTask`。每次 `CaptureService.begin` 都生成新的 UUID 并替换当前任务，即使两次输入完全相同。`CaptureDraft` 是内容值对象，内容变化才递增任务的本地编辑版本 `revision`。普通导航和 Popup 重开保留任务 ID、版本和草稿。恢复时重新获取库和目录并查重，不自动提交。
+- `CaptureDialog` 订阅 `activeTask$`，按任务 ID 绑定 `update`、`save` 和 `discard`。旧任务的回调不能操作新任务。保存成功且当前任务 ID 与版本都和提交时一致才清空任务。失败时保留输入。保存期间表单禁用，避免继续编辑后再次提交而重复创建书签。独立的 `/capture` 页面复用表单和保存逻辑，分享参数只初始化该页面的表单。
 
 ### 4.9 可安装的 Dashboard
 
@@ -503,7 +524,7 @@ vault 不应像普通 folder 一样混在 normal tree 中。建议在导航层�
 
 扩展宿主默认原生支持 WebAuthn 与 TOTP；若宿主显式设置 `hostConfig.passkeyChecksElsewhere`，则仍引导到 Dashboard 完成 Passkey 验证。
 
-会话属于账户，因此在一个窗口解锁的 vault 在其他窗口也已解锁。访问与否由服务端决定，客户端只决定显示什么。
+解锁只在当前登录的页面上下文有效。普通树和私密树使用独立查询键，私密树按库和解锁会话隔离。私密搜索跟随有效授权集合。登录失效时清空查询缓存。
 
 ### 8.3 unlock 状态与锁定
 
@@ -621,6 +642,7 @@ CJK 字形由系统字体提供。`theme.css` 根据文档的 `lang` 为简中�
 - `components/ui` 放共享原语：`Page`、`Field`、`SettingRow`、`SegmentedControl`、`Notice`、`EmptyState`、`StatusText`、`IconTile`、`TagInput`、`StarToggle`、`RecordDetails`、`Dialog` / `ConfirmDialog`、`ReloadButton`。`components/layout` 放 shell 和导航模型。
 - 按钮、输入框、选择器、复选框、开关和 modal 仍由 DaisyUI 提供。
 - 布局响应容器而不是 viewport，所有宿主共用一套规则。app 宽度小于 56rem 时，侧栏变为顶条和贴底 tab 栏。页面宽度小于 40rem 时工作区纸页通栏，Libraries 逐级下钻；达到 40rem 时文件夹树在纸页旁直接落在纸面上，inspector 以浮层出现；达到 64rem 时 inspector 停靠在纸页内。
+- 外框从不滚动，只有页面内的滚动区滚动。滚动区要成为定位容器，否则其中视觉隐藏的绝对定位控件会撑高外框，聚焦时整页会被滚出窗口。
 - 设置页的说明落在纸面上，控件放在纸页上。
 - popup 声明 `data-surface="popup"`，尺寸为 400×600。
 - `--row-height` 和 `--size-field` 在 coarse pointer 下增大。紧凑密度降低 `--row-height`（1.875rem，coarse pointer 为 2.5rem）和双行条目的内边距（`row-roomy`），文字与控件尺寸不变。状态过渡为 120–160ms，页面没有入场动画。
@@ -654,7 +676,7 @@ CJK 字形由系统字体提供。`theme.css` 根据文档的 `lang` 为简中�
 - `⌘K` / `Ctrl+K` 打开命令面板，输入文字时也可以，再按一次关闭。其他对话框打开时不处理。侧栏的按钮和顶条的图标也能打开它。
 - 面板中上下键移动并首尾循环，Enter 执行，Escape 关闭。焦点始终留在输入框（`combobox` 配 `aria-activedescendant`）。
 - 文件夹树支持方向键、Home、End。列表支持上下键。Escape 先关闭录入区，再关闭 inspector。
-- 对话框是原生 `<dialog>` modal，焦点限制和 Escape 由平台提供。
+- 对话框是原生 `<dialog>` modal，焦点限制和 Escape 由平台提供。点击遮罩默认关闭。Vault 页的对话框例外，因为用户常要切到验证器或密码管理器再点回来：点击遮罩不关闭；显示 TOTP 密钥或恢复码的对话框连 Escape 也不关闭，只能用其中的按钮。由 `Dialog` 的 `closedBy` 指定。
 - shell 提供 skip link，动效遵循 `prefers-reduced-motion`。
 
 ### 11.1 命令面板
@@ -684,7 +706,9 @@ CJK 字形由系统字体提供。`theme.css` 根据文档的 `lang` 为简中�
 - 单处使用的响应式 helper、简单工具函数或类型守卫保留在调用点；有真实复用、复杂性或独立测试需求时再提取。渲染保持纯净，不依赖可变模块状态。
 - 外部副作用使用 Solid 2.0 双参数 `createEffect(compute, apply)` 或 `onSettled(() => cleanup)`，不用 effect 串联领域状态。
 - `@lucide/solid` 的 `solid` 导出条件指向未编译的 JSX 桶源码，会被 `@solidjs/vite-plugin` 排除在 Vite 预打包之外；在开发模式（尤其是每次打开都重新加载文档的扩展 Popup）下从桶入口导入会级联请求 2,400+ 个未打包 `.jsx` 图标文件，因此图标必须按单图标子路径 `@lucide/solid/icons/<kebab-name>` 导入。同理，`effect`（如 `effect/Effect`、`effect/Layer`）与 `es-toolkit`（如 `es-toolkit/predicate`、`es-toolkit/object`）也必须使用子路径导入，避免 Vite 开发预打包拉入多 MB 根桶（均由 `biome.jsonc` 的 `noRestrictedImports` 强制约束）。
-- 各功能分别提供 `ensureTemporal`、`ensureResourceManagement` 与 `ensureCrypto`。`ensurePolyfills()` 只并行加载缺失的标准能力。页面入口等待其完成，再动态导入挂载模块。Dashboard 通过 `createStorageAreaForWeb` 分别适配显式传入的 `localStorage` 与 `sessionStorage`，仅在对应区域不可用时由宿主选择内存存储。
+- 宿主通过 `StorageCapabilities` 向 `createStorageService` 提供当前 JavaScript realm 独享的内存、可用的本地存储和会话存储。会话能力由 `{ area, shared }` 描述。只有宿主保证该区域仅驻留内存且跨页面共享时，才设置 `shared: true`。工厂据此派生 `StorageService.sharedSession`，认证服务从该属性取得共享区域，缺失时关闭跨页面恢复。
+- 同一 realm 内只有一份用于回退的内存存储。`realm` 始终使用其中的独立命名空间。`local` 和 `session` 缺少原生能力时各自回退到这份内存的不同命名空间。重建服务容器保留回退数据，列举和清空操作限定在各自的命名空间内。Dashboard 的 `sessionStorage` 属于当前标签页，`sharedSession` 始终为 `null`。
+- 各功能分别提供 `ensureTemporal`、`ensureResourceManagement` 与 `ensureCrypto`。`ensurePolyfills()` 只并行加载缺失的标准能力。页面入口等待其完成，再动态导入挂载模块。Dashboard 通过 `createStorageAreaForWeb` 分别适配显式传入的 `localStorage` 与 `sessionStorage`。
 - 扩展通过 `src/background/register-listeners.ts` 的 `registerBackgroundListeners()` 同步注册 MV3 唤醒监听器。标准能力就绪后动态加载 `src/background/event-handlers.ts` 并创建 `BackgroundEventHandlers`。右键菜单点击须在用户手势内调用打开弹窗的 API，再等待后台完成暂存。
 - 页面通过 `ExtensionPageApi` 使用 `browser.runtime.sendMessage`、标签页查询和权限申请。后台通过 `BackgroundExtensionApi` 使用 `browser.runtime.onMessage`、闹钟和右键菜单。两者共享 `ExtensionStorageApi` 和 `ExtensionStorageLive`。后台拥有独立的 Effect `ManagedRuntime`，仅导入 app-core 的非 UI 子路径，禁止导入包根、Solid、路由或 UI 词典。
 

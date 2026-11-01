@@ -1,9 +1,9 @@
 import type { JSX } from "@solidjs/web";
 import { useQuery } from "@tanstack/solid-query";
-import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
+import { createMemo, For, Match, Show, Switch } from "solid-js";
 import {
-	type AppCoreLibraryView,
 	apiLibraryTreeQueryKey,
+	type NormalLibrary,
 } from "../../../api-client";
 import { useAppServices } from "../../../app";
 import { Field } from "../../../components/ui/field";
@@ -17,18 +17,21 @@ import {
 	type SyncBindingInput,
 	SyncDirection,
 	type SyncPeerBindingView,
+	syncDirectionSchema,
 } from "../../../sync";
+import { draftSchema, useDraft } from "../../../view-session";
 import { FolderField } from "../-transfer-parts";
 import { BookmarkTree } from "../libraries/-tree-model";
 import { anchorKindLabels } from "./merge-plan-labels";
 import { directionOptions } from "./sync-labels";
 
 /** `null` keeps the current binding value. */
-interface BindingDraft {
-	libraryId: string | null;
-	remoteRootId: string | null;
-	direction: SyncDirection | null;
-}
+const bindingSchema = draftSchema({
+	libraryId: "string | null",
+	remoteRootId: "string | null",
+	direction: syncDirectionSchema.or("null"),
+});
+type BindingDraft = typeof bindingSchema.infer.base;
 
 const emptyDraft: BindingDraft = {
 	libraryId: null,
@@ -42,7 +45,7 @@ export function PeerBindingBar(props: {
 	anchors: readonly BookmarkAnchor[];
 	bindings: readonly SyncPeerBindingView[];
 	/** Normal libraries only; vaults never sync. */
-	libraries: readonly AppCoreLibraryView[];
+	libraries: readonly NormalLibrary[];
 	busy: boolean;
 	/** The chosen browser folder; `null` until one is chosen. */
 	anchorId: string | null;
@@ -58,9 +61,14 @@ export function PeerBindingBar(props: {
 	children?: JSX.Element;
 }) {
 	const { t } = useI18n();
-	const [draft, setDraft] = createSignal<BindingDraft>(emptyDraft);
+	const bindingForm = useDraft(() => ({
+		key: "link",
+		schema: bindingSchema,
+		base: emptyDraft,
+	}));
+	const draft = bindingForm.values;
 	const change = (patch: Partial<BindingDraft>) => {
-		setDraft((current) => ({ ...current, ...patch }));
+		bindingForm.change(patch);
 		props.onEdit();
 	};
 
@@ -90,7 +98,7 @@ export function PeerBindingBar(props: {
 		const libraryId = draft().libraryId ?? binding()?.libraryId;
 		return (
 			props.libraries.find((candidate) => candidate.id === libraryId) ??
-			props.libraries[0] ??
+			(libraryId == null ? props.libraries[0] : null) ??
 			null
 		);
 	});
@@ -173,7 +181,7 @@ export function PeerBindingBar(props: {
 					})
 					.then((succeeded) => {
 						if (succeeded) {
-							setDraft(emptyDraft);
+							bindingForm.reset();
 							props.onAnchorChange(chosenAnchor.id);
 						}
 					});
@@ -385,7 +393,11 @@ function RemoteRootField(props: {
 		};
 	});
 	const tree = createMemo(() =>
-		treeQuery.isSuccess ? new BookmarkTree(treeQuery.data?.nodes ?? []) : null,
+		treeQuery.isSuccess &&
+		treeQuery.data?.library.id === props.libraryId &&
+		treeQuery.data.library.kind === "normal"
+			? new BookmarkTree(treeQuery.data?.nodes ?? [])
+			: null,
 	);
 
 	return (

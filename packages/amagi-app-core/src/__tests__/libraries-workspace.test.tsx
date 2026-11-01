@@ -358,7 +358,7 @@ describe("Libraries route", () => {
 			},
 		);
 		const app = await renderApp({
-			path: "/libraries?folderId=rust&nodeId=book",
+			path: "/libraries/library/rust?nodeId=book",
 			client: {
 				getLibraryTree: async () => ({
 					library: testLibrary,

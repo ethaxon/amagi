@@ -5,7 +5,18 @@ import PanelRight from "@lucide/solid/icons/panel-right";
 import Plus from "@lucide/solid/icons/plus";
 import Star from "@lucide/solid/icons/star";
 import Trash2 from "@lucide/solid/icons/trash";
-import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { type } from "arktype";
+import { debounce } from "es-toolkit/function";
+import {
+	createEffect,
+	createMemo,
+	createSignal,
+	For,
+	onCleanup,
+	onSettled,
+	Show,
+	untrack,
+} from "solid-js";
 import type {
 	AppCoreBatchNodesAction,
 	AppCoreBookmarkNodeType,
@@ -17,6 +28,8 @@ import type {
 import { EmptyState } from "../../../components/ui/empty-state";
 import { StarToggle } from "../../../components/ui/star-toggle";
 import { useI18n } from "../../../i18n";
+import { LocalNodeType } from "../../../sync/protocol";
+import { draftSchema, useDraft, useViewState } from "../../../view-session";
 import { BatchBar, SelectAllCheckbox } from "./-batch-bar";
 import { FolderTree } from "./-folder-tree";
 import { NodeComposer } from "./-node-composer";
@@ -55,10 +68,24 @@ export interface LibrariesWorkspaceProps {
 	) => Promise<void>;
 }
 
+const composerSchema = draftSchema({
+	type: type.enumerated(...Object.values(LocalNodeType), null),
+	title: "string",
+	url: "string",
+});
+const checkedSchema = type({ ids: "string[]", anchorId: "string|null" });
 export function LibrariesWorkspace(props: LibrariesWorkspaceProps) {
 	const { t } = useI18n();
-	const [composing, setComposing] =
-		createSignal<AppCoreBookmarkNodeType | null>(null);
+	const composer = useDraft(() => ({
+		key: "compose",
+		schema: composerSchema,
+		base: {
+			type: null as AppCoreBookmarkNodeType | null,
+			title: "",
+			url: "",
+		},
+	}));
+	const [composing, setComposing] = composer.field("type");
 	const [draggingId, setDraggingId] = createSignal<string | null>(null);
 
 	const path = createMemo(() => props.tree.pathTo(props.folderId));
@@ -79,30 +106,31 @@ export function LibrariesWorkspace(props: LibrariesWorkspaceProps) {
 	);
 	const selectedNode = createMemo(() => props.tree.get(props.selectedNodeId));
 
-	const place = createMemo(
-		() => `${props.tree.root?.libraryId}/${props.folderId}`,
-	);
-	const nothingChecked = () => ({
-		ids: new Set<string>() as ReadonlySet<string>,
+	const nothingChecked = {
+		ids: [] as string[],
 		anchorId: null as string | null,
-	});
+	};
 	// Starts over in every folder, so nothing out of sight can be acted on.
-	const [selection, setSelection] = createSignal(() => {
-		place();
-		return nothingChecked();
-	});
-	const checkedNodes = createMemo(() =>
-		visibleNodes().filter((node) => selection().ids.has(node.id)),
+	const [selection, setSelection] = useViewState(() => ({
+		key: ["checked", props.folderId],
+		initial: nothingChecked,
+		schema: checkedSchema,
+	}));
+	const checkedIds = createMemo(
+		(): ReadonlySet<string> => new Set(selection().ids),
 	);
-	const clearSelection = () => setSelection(nothingChecked());
+	const checkedNodes = createMemo(() =>
+		visibleNodes().filter((node) => checkedIds().has(node.id)),
+	);
+	const clearSelection = () => setSelection(nothingChecked);
 	const toggleChecked = (nodeId: string, range: boolean) => {
 		const order = visibleNodes().map((node) => node.id);
 		setSelection((current) => {
-			const checked = !current.ids.has(nodeId);
+			const ids = new Set(current.ids);
+			const checked = !ids.has(nodeId);
 			const to = order.indexOf(nodeId);
 			const from =
 				range && current.anchorId ? order.indexOf(current.anchorId) : -1;
-			const ids = new Set(current.ids);
 			for (const id of from < 0
 				? [nodeId]
 				: order.slice(Math.min(from, to), Math.max(from, to) + 1)) {
@@ -112,9 +140,24 @@ export function LibrariesWorkspace(props: LibrariesWorkspaceProps) {
 					ids.delete(id);
 				}
 			}
-			return { ids, anchorId: nodeId };
+			return { ids: [...ids], anchorId: nodeId };
 		});
 	};
+
+	const [scrolled, setScrolled] = useViewState(() => ({
+		key: ["scroll", props.folderId],
+		initial: 0,
+		schema: type("number >= 0"),
+	}));
+	let list!: HTMLDivElement;
+	createEffect(
+		() => props.folderId,
+		() => {
+			list.scrollTop = untrack(scrolled);
+		},
+	);
+	const rememberScroll = debounce(() => setScrolled(list.scrollTop), 200);
+	onCleanup(rememberScroll.cancel);
 
 	const dropInto = (parentId: string) => {
 		const nodeId = draggingId();
@@ -177,7 +220,7 @@ export function LibrariesWorkspace(props: LibrariesWorkspaceProps) {
 								onChange={(checked) =>
 									checked
 										? setSelection({
-												ids: new Set(visibleNodes().map((node) => node.id)),
+												ids: visibleNodes().map((node) => node.id),
 												anchorId: null,
 											})
 										: clearSelection()
@@ -317,14 +360,22 @@ export function LibrariesWorkspace(props: LibrariesWorkspaceProps) {
 							<NodeComposer
 								busy={props.busy}
 								folderName={folderName()}
-								initialType={type()}
-								onClose={() => setComposing(null)}
+								type={type()}
+								onTypeChange={setComposing}
+								title={composer.values().title}
+								url={composer.values().url}
+								onChange={composer.change}
+								onClose={composer.reset}
 								onCreate={(input) => props.onCreateNode(input)}
 								parentId={props.folderId}
 							/>
 						)}
 					</Show>
-					<div class="min-h-0 flex-1 overflow-y-auto">
+					<div
+						class="min-h-0 flex-1 overflow-y-auto"
+						onScroll={rememberScroll}
+						ref={list}
+					>
 						<Show
 							fallback={
 								<Show
@@ -376,7 +427,7 @@ export function LibrariesWorkspace(props: LibrariesWorkspaceProps) {
 							when={visibleNodes().length > 0}
 						>
 							<NodeList
-								checkedIds={selection().ids}
+								checkedIds={checkedIds()}
 								draggingId={draggingId()}
 								nodes={visibleNodes()}
 								onDragChange={setDraggingId}

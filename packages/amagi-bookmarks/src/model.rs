@@ -307,7 +307,7 @@ pub struct MergeDuplicatesResponse {
 #[serde(rename_all = "camelCase")]
 pub struct LibraryView {
     pub id: String,
-    pub kind: String,
+    pub kind: LibraryKind,
     pub name: String,
     pub current_revision_clock: i64,
     pub created_at: String,
@@ -461,6 +461,7 @@ pub struct BookmarkSearchQuery {
 pub struct BookmarkSearchHit {
     pub node: BookmarkNodeView,
     pub library_name: String,
+    pub library_kind: LibraryKind,
     pub path: Vec<String>,
 }
 
@@ -503,7 +504,7 @@ pub struct BookmarkNodeDetailView {
     pub node: BookmarkNodeView,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RevisionView {
     pub rev_id: String,
@@ -517,7 +518,7 @@ pub struct RevisionView {
     pub created_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RevisionFeedView {
     pub library_id: String,

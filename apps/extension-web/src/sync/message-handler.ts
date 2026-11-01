@@ -19,6 +19,7 @@ import {
 	listSyncBindings,
 	previewLocalSyncPlan,
 	rebuildPeerMappings,
+	reopenLocalSyncPlan,
 	runScheduledSync,
 	SyncApiError,
 	SyncDomainError,
@@ -227,6 +228,13 @@ async function runLocalSyncMessage(
 				ok: true,
 				result: await deleteSyncBinding({ ...message.options, ...options }),
 			};
+		case SyncMessageType.ReopenPreview: {
+			const plan = await reopenLocalSyncPlan({
+				...message.options,
+				...options,
+			});
+			return { ok: true, result: plan ? previewBookmarkUrls(plan) : null };
+		}
 		case SyncMessageType.PreviewPlan:
 			return {
 				ok: true,

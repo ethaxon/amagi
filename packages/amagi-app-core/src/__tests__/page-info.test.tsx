@@ -25,7 +25,7 @@ const meta: BookmarkMetadata = {
 	faviconAssetId: null,
 };
 
-const PAGE = "/libraries?folderId=rust&nodeId=book";
+const PAGE = "/libraries/library/rust?nodeId=book";
 
 /** What the stubbed observer reports about every element it watches. */
 let inView = true;
@@ -285,16 +285,19 @@ describe("Fetch page info", () => {
 	});
 
 	it("is not offered for folders", async () => {
-		await renderApp({ path: "/libraries?nodeId=rust", client: library() });
+		await renderApp({
+			path: "/libraries/library?nodeId=rust",
+			client: library(),
+		});
 		await screen.findByRole("region", { name: "Details" });
 		expect(screen.queryByRole("region", { name: "Page info" })).toBeNull();
 	});
 
 	it("never looks up a vault bookmark, nor loads its icon", async () => {
 		const client = library();
-		const vault = { ...testLibrary, id: "vault-1", kind: "vault" };
+		const vault = { ...testLibrary, id: "vault-1", kind: "vault" as const };
 		const app = await renderApp({
-			path: "/vault?libraryId=vault-1&nodeId=secret",
+			path: "/vault/libraries/vault-1?nodeId=secret",
 			client: {
 				...client,
 				listVaultLibraries: async () => [
@@ -450,7 +453,14 @@ describe("Native signed page icons", () => {
 			client: {
 				...client,
 				searchBookmarks: async () => ({
-					items: [{ node, libraryName: "Daily library", path: [] }],
+					items: [
+						{
+							node,
+							libraryKind: "normal" as const,
+							libraryName: "Daily library",
+							path: [],
+						},
+					],
 					totalCount: 1,
 					nextCursor: null,
 				}),

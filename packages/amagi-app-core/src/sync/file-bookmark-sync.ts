@@ -19,7 +19,11 @@ import {
 	snapshotPeerTree,
 } from "./peer-tree";
 import type { SyncDirection, SyncSelection } from "./preset";
-import { buildSyncPreviewRequest, buildSyncResolutionRequest } from "./preview";
+import {
+	buildSyncPreviewRequest,
+	buildSyncResolutionRequest,
+	isPendingPreview,
+} from "./preview";
 import type { SyncMergePlanResponse, SyncResolvePlanRequest } from "./protocol";
 
 export interface FileObservation {
@@ -53,7 +57,10 @@ export function scopeFileObservation(options: {
 }
 
 interface FileSyncScope {
-	client: Pick<AppCoreApi, "syncPlans" | "createPeer" | "listSyncPreviews">;
+	client: Pick<
+		AppCoreApi,
+		"syncPlans" | "createPeer" | "listSyncPreviews" | "listLibraries"
+	>;
 	peerId: string | null;
 	libraryId: string;
 	folderId: string;
@@ -69,7 +76,7 @@ export class FileBookmarkSync {
 		this.anchorId = `scope:${scope.libraryId}:${scope.folderId}`;
 	}
 
-	async latestPlan() {
+	async readBindingPlan() {
 		const { client, peerId, libraryId } = this.scope;
 		if (!peerId) return null;
 		const { bindings } = await client.syncPlans.listSyncBindings({
@@ -77,14 +84,33 @@ export class FileBookmarkSync {
 			libraryId,
 		});
 		const binding = bindings.find(
-			(b) => b.localAnchorExternalId === this.anchorId,
+			(b) =>
+				b.enabled &&
+				b.peerId === peerId &&
+				b.libraryId === libraryId &&
+				b.remoteSubtreeRootId === this.scope.folderId &&
+				b.localAnchorExternalId === this.anchorId,
 		);
 		if (!binding) return null;
 		const [latest] = await client.listSyncPreviews({
 			bindingId: binding.id,
 			limit: 1,
 		});
-		return latest ? client.syncPlans.getSyncPlan({ planId: latest.id }) : null;
+		if (!latest) return null;
+		const plan = await client.syncPlans.getSyncPlan({ planId: latest.id });
+		if (
+			plan.planId !== latest.id ||
+			plan.libraryId !== libraryId ||
+			plan.bindingId !== binding.id
+		)
+			return null;
+		if (plan.status === "applied" || plan.status === "acked") return plan;
+		const library = (await client.listLibraries()).find(
+			(l) => l.kind === "normal" && l.id === libraryId,
+		);
+		return library && isPendingPreview(plan, library.currentRevisionClock)
+			? plan
+			: null;
 	}
 
 	async preview(options: {

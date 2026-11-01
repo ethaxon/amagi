@@ -46,6 +46,11 @@ export const ExtensionLocalBookmarkSyncLive = Layer.effect(
 					type: SyncMessageType.DeleteBinding,
 					options,
 				}),
+			reopenPreview: (options) =>
+				requestLocalSync<typeof SyncMessageType.ReopenPreview>(browserApi, {
+					type: SyncMessageType.ReopenPreview,
+					options,
+				}),
 			preview: (options) =>
 				requestLocalSync<typeof SyncMessageType.PreviewPlan>(browserApi, {
 					type: SyncMessageType.PreviewPlan,

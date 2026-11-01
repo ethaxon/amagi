@@ -208,6 +208,10 @@ fn documented_routes() -> RovoRouter {
             rovo_post(simulate_sync_profile),
         )
         .route(paths::LIBRARIES_LIBRARY_ID_TREE, rovo_get(library_tree))
+        .route(
+            paths::LIBRARIES_LIBRARY_ID_REVISIONS,
+            rovo_get(revision_feed),
+        )
         .route(paths::LIBRARIES_LIBRARY_ID_NODES, rovo_post(create_node))
         .route(
             paths::LIBRARIES_LIBRARY_ID_NODES_BATCH_CREATE,
@@ -295,6 +299,28 @@ fn apply_resource_contract(value: &mut Value) {
     let Some(paths) = value.get_mut("paths").and_then(Value::as_object_mut) else {
         return;
     };
+    let vault_operations = paths
+        .iter()
+        .filter_map(|(path, item)| {
+            let relative = path.strip_prefix(super::paths::V1)?;
+            if !(relative.starts_with(paths::LIBRARIES_LIBRARY_ID)
+                || relative.starts_with("/nodes/")
+                    && !matches!(relative, paths::NODES_LOOKUP | paths::NODES_NODE_ID_ENRICH))
+            {
+                return None;
+            }
+            let mut item = item.clone();
+            for op in item.as_object_mut()?.values_mut() {
+                if let Some(id) = op.get_mut("operationId")
+                    && let Some(name) = id.as_str()
+                {
+                    *id = json!(format!("vault_{name}"));
+                }
+            }
+            Some((format!("{}/vault{relative}", super::paths::V1), item))
+        })
+        .collect::<Vec<_>>();
+    paths.extend(vault_operations);
     for (path, path_item) in paths.iter_mut() {
         let path = path
             .strip_prefix(super::paths::V1)
@@ -320,6 +346,19 @@ fn apply_resource_contract(value: &mut Value) {
                 .or_insert_with(|| json!([]))
                 .as_array_mut()
                 .expect("operation parameters is an array");
+            let cross_domain = matches!(path, paths::SEARCH | paths::NODES_LOOKUP);
+            if cross_domain
+                || (path.starts_with("/vault/")
+                    && !matches!(
+                        path,
+                        paths::VAULT_CONFIG
+                            | paths::VAULT_LIBRARIES_LIBRARY_ID_LOCK
+                            | paths::VAULT_LIBRARIES_LIBRARY_ID_UNLOCK_START
+                    )
+                    && !(path == paths::VAULT_LIBRARIES && method == "post"))
+            {
+                parameters.push(json!({"name":"X-Amagi-Vault-Context","in":"header","required":!cross_domain,"schema":{"type":"string","format":"uuid"},"description":"Private random UUID for the current authenticated client. Required for searches and URL lookups only with includeVault=true."}));
+            }
             if !parameters
                 .iter()
                 .any(|parameter| parameter.get("name") == Some(&json!(SOURCE_HEADER)))
@@ -363,7 +402,9 @@ fn apply_resource_contract(value: &mut Value) {
             }
             if matches!(
                 path,
-                paths::NODES_NODE_ID_RESTORE | paths::NODES_NODE_ID_ENRICH
+                paths::NODES_NODE_ID_RESTORE
+                    | "/vault/nodes/{nodeId}/restore"
+                    | paths::NODES_NODE_ID_ENRICH
             ) && method == "post"
                 && let Some(body) = operation
                     .get_mut("requestBody")
@@ -897,6 +938,18 @@ async fn create_library(Json(_payload): Json<CreateLibraryRequest>) -> Response 
 ///
 /// @tag bookmarks
 /// @security bearerAuth
+#[rovo]
+#[allow(non_snake_case)]
+async fn revision_feed(Path(libraryId): Path<String>) -> Json<amagi_bookmarks::RevisionFeedView> {
+    Json(amagi_bookmarks::RevisionFeedView {
+        library_id: libraryId,
+        from_clock: 0,
+        to_clock: 0,
+        revisions: vec![],
+        next_cursor: None,
+    })
+}
+
 #[rovo]
 #[allow(non_snake_case)]
 async fn library_tree(Path(libraryId): Path<String>) -> Json<LibraryTreeView> {
@@ -1817,7 +1870,7 @@ async fn rebuild_mappings(
 fn empty_library() -> LibraryView {
     LibraryView {
         id: String::new(),
-        kind: "normal".to_owned(),
+        kind: amagi_bookmarks::LibraryKind::Normal,
         name: String::new(),
         current_revision_clock: 0,
         created_at: String::new(),

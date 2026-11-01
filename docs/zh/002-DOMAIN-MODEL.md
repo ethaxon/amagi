@@ -107,6 +107,8 @@ amagi 领域可以分为六个子域：
 
 ### 4.1 Library
 
+`NormalLibrary` 与 `VaultLibrary` 的 `kind` 分别为 `normal` 和 `vault`。它们共享表、树算法与修订机制。只有普通库能参与同步和文件传输。解锁只改变私密库的访问权限，不改变资源种类。搜索和 URL 查重用 `libraryKind` 指明结果归属。
+
 表示一个逻辑收藏空间。
 
 核心属性：
@@ -372,7 +374,7 @@ folder path 只是一种显示/匹配语义，不应作为实体主标识。
 
 ### 8.1 VaultLibrary
 
-本质上是 `kind=vault` 的 library，但在语义上应单独看待。
+一个私密库有自己的库 ID。Vault 管理凭证与授权，没有单独的容器 ID。
 
 特点：
 
@@ -381,9 +383,9 @@ folder path 只是一种显示/匹配语义，不应作为实体主标识。
 - 普通搜索默认不可见
 - 解锁状态有 TTL
 
-### 8.2 UnlockSession
+### 8.2 VaultUnlockSession
 
-表示某用户对某 vault 的临时访问授权。
+授权绑定用户、私密库和本次登录的客户端上下文。每个私密库独立解锁。
 
 关键属性：
 

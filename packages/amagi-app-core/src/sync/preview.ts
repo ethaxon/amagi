@@ -7,9 +7,22 @@ import type {
 	SyncPreviewRequest,
 	SyncResolvePlanRequest,
 } from "./protocol";
+import { MergePlanStatus } from "./protocol";
 import { withSyncSession } from "./session";
-import { computeLocalNodesDigest } from "./snapshot";
+import { computeLocalNodesDigest, matchesLocalObservation } from "./snapshot";
 import { savePendingPlan } from "./storage";
+
+export function isPendingPreview(
+	plan: Pick<SyncMergePlanResponse, "status" | "expiresAt" | "remoteClock">,
+	revisionClock: number,
+) {
+	return (
+		(plan.status === MergePlanStatus.Draft ||
+			plan.status === MergePlanStatus.Ready) &&
+		plan.remoteClock === revisionClock &&
+		Temporal.Instant.compare(plan.expiresAt, Temporal.Now.instant()) > 0
+	);
+}
 
 export function buildSyncPreviewRequest({
 	binding,
@@ -123,4 +136,47 @@ export function previewScheduledSync(
 					: null,
 		};
 	});
+}
+
+/** Reopen only a still-current preview. An applied plan belongs to recovery. */
+export async function reopenLocalSyncPlan(
+	options: LocalSyncDependencies & { binding: SyncBindingRef; planId: string },
+) {
+	const { binding, planId, api } = options;
+	return withSyncSession(
+		{ ...options, forceRefreshSession: true },
+		async ({ peerId, session, state }) => {
+			const stored = state.pendingPlans[binding.id];
+			if (
+				!stored ||
+				stored.serverApplied ||
+				stored.planId !== planId ||
+				stored.localAnchorExternalId !== binding.localAnchorExternalId
+			)
+				return null;
+			const library = session.libraries.find((l) => l.id === binding.libraryId);
+			if (!library || library.kind !== "normal") return null;
+			const [{ bindings }, plan] = await Promise.all([
+				api.listSyncBindings({ peerId, libraryId: library.id }),
+				api.getSyncPlan({ planId }),
+			]);
+			const linked = bindings.find((link) => link.id === binding.id);
+			if (
+				!linked?.enabled ||
+				linked.peerId !== peerId ||
+				linked.libraryId !== binding.libraryId ||
+				linked.localAnchorExternalId !== binding.localAnchorExternalId ||
+				linked.remoteSubtreeRootId !== binding.remoteSubtreeRootId ||
+				linked.profileId !== binding.profileId ||
+				plan.planId !== planId ||
+				plan.libraryId !== library.id ||
+				plan.bindingId !== binding.id ||
+				!isPendingPreview(plan, library.currentRevisionClock)
+			)
+				return null;
+			return (await matchesLocalObservation({ ...options, stored }))
+				? plan
+				: null;
+		},
+	);
 }

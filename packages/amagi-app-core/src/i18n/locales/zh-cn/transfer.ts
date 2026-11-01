@@ -1,6 +1,8 @@
 import type { enTransfer } from "../en/transfer";
 
 export const zhCnTransfer = {
+	"transfer.folderMissing": "文件夹不可用，请重新选择。",
+	"transfer.peerMissing": "同步对端不可用，请重新选择。",
 	"transfer.incompleteReplace":
 		"部分输入条目未能读取。请处理解析警告后再替换目标内容。",
 	"transfer.replaceDestination": "替换所选范围内的目标内容",

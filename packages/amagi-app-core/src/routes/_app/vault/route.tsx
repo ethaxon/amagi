@@ -5,8 +5,14 @@ import Settings2 from "@lucide/solid/icons/settings-2";
 import ShieldCheck from "@lucide/solid/icons/shield-check";
 import ShieldAlert from "@lucide/solid/icons/shield-exclamation-point";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/solid-query";
-import { createFileRoute, useNavigate } from "@tanstack/solid-router";
-import { type } from "arktype";
+import {
+	createFileRoute,
+	Navigate,
+	Outlet,
+	useNavigate,
+	useParams,
+	useRouterState,
+} from "@tanstack/solid-router";
 import {
 	createEffect,
 	createMemo,
@@ -23,66 +29,69 @@ import type {
 	AppCoreVaultLibrarySummaryView,
 	AppCoreWebAuthnCredentialView,
 	AppCoreWebAuthnRpMode,
-} from "../../api-client";
+} from "../../../api-client";
 import {
 	AppCoreVaultErrorCode,
 	apiAuditEventsQueryKey,
 	apiErrorCode,
-	apiLibraryTreeQueryKey,
 	apiTotpStatusQueryKey,
 	apiVaultConfigQueryKey,
 	apiVaultLibrariesQueryKey,
+	apiVaultTreeQueryKey,
 	apiWebAuthnCredentialsQueryKey,
 	isVaultUnlockRequired,
-} from "../../api-client";
-import { useAppServices } from "../../app";
-import { Dialog } from "../../components/ui/dialog";
-import { EmptyState } from "../../components/ui/empty-state";
-import { IconTile, IconTileTone } from "../../components/ui/icon-tile";
-import { Notice, NoticeTone } from "../../components/ui/notice";
-import { Page } from "../../components/ui/page";
-import { ReloadButton } from "../../components/ui/reload-button";
-import { useI18n } from "../../i18n";
-import { LockedVault } from "./-vault/locked-vault";
-import { Passkeys } from "./-vault/passkeys";
-import { RegisterPasskey } from "./-vault/register-passkey";
-import { SetupTotp } from "./-vault/setup-totp";
-import { TotpSection } from "./-vault/totp-section";
-import { UnlockedStrip } from "./-vault/unlocked-strip";
-import { CreateLibraryForm } from "./libraries/-create-library-form";
-import { LibraryPane, LoadFailure } from "./libraries/-library-pane";
-import { LibrarySettings } from "./libraries/-library-settings";
+} from "../../../api-client";
+import { useVaultLibraries } from "../../../api-client/vault-queries";
+import { useAppServices } from "../../../app";
+import { Dialog, DialogClosedBy } from "../../../components/ui/dialog";
+import { EmptyState } from "../../../components/ui/empty-state";
+import { IconTile, IconTileTone } from "../../../components/ui/icon-tile";
+import { Notice, NoticeTone } from "../../../components/ui/notice";
+import { Page } from "../../../components/ui/page";
+import { ReloadButton } from "../../../components/ui/reload-button";
+import { useI18n } from "../../../i18n";
+import { LockedVault } from "../-vault/locked-vault";
+import { Passkeys } from "../-vault/passkeys";
+import { RegisterPasskey } from "../-vault/register-passkey";
+import { SetupTotp } from "../-vault/setup-totp";
+import { TotpSection } from "../-vault/totp-section";
+import { UnlockedStrip } from "../-vault/unlocked-strip";
+import { browseSearchSchema } from "../libraries/-browse-location";
+import { CreateLibraryForm } from "../libraries/-create-library-form";
+import { LoadFailure } from "../libraries/-library-pane";
+import { LibrarySettings } from "../libraries/-library-settings";
+import { VaultAccessContext } from "./-access";
 
 const TOTP_SESSION_REMINDER_KEY_PREFIX = "amagi.vault.totpReminderDismissed.";
 
-const vaultSearchSchema = type({
-	"libraryId?": "string | undefined",
-	"folderId?": "string | undefined",
-	"nodeId?": "string | undefined",
-	"deleted?": "boolean | undefined",
-	"starred?": "boolean | undefined",
-});
+const VAULT_PATH = "/vault/libraries/$vaultLibraryId/{-$folderId}";
 
+/** Nothing under this page is ever kept for later. */
 export const Route = createFileRoute("/_app/vault")({
-	validateSearch: vaultSearchSchema,
+	staticData: { privateView: true },
+	validateSearch: browseSearchSchema,
 	component: VaultRoute,
 });
 
 function VaultRoute() {
 	const { t } = useI18n();
-	const navigate = useNavigate({ from: "/vault" });
+	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const services = useAppServices();
 	const { apiClient: client, apiBaseUrl, selectedAuthSource } = services;
 	const { webAuthn } = services;
 	const hostConfig = services.hostConfig;
 
+	const params = useParams({ strict: false });
 	const search = Route.useSearch();
+	const page = useRouterState({
+		select: (state) => state.matches.at(-1)?.routeId,
+	});
 	const supported = webAuthn.isSupported();
 	const pageOrigin = hostConfig.presentation.pageOrigin;
 	const isExtensionOrigin = hostConfig.supportsExtensionRpMode;
 
-	const [creating, setCreating] = createSignal(false);
+	const creating = () => page() === "/_app/vault/libraries/new";
 	const [createError, setCreateError] = createSignal<string | null>(null);
 	const [registering, setRegistering] = createSignal(false);
 	const [sidecarStepUpToken, setSidecarStepUpToken] = createSignal<
@@ -92,7 +101,7 @@ function VaultRoute() {
 	const [settingUpTotp, setSettingUpTotp] = createSignal(false);
 	const [totpSidecarMode, setTotpSidecarMode] = createSignal(false);
 	const [sessionReminderOpen, setSessionReminderOpen] = createSignal(false);
-	const [showingSecurity, setShowingSecurity] = createSignal(false);
+	const showingSecurity = () => page() === "/_app/vault/security";
 	const [managing, setManaging] = createSignal(false);
 
 	const connectionOptions = createMemo(() => ({
@@ -122,21 +131,7 @@ function VaultRoute() {
 		return activeClient;
 	};
 
-	const vaultsQuery = useQuery(() => {
-		const activeClient = client();
-		return {
-			queryKey: vaultsKey(),
-			queryFn: async () => {
-				if (!activeClient) {
-					throw new Error("API client is unavailable");
-				}
-				return activeClient.listVaultLibraries();
-			},
-			enabled: activeClient !== null,
-			// Another window may have locked or unlocked one since.
-			staleTime: 0,
-		};
-	});
+	const { query: vaultsQuery, libraries: vaults } = useVaultLibraries();
 	const credentialsQuery = useQuery(() => {
 		const activeClient = client();
 		return {
@@ -182,9 +177,6 @@ function VaultRoute() {
 		};
 	});
 
-	const vaults = createMemo(() =>
-		vaultsQuery.isSuccess ? (vaultsQuery.data ?? []) : [],
-	);
 	const credentials = createMemo(() =>
 		credentialsQuery.isSuccess ? (credentialsQuery.data ?? []) : [],
 	);
@@ -245,19 +237,19 @@ function VaultRoute() {
 
 	const selectedVault = createMemo(
 		() =>
-			vaults().find((vault) => vault.id === search().libraryId) ??
-			vaults().at(0) ??
-			null,
+			vaults().find((vault) => vault.id === params().vaultLibraryId) ?? null,
 	);
 	/** What the server said, unless its time has passed since. */
 	const unlockedVault = createMemo(() => {
 		const vault = selectedVault();
 		return vault?.unlocked &&
+			vault.unlockSessionId &&
 			vault.expiresAt &&
 			Temporal.Instant.from(vault.expiresAt).epochMilliseconds >
 				Temporal.Now.instant().epochMilliseconds
 			? {
 					id: vault.id,
+					unlockSessionId: vault.unlockSessionId,
 					expiresAt: vault.expiresAt,
 					authMethod: vault.authMethod,
 				}
@@ -266,7 +258,9 @@ function VaultRoute() {
 
 	const patchVault = (
 		libraryId: string,
-		patch: Partial<AppCoreVaultLibrarySummaryView>,
+		patch:
+			| Pick<AppCoreVaultLibrarySummaryView, "name" | "updatedAt">
+			| import("../../../api-client").VaultAccess,
 	) => {
 		queryClient.setQueryData<AppCoreVaultLibrarySummaryView[]>(
 			vaultsKey(),
@@ -279,8 +273,8 @@ function VaultRoute() {
 	// Unmounts the pane, and with it goes everything read from the vault.
 	const markLocked = async (libraryId: string) => {
 		// A fetch in flight would hold the change back until the server answers.
-		await queryClient.cancelQueries({ queryKey: vaultsKey() });
-		setShowingSecurity(false);
+		await queryClient.cancelQueries({ queryKey: vaultsKey(), exact: true });
+
 		patchVault(libraryId, {
 			unlocked: false,
 			unlockSessionId: null,
@@ -290,9 +284,9 @@ function VaultRoute() {
 	};
 	const closeVault = async (libraryId: string) => {
 		await markLocked(libraryId);
-		await queryClient.cancelQueries({
-			queryKey: apiLibraryTreeQueryKey(connectionOptions(), libraryId),
-		});
+		const queryKey = apiVaultTreeQueryKey(connectionOptions(), libraryId);
+		await queryClient.cancelQueries({ queryKey });
+		queryClient.removeQueries({ queryKey });
 	};
 	const refreshActivity = () => {
 		void queryClient.invalidateQueries({
@@ -496,7 +490,9 @@ function VaultRoute() {
 
 	const renameMutation = useMutation(() => ({
 		mutationFn: async (input: { libraryId: string; name: string }) =>
-			requireClient().updateLibrary(input.libraryId, { name: input.name }),
+			requireClient().vaultLibraries.updateLibrary(input.libraryId, {
+				name: input.name,
+			}),
 		onSuccess: (renamed) => {
 			patchVault(renamed.id, {
 				name: renamed.name,
@@ -504,7 +500,7 @@ function VaultRoute() {
 			});
 			toast.success(t("vault.renamedTheVaultToName", { name: renamed.name }));
 			void queryClient.invalidateQueries({
-				queryKey: apiLibraryTreeQueryKey(connectionOptions(), renamed.id),
+				queryKey: apiVaultTreeQueryKey(connectionOptions(), renamed.id),
 			});
 		},
 		onError: (error, { libraryId }) => {
@@ -516,7 +512,7 @@ function VaultRoute() {
 	}));
 	const deleteVaultMutation = useMutation(() => ({
 		mutationFn: async (libraryId: string) =>
-			requireClient().deleteLibrary(libraryId),
+			requireClient().vaultLibraries.deleteLibrary(libraryId),
 		onError: (error, libraryId) => {
 			if (isVaultUnlockRequired(error)) {
 				void markLocked(libraryId);
@@ -532,15 +528,18 @@ function VaultRoute() {
 			(current) => current?.filter((vault) => vault.id !== libraryId),
 		);
 		toast.success(t("vault.vaultDeleted"));
-		await navigate({ replace: true, search: {} });
+		await navigate({ replace: true, to: "/vault" });
 	};
 
 	const createVault = (name: string) => {
 		setCreateError(null);
 		createMutation.mutate(name).then(
 			(created) => {
-				setCreating(false);
-				void navigate({ search: { libraryId: created.id } });
+				void navigate({
+					replace: true,
+					params: { vaultLibraryId: created.id, folderId: undefined },
+					to: VAULT_PATH,
+				});
 			},
 			(error) =>
 				setCreateError(error instanceof Error ? error.message : String(error)),
@@ -556,12 +555,11 @@ function VaultRoute() {
 		if (!origin) {
 			return null;
 		}
-		const url = new URL("/vault", origin);
 		const vaultId = selectedVault()?.id;
-		if (vaultId) {
-			url.searchParams.set("libraryId", vaultId);
-		}
-		return url.toString();
+		return new URL(
+			vaultId ? `/vault/libraries/${encodeURIComponent(vaultId)}` : "/vault",
+			origin,
+		).toString();
 	});
 	const openDashboardVault = () => {
 		const url = dashboardVaultUrl();
@@ -684,7 +682,11 @@ function VaultRoute() {
 							id="vault-switcher"
 							onChange={(event) =>
 								void navigate({
-									search: { libraryId: event.currentTarget.value },
+									params: {
+										vaultLibraryId: event.currentTarget.value,
+										folderId: undefined,
+									},
+									to: VAULT_PATH,
 								})
 							}
 							value={selectedVault()?.id ?? ""}
@@ -694,7 +696,7 @@ function VaultRoute() {
 							</For>
 						</select>
 					</Show>
-					<Show when={unlockedVault()}>
+					<Show when={unlockedVault() || showingSecurity()}>
 						<button
 							aria-label={t("vault.vaultSecurity")}
 							aria-pressed={showingSecurity() ? "true" : "false"}
@@ -702,7 +704,13 @@ function VaultRoute() {
 								"btn btn-square btn-sm",
 								showingSecurity() ? "btn-tint" : "btn-ghost",
 							]}
-							onClick={() => setShowingSecurity(!showingSecurity())}
+							onClick={() =>
+								void navigate({
+									to: showingSecurity()
+										? "/vault/libraries"
+										: "/vault/security",
+								})
+							}
 							title={
 								showingSecurity()
 									? t("vault.backToTheVault")
@@ -712,21 +720,23 @@ function VaultRoute() {
 						>
 							<KeyRound aria-hidden="true" class="size-4" />
 						</button>
-						<button
-							aria-label={t("common.vaultSettings")}
-							class="btn btn-ghost btn-square btn-sm"
-							onClick={() => setManaging(true)}
-							title={t("vault.renameOrDeleteThisVault")}
-							type="button"
-						>
-							<Settings2 aria-hidden="true" class="size-4" />
-						</button>
+						<Show when={unlockedVault()}>
+							<button
+								aria-label={t("common.vaultSettings")}
+								class="btn btn-ghost btn-square btn-sm"
+								onClick={() => setManaging(true)}
+								title={t("vault.renameOrDeleteThisVault")}
+								type="button"
+							>
+								<Settings2 aria-hidden="true" class="size-4" />
+							</button>
+						</Show>
 					</Show>
 					<Show when={vaults().length > 0}>
 						<button
 							aria-label={t("vault.newVault")}
 							class="btn btn-ghost btn-sm"
-							onClick={() => setCreating(true)}
+							onClick={() => void navigate({ to: "/vault/libraries/new" })}
 							type="button"
 						>
 							<Plus aria-hidden="true" class="size-4" />
@@ -756,6 +766,25 @@ function VaultRoute() {
 						{t("vault.loadingVaults")}
 					</p>
 				</Match>
+				<Match when={showingSecurity()}>
+					<div class="h-full overflow-y-auto">
+						<div class="max-w-4xl form-stack page-gutter page-sections">
+							{securitySections()}
+						</div>
+					</div>
+				</Match>
+				<Match when={creating()}>
+					<Outlet />
+				</Match>
+				{/* The list could not be read on the way in, and now has been. */}
+				<Match when={!params().vaultLibraryId && vaults().length > 0}>
+					<Navigate replace search={search()} to="/vault" />
+				</Match>
+				<Match when={params().vaultLibraryId && !selectedVault()}>
+					<p class="page-gutter" role="alert">
+						{t("shell.pageNotFound")}
+					</p>
+				</Match>
 				<Match when={unlockedVault()}>
 					{(vault) => (
 						<div class="flex h-full flex-col">
@@ -771,33 +800,17 @@ function VaultRoute() {
 								}
 							/>
 							<div class="min-h-0 flex-1">
-								<Show
-									fallback={
-										<div class="h-full overflow-y-auto">
-											<div class="max-w-4xl form-stack page-gutter page-sections">
-												{securitySections()}
-											</div>
-										</div>
-									}
-									when={!showingSecurity()}
-								>
-									<LibraryPane
-										libraryId={vault().id}
-										onPlaceChange={(update, options) =>
-											void navigate({
-												...options,
-												search: (current) => ({
-													...current,
-													...update(current),
-												}),
-											})
-										}
-										place={search()}
-										vault={{
-											onUnlockRequired: (libraryId) =>
-												void markLocked(libraryId),
-										}}
-									/>
+								<Show keyed when={vault().unlockSessionId}>
+									{(unlockSessionId) => (
+										<VaultAccessContext
+											value={{
+												unlockSessionId,
+												onUnlockRequired: (id) => void markLocked(id),
+											}}
+										>
+											<Outlet />
+										</VaultAccessContext>
+									)}
 								</Show>
 							</div>
 						</div>
@@ -813,7 +826,9 @@ function VaultRoute() {
 										actions={
 											<button
 												class="btn btn-primary"
-												onClick={() => setCreating(true)}
+												onClick={() =>
+													void navigate({ to: "/vault/libraries/new" })
+												}
 												type="button"
 											>
 												{t("vault.newVault")}
@@ -883,8 +898,10 @@ function VaultRoute() {
 				)}
 			</Show>
 			<Dialog
+				closedBy={DialogClosedBy.CloseRequest}
 				onClose={() => {
-					setCreating(false);
+					if (creating())
+						void navigate({ replace: true, to: "/vault/libraries" });
 					setCreateError(null);
 				}}
 				open={creating()}
@@ -900,6 +917,7 @@ function VaultRoute() {
 				/>
 			</Dialog>
 			<Dialog
+				closedBy={DialogClosedBy.CloseRequest}
 				icon={
 					<IconTile tone={IconTileTone.Brass}>
 						<ShieldAlert />
@@ -942,6 +960,7 @@ function VaultRoute() {
 				</div>
 			</Dialog>
 			<Dialog
+				closedBy={DialogClosedBy.CloseRequest}
 				icon={
 					<IconTile tone={IconTileTone.Brass}>
 						<ShieldAlert />
@@ -974,6 +993,7 @@ function VaultRoute() {
 				</div>
 			</Dialog>
 			<Dialog
+				closedBy={DialogClosedBy.None}
 				onClose={() => {
 					setSettingUpTotp(false);
 					setTotpSidecarMode(false);
@@ -1001,6 +1021,7 @@ function VaultRoute() {
 				/>
 			</Dialog>
 			<Dialog
+				closedBy={DialogClosedBy.CloseRequest}
 				onClose={() => {
 					setRegistering(false);
 					setSidecarStepUpToken(null);

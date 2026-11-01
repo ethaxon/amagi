@@ -1,6 +1,7 @@
-import { createSignal } from "solid-js";
+import { onSettled, Show } from "solid-js";
 import { Field } from "../../../components/ui/field";
 import { useI18n } from "../../../i18n";
+import { draftSchema, useDraft } from "../../../view-session";
 
 export function CreateLibraryForm(props: {
 	busy: boolean;
@@ -9,9 +10,18 @@ export function CreateLibraryForm(props: {
 	submitLabel?: string;
 	error?: string | null;
 	onCreate: (name: string) => void;
+	onCancel?: (() => void) | undefined;
 }) {
 	const { t } = useI18n();
-	const [name, setName] = createSignal("");
+	const [name, setName] = useDraft(() => ({
+		key: "create",
+		schema: draftSchema({ name: "string" }),
+		base: { name: "" },
+	})).field("name");
+
+	let nameInput!: HTMLInputElement;
+	// On a page `autofocus` only counts while the document loads; a dialog uses it.
+	onSettled(() => nameInput.focus());
 
 	return (
 		<form
@@ -34,6 +44,7 @@ export function CreateLibraryForm(props: {
 					aria-describedby="library-name-hint"
 					autocomplete="off"
 					autofocus
+					ref={nameInput}
 					class="input w-full"
 					id="library-name"
 					onInput={(event) => setName(event.currentTarget.value)}
@@ -41,13 +52,26 @@ export function CreateLibraryForm(props: {
 					value={name()}
 				/>
 			</Field>
-			<button
-				class="btn btn-primary btn-sm"
-				disabled={props.busy || name().trim().length === 0}
-				type="submit"
-			>
-				{props.submitLabel ?? t("libraries.createLibrary")}
-			</button>
+			<div class="action-group">
+				<button
+					class="btn btn-primary btn-sm"
+					disabled={props.busy || name().trim().length === 0}
+					type="submit"
+				>
+					{props.submitLabel ?? t("libraries.createLibrary")}
+				</button>
+				<Show when={props.onCancel}>
+					{(onCancel) => (
+						<button
+							class="btn btn-ghost btn-sm"
+							onClick={() => onCancel()()}
+							type="button"
+						>
+							{t("common.cancel")}
+						</button>
+					)}
+				</Show>
+			</div>
 		</form>
 	);
 }

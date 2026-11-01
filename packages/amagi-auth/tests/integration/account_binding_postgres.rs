@@ -402,6 +402,7 @@ async fn expired_vault_unlock_sessions_are_cleaned_up_and_recovery_codes_batch_i
         .unlock_with_totp(
             owner,
             owner_vault_id,
+            Uuid::new_v4(),
             TotpVerifyRequest {
                 code: None,
                 recovery_code: Some(finished.recovery_codes[0].clone()),

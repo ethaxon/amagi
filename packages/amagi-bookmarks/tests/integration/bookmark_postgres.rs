@@ -460,7 +460,7 @@ async fn bookmark_service_vertical_slice_works_with_postgres_rls_and_revisions()
         )
         .await
         .expect("normal library creates");
-    assert_eq!(created.library.kind, "normal");
+    assert_eq!(created.library.kind, amagi_bookmarks::LibraryKind::Normal);
     assert_eq!(created.library.current_revision_clock, 1);
     assert_eq!(created.nodes.len(), 1);
     let library_id = parse_uuid(&created.library.id);

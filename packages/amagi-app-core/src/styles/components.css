@@ -20,6 +20,16 @@
 		}
 	}
 
+	/*
+	 * Visually hidden inputs and labels are absolutely positioned. Unless their
+	 * scroller contains them, they stretch the frame around it, and focusing one
+	 * scrolls that frame out of the window.
+	 */
+	:is(.overflow-y-auto, .side-pane, .palette-list),
+	.segmented > label {
+		position: relative;
+	}
+
 	.page-gutter {
 		padding-inline: var(--page-gutter);
 	}

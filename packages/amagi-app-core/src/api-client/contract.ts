@@ -26,15 +26,21 @@ export type {
 	SyncPeerWithSpokeView,
 } from "../sync-peer";
 
-export interface AppCoreLibraryView {
+export interface LibraryFields {
 	id: string;
-	kind: string;
 	name: string;
 	currentRevisionClock: number;
 	createdAt: string;
 	updatedAt: string;
 }
 
+export interface NormalLibrary extends LibraryFields {
+	kind: "normal";
+}
+export interface VaultLibrary extends LibraryFields {
+	kind: "vault";
+}
+export type Library = NormalLibrary | VaultLibrary;
 export type AppCoreBookmarkNodeType = "folder" | "bookmark" | "separator";
 
 export interface AppCoreBookmarkNodeView {
@@ -70,13 +76,13 @@ export interface AppCoreEnrichNodeResponse {
 	};
 }
 
-export interface AppCoreBookmarkNodeDetailView {
-	library: AppCoreLibraryView;
+export interface AppCoreBookmarkNodeDetailView<L extends Library = Library> {
+	library: L;
 	node: AppCoreBookmarkNodeView;
 }
 
-export interface AppCoreLibraryTreeView {
-	library: AppCoreLibraryView;
+export interface AppCoreLibraryTreeView<L extends Library = Library> {
+	library: L;
 	nodes: AppCoreBookmarkNodeView[];
 }
 
@@ -433,6 +439,7 @@ export interface AppCoreSearchBookmarksOptions {
 }
 
 export interface AppCoreSearchResultItemView {
+	libraryKind: Library["kind"];
 	node: AppCoreBookmarkNodeView;
 	libraryName: string;
 	/** Containing folders from the library root down. */
@@ -662,12 +669,20 @@ export interface AppCoreGetVaultConfigOptions {
 	origin?: string;
 }
 
-export interface AppCoreVaultLibrarySummaryView extends AppCoreLibraryView {
-	unlocked: boolean;
-	unlockSessionId: string | null;
-	expiresAt: string | null;
-	authMethod: string | null;
-}
+export type AppCoreVaultLibrarySummaryView = VaultLibrary & VaultAccess;
+export type VaultAccess =
+	| {
+			unlocked: false;
+			unlockSessionId: null;
+			expiresAt: null;
+			authMethod: null;
+	  }
+	| {
+			unlocked: true;
+			unlockSessionId: string;
+			expiresAt: string;
+			authMethod: string | null;
+	  };
 
 export interface AppCoreCreateVaultLibraryInput {
 	name: string;
@@ -705,51 +720,14 @@ export interface AppCoreVaultLockedView {
 	locked: boolean;
 }
 
-export interface AppCoreApi {
-	decodeBookmarks(input: {
-		format: AppCoreExternalImportFormat;
-		content: string;
-	}): Promise<{
-		nodes: import("../sync/peer-tree").BookmarkTransferNode[];
-		warnings: string[];
-	}>;
-	readonly syncPlans: Pick<
-		import("../sync/api-client").AmagiSyncApiClient,
-		| "listSyncBindings"
-		| "upsertSyncBinding"
-		| "getSyncPlan"
-		| "previewSyncPlan"
-		| "resolveSyncPlan"
-		| "applySyncPlan"
-		| "getPeerTree"
-		| "ackSyncPlan"
-	>;
-	getNode(nodeId: string): Promise<AppCoreBookmarkNodeDetailView>;
-	listLibraries(): Promise<AppCoreLibraryView[]>;
-	listSyncProfiles(): Promise<SyncProfileDetailView[]>;
-	createLibrary(
-		input: AppCoreCreateLibraryInput,
-	): Promise<AppCoreLibraryTreeView>;
-	/** Also renames and deletes vaults, while they are unlocked. */
+export interface LibraryOperations<L extends Library> {
+	getNode(nodeId: string): Promise<AppCoreBookmarkNodeDetailView<L>>;
 	updateLibrary(
 		libraryId: string,
 		input: AppCoreUpdateLibraryInput,
-	): Promise<AppCoreLibraryView>;
+	): Promise<L>;
 	deleteLibrary(libraryId: string): Promise<AppCoreDeletedView>;
-	createSyncProfile(
-		input: AppCoreCreateSyncProfileInput,
-	): Promise<SyncProfileDetailView>;
-	deleteSyncProfile(profileId: string): Promise<AppCoreDeletedView>;
-	getLibraryTree(libraryId: string): Promise<AppCoreLibraryTreeView>;
-	updateSyncProfile(options: {
-		profileId: string;
-		input: AppCoreUpdateSyncProfileInput;
-	}): Promise<SyncProfileDetailView>;
-	/** Where every item of a library would land under a profile; changes nothing. */
-	simulateSyncProfile(
-		profileId: string,
-		input: AppCoreSimulateSyncProfileInput,
-	): Promise<AppCoreSimulateSyncProfileView>;
+	getLibraryTree(libraryId: string): Promise<AppCoreLibraryTreeView<L>>;
 	createNode(options: {
 		libraryId: string;
 		input: AppCoreCreateNodeInput;
@@ -759,27 +737,6 @@ export interface AppCoreApi {
 		libraryId: string;
 		input: AppCoreBatchCreateNodesInput;
 	}): Promise<AppCoreBatchCreateNodesResponse>;
-	createSyncProfileTarget(options: {
-		profileId: string;
-		input: AppCoreCreateSyncProfileTargetInput;
-	}): Promise<SyncProfileDetailView>;
-	deleteSyncProfileTarget(options: {
-		profileId: string;
-		targetId: string;
-	}): Promise<SyncProfileDetailView>;
-	createSyncProfileRule(options: {
-		profileId: string;
-		input: AppCoreCreateSyncProfileRuleInput;
-	}): Promise<SyncProfileDetailView>;
-	updateSyncProfileRule(options: {
-		profileId: string;
-		ruleId: string;
-		input: AppCoreUpdateSyncProfileRuleInput;
-	}): Promise<SyncProfileDetailView>;
-	deleteSyncProfileRule(options: {
-		profileId: string;
-		ruleId: string;
-	}): Promise<SyncProfileDetailView>;
 	updateNode(options: {
 		nodeId: string;
 		input: AppCoreUpdateNodeInput;
@@ -788,22 +745,6 @@ export interface AppCoreApi {
 		nodeId: string;
 		input: BookmarkMetadataPatch;
 	}): Promise<AppCoreBookmarkNodeView>;
-	/** The server reads the bookmark's page; it refuses for vaults. */
-	enrichNode(
-		nodeId: string,
-		input?: AppCoreEnrichNodeInput,
-	): Promise<AppCoreEnrichNodeResponse>;
-	/** Issues a short-lived primary Macaroon V2JSON grant for local native-resource attenuation. */
-	issueResourceGrant(options?: {
-		signal?: AbortSignal;
-	}): Promise<AppCoreNativeResourceGrant>;
-	searchBookmarks(
-		options?: AppCoreSearchBookmarksOptions,
-	): Promise<AppCoreSearchBookmarksResponse>;
-	/** Where an address is already saved, however it is spelled. */
-	lookupNodesByUrl(
-		options: AppCoreLookupNodesByUrlOptions,
-	): Promise<AppCoreLookupNodesByUrlResponse>;
 	moveNode(options: {
 		nodeId: string;
 		input: AppCoreMoveNodeInput;
@@ -825,6 +766,83 @@ export interface AppCoreApi {
 		libraryId: string,
 		input: AppCoreMergeDuplicatesInput,
 	): Promise<AppCoreMergeDuplicatesResponse>;
+}
+export interface AppCoreApi extends LibraryOperations<NormalLibrary> {
+	readonly vaultLibraries: LibraryOperations<VaultLibrary>;
+
+	decodeBookmarks(input: {
+		format: AppCoreExternalImportFormat;
+		content: string;
+	}): Promise<{
+		nodes: import("../sync/peer-tree").BookmarkTransferNode[];
+		warnings: string[];
+	}>;
+	readonly syncPlans: Pick<
+		import("../sync/api-client").AmagiSyncApiClient,
+		| "listSyncBindings"
+		| "upsertSyncBinding"
+		| "getSyncPlan"
+		| "previewSyncPlan"
+		| "resolveSyncPlan"
+		| "applySyncPlan"
+		| "getPeerTree"
+		| "ackSyncPlan"
+	>;
+	listLibraries(): Promise<NormalLibrary[]>;
+	listSyncProfiles(): Promise<SyncProfileDetailView[]>;
+	createLibrary(
+		input: AppCoreCreateLibraryInput,
+	): Promise<AppCoreLibraryTreeView<NormalLibrary>>;
+	createSyncProfile(
+		input: AppCoreCreateSyncProfileInput,
+	): Promise<SyncProfileDetailView>;
+	deleteSyncProfile(profileId: string): Promise<AppCoreDeletedView>;
+	updateSyncProfile(options: {
+		profileId: string;
+		input: AppCoreUpdateSyncProfileInput;
+	}): Promise<SyncProfileDetailView>;
+	/** Where every item of a library would land under a profile; changes nothing. */
+	simulateSyncProfile(
+		profileId: string,
+		input: AppCoreSimulateSyncProfileInput,
+	): Promise<AppCoreSimulateSyncProfileView>;
+	createSyncProfileTarget(options: {
+		profileId: string;
+		input: AppCoreCreateSyncProfileTargetInput;
+	}): Promise<SyncProfileDetailView>;
+	deleteSyncProfileTarget(options: {
+		profileId: string;
+		targetId: string;
+	}): Promise<SyncProfileDetailView>;
+	createSyncProfileRule(options: {
+		profileId: string;
+		input: AppCoreCreateSyncProfileRuleInput;
+	}): Promise<SyncProfileDetailView>;
+	updateSyncProfileRule(options: {
+		profileId: string;
+		ruleId: string;
+		input: AppCoreUpdateSyncProfileRuleInput;
+	}): Promise<SyncProfileDetailView>;
+	deleteSyncProfileRule(options: {
+		profileId: string;
+		ruleId: string;
+	}): Promise<SyncProfileDetailView>;
+	/** The server reads the bookmark's page; it refuses for vaults. */
+	enrichNode(
+		nodeId: string,
+		input?: AppCoreEnrichNodeInput,
+	): Promise<AppCoreEnrichNodeResponse>;
+	/** Issues a short-lived primary Macaroon V2JSON grant for local native-resource attenuation. */
+	issueResourceGrant(options?: {
+		signal?: AbortSignal;
+	}): Promise<AppCoreNativeResourceGrant>;
+	searchBookmarks(
+		options?: AppCoreSearchBookmarksOptions,
+	): Promise<AppCoreSearchBookmarksResponse>;
+	/** Where an address is already saved, however it is spelled. */
+	lookupNodesByUrl(
+		options: AppCoreLookupNodesByUrlOptions,
+	): Promise<AppCoreLookupNodesByUrlResponse>;
 	listSpokes(): Promise<SpokeDetailView[]>;
 	createPeer(
 		input: import("../sync-peer").CreatePeerInput,

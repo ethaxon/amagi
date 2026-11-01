@@ -6,13 +6,17 @@ import {
 	createRouterForTest,
 	createStorageForTest,
 } from "@securitydept/client/test";
+import type { BackendOidcModeClient } from "@securitydept/token-set-context-client/backend-oidc-mode";
 import { filter, firstValueFrom, take } from "rxjs";
 import { describe, expect, it, vi } from "vitest";
 import { createAppContainer } from "../../app";
 import { ClientApp, loadInstallationForWeb } from "../../installation";
 import { isReachableConnectionSnapshot } from "../../server-connection/snapshot";
 import { defaultClientSettings } from "../../settings";
-import { createMemoryStorageService } from "../../storage/service";
+import {
+	createMemoryStorageArea,
+	createStorageService,
+} from "../../storage/service";
 import { createTestSnapshot, testHostLayer } from "../../testing/host.fixture";
 import { AmagiAuthClient } from "../client";
 import { createAmagiAuthClientEntry } from "../registry";
@@ -67,7 +71,7 @@ function createAuthClientFixture(
 		baseUrl,
 		oidcSource: source,
 		loadInstallation: loadInstallationForWeb,
-		instanceStorage: createMemoryStorageService().local,
+		instanceStorage: createMemoryStorageArea(),
 		clientApp: ClientApp.Dashboard,
 		environment: createEnvironmentForTest({
 			router: createRouterForTest(),
@@ -319,6 +323,107 @@ describe("AuthService", () => {
 		expect(selectedClient.authSnapshot.get().status).toBe(
 			ResourceStatus.Resolved,
 		);
+	});
+
+	it("distinguishes a principal switch from token renewal on the same connection", async () => {
+		const signedIn = {
+			version: 1,
+			storedAt: 0,
+			// Opaque on purpose: nothing here may depend on reading the tokens.
+			value: {
+				metadata: { principal: { subject: "alice", displayName: "Alice" } },
+				tokens: { accessToken: "a", idToken: "b" },
+			},
+		};
+		let client!: AmagiAuthClient;
+		await using container = createAppContainer(
+			testHostLayer({
+				snapshot: createTestSnapshot(),
+				storageService: createStorageService({
+					realm: createMemoryStorageArea(),
+					local: null,
+					session: { area: createMemoryStorageArea(), shared: true },
+				}),
+				createAuthEntry({ source, settings }) {
+					const fixture = createAuthClientFixture(source, settings.apiBaseUrl);
+					fixture.synchronize.mockResolvedValue(JSON.stringify(signedIn));
+					return {
+						...fixture.entry,
+						clientFactory: () => {
+							client = fixture.entry.clientFactory();
+							return client;
+						},
+					};
+				},
+				fetchImpl,
+				settingsInitializer: () => ({
+					...defaultClientSettings("http://localhost:4173"),
+					enabledAuthSources: ["dex"],
+					selectedAuthSource: "dex",
+				}),
+			}),
+		);
+		const { auth } = await container.ready;
+		const ended = vi.fn();
+		using ownership = new DisposableStack();
+		const subscription = auth.loginInvalidated$.subscribe(ended);
+		ownership.defer(() => subscription.unsubscribe());
+
+		expect(await auth.whenAuthenticatedReady()).toBe(true);
+		const login = await auth.openLoginStorage({ namespace: "test" });
+		expect(login).not.toBeNull();
+		await login?.area.setRaw("value", "typed");
+		const session = await firstValueFrom(auth.authenticatedIdentity$);
+		expect(session).toEqual({
+			apiBaseUrl: client.baseUrl,
+			oidcSource: "dex",
+			subject: "alice",
+		});
+		// What a renewal ends in: other tokens in the same client.
+		const sdk: BackendOidcModeClient = Reflect.get(client, "client");
+		await sdk.restoreState({
+			metadata: { principal: { subject: "alice", displayName: "Alice" } },
+			tokens: { accessToken: "renewed", idToken: "renewed" },
+		});
+		expect(await client.authorizationHeaderValue.whenValue()).toBe(
+			"Bearer renewed",
+		);
+		expect(await firstValueFrom(auth.authenticatedIdentity$)).toEqual(session);
+		expect(ended).not.toHaveBeenCalled();
+		expect(await login?.isCurrent()).toBe(true);
+		expect(
+			await (await auth.openLoginStorage({ namespace: "test" }))?.area.getRaw(
+				"value",
+			),
+		).toBe("typed");
+
+		await sdk.restoreState({
+			metadata: { principal: { subject: "bob", displayName: "Bob" } },
+			tokens: { accessToken: "another", idToken: "opaque" },
+		});
+		expect(await firstValueFrom(auth.authenticatedIdentity$)).toEqual({
+			...session,
+			subject: "bob",
+		});
+		expect(ended).toHaveBeenCalledTimes(1);
+		expect(await login?.isCurrent()).toBe(false);
+		ended.mockClear();
+		await sdk.restoreState({
+			metadata: {},
+			tokens: { accessToken: "unknown", idToken: "opaque" },
+		});
+		expect(await firstValueFrom(auth.authenticatedIdentity$)).toBeNull();
+		expect(await auth.openLoginStorage({ namespace: "test" })).toBeNull();
+		expect(ended).toHaveBeenCalledTimes(1);
+		ended.mockClear();
+		await auth.logout("dex");
+		expect(ended).toHaveBeenCalled();
+		expect(await firstValueFrom(auth.authenticatedIdentity$)).toBeNull();
+		expect(await auth.openLoginStorage({ namespace: "test" })).toBeNull();
+
+		ended.mockClear();
+		await auth.login("dex");
+		expect(ended).toHaveBeenCalled();
 	});
 
 	it("rejects pending selected-client auth readiness when the host scope closes", async () => {

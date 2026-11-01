@@ -22,6 +22,7 @@ export const SyncMessageType = {
 	UpsertBinding: "amagi.sync.bindings.upsert",
 	DeleteBinding: "amagi.sync.bindings.delete",
 	PreviewPlan: "amagi.sync.preview",
+	ReopenPreview: "amagi.sync.preview.reopen",
 	ResolvePlan: "amagi.sync.resolve",
 	ApplyPlan: "amagi.sync.apply",
 } as const;
@@ -44,6 +45,9 @@ interface LocalSyncCalls {
 	[SyncMessageType.ListBindings]: LocalBookmarkSyncClient["listBindings"];
 	[SyncMessageType.UpsertBinding]: LocalBookmarkSyncClient["upsertBinding"];
 	[SyncMessageType.DeleteBinding]: LocalBookmarkSyncClient["deleteBinding"];
+	[SyncMessageType.ReopenPreview]: NonNullable<
+		LocalBookmarkSyncClient["reopenPreview"]
+	>;
 	[SyncMessageType.PreviewPlan]: LocalBookmarkSyncClient["preview"];
 	[SyncMessageType.ResolvePlan]: LocalBookmarkSyncClient["resolve"];
 	[SyncMessageType.ApplyPlan]: LocalBookmarkSyncClient["applyAndAck"];
@@ -142,6 +146,7 @@ export function isLocalSyncMessage(value: unknown): value is LocalSyncMessage {
 							(itemId) => typeof itemId === "string",
 						)))
 			);
+		case SyncMessageType.ReopenPreview:
 		case SyncMessageType.ApplyPlan:
 			return (
 				typeof options.planId === "string" &&

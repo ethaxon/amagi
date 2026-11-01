@@ -20,8 +20,10 @@ import {
 	firstValueFrom,
 	from,
 	map,
+	merge,
 	type Observable,
 	of,
+	pairwise,
 	Subject,
 	share,
 	shareReplay,
@@ -44,6 +46,7 @@ import {
 import type { ClientSettings } from "../settings/client-settings";
 import type { SettingsService } from "../settings/service";
 import type { AmagiAuthClient } from "./client";
+import type { LoginSessionStorage } from "./login-session-storage";
 import type { AmagiAuthClientEntry } from "./registry";
 import {
 	type AuthSessionState,
@@ -58,6 +61,12 @@ export interface CreateAppCoreAuthEntryOptions {
 
 export interface AppCoreAuthEntryFactory {
 	createEntry(options: CreateAppCoreAuthEntryOptions): AmagiAuthClientEntry;
+}
+
+export interface AuthenticatedIdentity {
+	apiBaseUrl: string;
+	oidcSource: string;
+	subject: string;
 }
 
 interface AuthSettingsSelectors {
@@ -168,6 +177,7 @@ function observeSourceSessions(
 }
 
 interface AuthDependencies {
+	loginStorage: LoginSessionStorage | null;
 	fetchImpl: typeof fetch;
 	destroyRef: AppCoreDestroyRef;
 	settingsService: SettingsService;
@@ -339,6 +349,68 @@ export class AuthService extends ScopedService<AuthDependencies> {
 		map((client) => client !== null),
 		distinctUntilChanged(),
 	);
+	/** SDK identity scoped to the server that configured the OIDC source. */
+	readonly authenticatedIdentity$ = this.authenticatedClient$.pipe(
+		switchMap((client) =>
+			client
+				? observeAuthSession(client).pipe(
+						filter((session) => session.settled),
+						map((session): AuthenticatedIdentity | null =>
+							session.isAuthenticated && session.subject
+								? {
+										apiBaseUrl: client.baseUrl,
+										oidcSource: client.source,
+										subject: session.subject,
+									}
+								: null,
+						),
+					)
+				: of(null),
+		),
+		distinctUntilChanged((left, right) => isEqual(left, right)),
+		shareReplay({ bufferSize: 1, refCount: true }),
+	);
+	/**
+	 * Whatever was kept for the signed-in user has to go: the session was found
+	 * signed out or was left, or a sign-in starts, which may be for someone else.
+	 * Renewing tokens is none of these.
+	 */
+	readonly loginInvalidated$: Observable<void> = merge(
+		this.authenticatedIdentity$.pipe(
+			pairwise(),
+			filter(([previous]) => previous !== null),
+		),
+		this.selectedClient$.pipe(
+			switchMap((client) =>
+				client
+					? merge(
+							client.loginInFlight$.pipe(filter(Boolean)),
+							from(client.isAuthenticated).pipe(
+								filter(
+									(snapshot) =>
+										snapshot.status === ResourceStatus.Resolved &&
+										!snapshot.value,
+								),
+							),
+						)
+					: EMPTY,
+			),
+		),
+	).pipe(
+		map(() => undefined),
+		takeUntil(this.destroy$),
+		share(),
+	);
+
+	async openLoginStorage({ namespace }: { namespace: string }) {
+		const storage = this.deps.loginStorage;
+		if (!storage) return null;
+		const identity = await firstValueFrom(
+			this.authenticatedIdentity$.pipe(takeUntil(this.destroy$)),
+			{ defaultValue: null },
+		);
+		return identity ? storage.open({ identity, namespace }) : null;
+	}
 	readonly sessionExpired$ = this.selectedClient$.pipe(
 		switchMap((client) => (client ? client.sessionExpired$ : EMPTY)),
 		takeUntil(this.destroy$),
@@ -348,6 +420,8 @@ export class AuthService extends ScopedService<AuthDependencies> {
 
 	constructor(deps: AuthDependencies) {
 		super(deps);
+		const storage = deps.loginStorage;
+		if (storage) this.loginInvalidated$.subscribe(() => storage.invalidate());
 		combineLatest([this.selectors$, this.connectionSnapshot$])
 			.pipe(
 				map(([selectors, connectionSnapshot]) =>

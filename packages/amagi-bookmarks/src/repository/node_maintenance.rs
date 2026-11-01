@@ -1,3 +1,5 @@
+use crate::service::LibraryAccess;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use amagi_db::entities::{bookmark_meta, bookmark_nodes};
@@ -28,11 +30,13 @@ const MAX_TAGS: usize = 32;
 impl BookmarkRepository {
     pub async fn batch_nodes(
         txn: &DatabaseTransaction,
+        access: LibraryAccess,
         owner: Uuid,
         request: &BatchNodesRequest,
     ) -> BookmarkResult<BatchNodesResponse> {
         let library_id = request.library_id;
-        Self::lock_accessible_library(txn, owner, library_id, LockType::NoKeyUpdate).await?;
+        Self::lock_accessible_library(txn, access, owner, library_id, LockType::NoKeyUpdate)
+            .await?;
         let ids = distinct_node_ids(&request.node_ids)?;
         let selected = select_nodes(txn, library_id, &ids).await?;
         let (action, changed) = match &request.action {
@@ -347,11 +351,12 @@ impl BookmarkRepository {
 
     pub async fn list_duplicates(
         txn: &DatabaseTransaction,
+        access: LibraryAccess,
         owner: Uuid,
         library_id: Uuid,
     ) -> BookmarkResult<LibraryDuplicatesResponse> {
         let library =
-            Self::lock_accessible_library(txn, owner, library_id, LockType::Share).await?;
+            Self::lock_accessible_library(txn, access, owner, library_id, LockType::Share).await?;
         let live_bookmarks = bookmark_nodes::Entity::find()
             .filter(bookmark_nodes::Column::LibraryId.eq(library_id))
             .filter(bookmark_nodes::Column::NodeType.eq(NodeType::Bookmark.as_str()))
@@ -444,11 +449,13 @@ impl BookmarkRepository {
 
     pub async fn merge_duplicates(
         txn: &DatabaseTransaction,
+        access: LibraryAccess,
         owner: Uuid,
         library_id: Uuid,
         request: &MergeDuplicatesRequest,
     ) -> BookmarkResult<MergeDuplicatesResponse> {
-        Self::lock_accessible_library(txn, owner, library_id, LockType::NoKeyUpdate).await?;
+        Self::lock_accessible_library(txn, access, owner, library_id, LockType::NoKeyUpdate)
+            .await?;
         let removed_node_ids = distinct_node_ids(&request.remove_node_ids)?;
         if removed_node_ids.contains(&request.keep_node_id) {
             return Err(BookmarkError::InvalidRequest);

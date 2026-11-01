@@ -7,8 +7,16 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- The extension popup restores eligible pages, unsaved input, checked rows and scroll positions for five minutes after the last activity. Entering Vault discards drafts from the pages left behind. Private libraries require a fresh unlock after a page reload.
+
 ### Changed
 
+- OIDC `user-info` returns SecurityDept principal fields at the top level. Extension drafts are scoped to the server, login source and subject.
+
+- Libraries, folders, vaults and sync profiles have their own addresses, such as `/libraries/{libraryId}/{folderId}` and `/sync/{profileId}`. Addresses that named them in search parameters open the first one instead.
+- Import / Export, creating a library and creating a sync profile are pages instead of dialogs.
 - Page layouts group controls by what they act on, use side-by-side columns on wide pages, and move secondary details under the title on narrow ones.
 - Instants, civil dates, and durations use Temporal. Browser and extension startup load a packaged Temporal polyfill only when the platform does not provide it.
 - Sign-in registers the current spoke on user-info as `spoke`. The browser stores that spoke's local id under `amagi.spoke.<clientApp>`.

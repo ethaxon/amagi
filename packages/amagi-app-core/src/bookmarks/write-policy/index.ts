@@ -1,3 +1,4 @@
+import { type } from "arktype";
 import type { SyncDirection, SyncSelection } from "../../sync/preset";
 import type { LocalNodeSnapshot } from "../../sync/protocol";
 import {
@@ -39,18 +40,22 @@ export const BookmarkFolderRole = {
 export type BookmarkFolderRole =
 	(typeof BookmarkFolderRole)[keyof typeof BookmarkFolderRole];
 
-export interface BookmarkWritePreferences {
-	protectFolders: boolean;
-	lockRoot: boolean;
-	skipSeparators: boolean;
-	projectUrls: boolean;
-}
+const preferencesSchema = type({
+	protectFolders: "boolean",
+	lockRoot: "boolean",
+	skipSeparators: "boolean",
+	projectUrls: "boolean",
+});
+export type BookmarkWritePreferences = typeof preferencesSchema.infer;
 
-export interface BookmarkWritePolicy {
-	target: BookmarkWriteTarget;
-	preferences: BookmarkWritePreferences;
-	folderRoles: Record<string, BookmarkFolderRole>;
-}
+export const bookmarkWritePolicySchema = type({
+	target: type.enumerated(...Object.values(BookmarkWriteTarget)),
+	preferences: preferencesSchema,
+	folderRoles: {
+		"[string]": type.enumerated(...Object.values(BookmarkFolderRole)),
+	},
+});
+export type BookmarkWritePolicy = typeof bookmarkWritePolicySchema.infer;
 
 export function writeTargetForBrowser(
 	browser?: string | null,

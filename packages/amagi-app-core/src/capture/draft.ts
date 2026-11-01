@@ -1,13 +1,23 @@
-import type { Translate } from "../../../i18n";
-import { normalizeUrlInput } from "../libraries/-tree-model";
+import { type } from "arktype";
+import type { AppCoreCreateNodeInput } from "../api-client";
+import { normalizeUrlInput, urlHost } from "../bookmarks/url";
+import type { Translate } from "../i18n";
 
-export interface CaptureDraft {
-	url: string;
-	title: string;
-	notes: string;
-	tags: string[];
-	starred: boolean;
+export interface CaptureInput {
+	url?: string | undefined;
+	title?: string | undefined;
+	text?: string | undefined;
 }
+
+export const captureDraftSchema = type({
+	url: "string",
+	title: "string",
+	notes: "string",
+	tags: "string[]",
+	starred: "boolean",
+	"target?": { libraryId: "string", folderId: "string | null" },
+});
+export type CaptureDraft = typeof captureDraftSchema.infer;
 
 export const emptyCaptureDraft: CaptureDraft = {
 	url: "",
@@ -28,11 +38,7 @@ const SHARED_ADDRESS =
  * What a share sheet or bookmarklet sends. Apps that share only text put the
  * address somewhere inside it; whatever surrounds it becomes the note.
  */
-export function draftFromShare(shared: {
-	url?: string | undefined;
-	title?: string | undefined;
-	text?: string | undefined;
-}): CaptureDraft {
+export function draftFromShare(shared: CaptureInput): CaptureDraft {
 	const text = shared.text?.trim() ?? "";
 	const draft = {
 		...emptyCaptureDraft,
@@ -60,6 +66,35 @@ export function draftFromShare(shared: {
 export function parseWebAddress(input: string): string | null {
 	const url = normalizeUrlInput(input);
 	return url && /^https?:\/\//i.test(url) ? url : null;
+}
+
+export function prepareBookmark({
+	draft,
+	parentId,
+}: {
+	draft: CaptureDraft;
+	parentId: string;
+}) {
+	const { title, notes, tags, starred } = draft;
+	const url = parseWebAddress(draft.url);
+	const description = notes.trim();
+	const notesTooLong = [...description].length > NOTES_LIMIT;
+	if (!url || notesTooLong) {
+		return { valid: false, invalidUrl: !url, notesTooLong } as const;
+	}
+	const meta = {
+		...(description ? { description } : {}),
+		...(tags.length > 0 ? { tags: [...tags] } : {}),
+		...(starred ? { starred } : {}),
+	};
+	const input: AppCoreCreateNodeInput = {
+		parentId,
+		nodeType: "bookmark",
+		title: title.trim() || urlHost(url),
+		url,
+		...(Object.keys(meta).length > 0 ? { meta } : {}),
+	};
+	return { valid: true, input } as const;
 }
 
 /** The local date, as people would write it on a folder. */

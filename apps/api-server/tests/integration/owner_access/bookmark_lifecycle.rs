@@ -803,7 +803,8 @@ async fn duplicates_and_merge_obey_ordering_metadata_and_vault_gates_under_rls()
 
     let vault = call(&app, "POST", VAULTS, json!({"name":"Private"}), 201).await;
     let vault = vault["id"].as_str().unwrap();
-    let vault_path = format!("{LIBRARIES}/{vault}");
+    let vault_path = format!("{VAULTS}/{vault}");
+    const VAULT_BATCH: &str = "/api/v1/vault/nodes/batch";
     let vault_duplicates = format!("{vault_path}/duplicates");
     let vault_merge = format!("{vault_duplicates}/merge");
     let merge = json!({"keepNodeId":keep,"removeNodeIds":[rich],"mergeMeta":true});
@@ -817,7 +818,7 @@ async fn duplicates_and_merge_obey_ordering_metadata_and_vault_gates_under_rls()
         ("DELETE", vault_path.as_str(), Value::Null),
         ("GET", vault_duplicates.as_str(), Value::Null),
         ("POST", vault_merge.as_str(), merge),
-        ("POST", BATCH, batch),
+        ("POST", VAULT_BATCH, batch),
     ] {
         assert_error(&app, method, path, body, 403, "vault_unlock_required").await;
     }
@@ -825,7 +826,7 @@ async fn duplicates_and_merge_obey_ordering_metadata_and_vault_gates_under_rls()
     let session = vault_unlock_sessions::ActiveModel {
         user_id: Set(owner),
         library_id: Set(Uuid::parse_str(vault).unwrap()),
-        auth_context_json: Set(json!({"authMethod":"webauthn"})),
+        auth_context_json: Set(json!({"authMethod":"webauthn","vaultContext":VAULT_CONTEXT})),
         expires_at: Set((Utc::now() + chrono::TimeDelta::minutes(1)).fixed_offset()),
         ..Default::default()
     }
@@ -846,29 +847,34 @@ async fn duplicates_and_merge_obey_ordering_metadata_and_vault_gates_under_rls()
     assert!(rename_audit[0]["libraryName"].is_null());
     let tree = call(&app, "GET", &format!("{vault_path}/tree"), Value::Null, 200).await;
     let vault_root = tree["nodes"][0]["id"].as_str().unwrap();
-    let private_keep = create_test_node(
+    let create_private = async |title: &str| {
+        call(
+            &app,
+            "POST",
+            &format!("{vault_path}/nodes"),
+            json!({"parentId":vault_root,"title":title,"nodeType":"bookmark","url":url}),
+            201,
+        )
+        .await["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let private_keep = create_private("Private keep").await;
+    let private_remove = create_private("Private remove").await;
+    call(
         &app,
-        vault,
-        vault_root,
-        "Private keep",
-        Some(url),
-        Value::Null,
-    )
-    .await;
-    let private_remove = create_test_node(
-        &app,
-        vault,
-        vault_root,
-        "Private remove",
-        Some(url),
-        Value::Null,
+        "POST",
+        VAULT_BATCH,
+        json!({"libraryId":vault,"nodeIds":[private_keep,keep],"action":{"type":"delete"}}),
+        404,
     )
     .await;
     assert_eq!(
         call(&app, "GET", &vault_duplicates, Value::Null, 200).await["totalDuplicateNodes"],
         2
     );
-    assert_eq!(call(&app, "POST", BATCH, json!({
+    assert_eq!(call(&app, "POST", VAULT_BATCH, json!({
         "libraryId":vault,"nodeIds":[private_keep],"action":{"type":"set_starred","starred":true}
     }), 200).await["affectedCount"], 1);
     assert_eq!(

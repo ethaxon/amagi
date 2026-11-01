@@ -96,6 +96,7 @@ fn api_cors_layer(policy: amagi_config::CompiledCorsPolicy) -> CorsLayer {
             header::AUTHORIZATION,
             header::CONTENT_TYPE,
             header::HeaderName::from_static("x-amagi-oidc-source"),
+            header::HeaderName::from_static("x-amagi-vault-context"),
             header::HeaderName::from_static("x-amagi-step-up-token"),
         ])
         .max_age(Duration::from_secs(600))

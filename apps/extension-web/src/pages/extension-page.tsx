@@ -16,7 +16,6 @@ import {
 import {
 	createAmagiAuthClientEntry,
 	createAmagiAuthEnvironmentForWeb,
-	createStorageAreaRecordStore,
 	createWebAuthnClientForWeb,
 } from "@ethaxon/amagi-app-core/auth";
 import { BootScreen } from "@ethaxon/amagi-app-core/boot-screen";
@@ -26,17 +25,20 @@ import {
 	ClientApp,
 	loadInstallationForWeb,
 } from "@ethaxon/amagi-app-core/installation";
-import type { StorageService } from "@ethaxon/amagi-app-core/storage";
+
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
 import { createMemoryHistory } from "@tanstack/solid-router";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { hasPendingCapture } from "../capture/pending-capture";
+import { untrack } from "solid-js";
+import { createExtensionAuthRecordStores } from "../auth/record-stores";
+import { ExtensionCaptureRequestLive } from "../capture/request";
 import { ExtensionTabCaptureLive } from "../capture/tab-client";
 import { ExtensionOriginPermissionLive } from "../permissions/origin";
 import { ExtensionStorageLive } from "../storage/extension-storage";
 import { ExtensionLocalBookmarkSyncLive } from "../sync/local-bookmark-client";
 import { ExtensionScheduledSyncLive } from "../sync/scheduled-client";
+
 import {
 	ExtensionPageApi,
 	ExtensionPageApiLive,
@@ -117,12 +119,13 @@ function ExtensionHostConfigLive(surface: ExtensionSurface) {
 		Effect.gen(function* () {
 			const browserApi = yield* ExtensionPageApi;
 			const { compact, ...config } = extensionSurfaceConfig[surface];
+			const hostCrypto = createCryptoServiceForStd();
 			return {
 				...config,
-				presentation: createPresentationForWeb({
-					crypto: createCryptoServiceForStd(),
-				}),
+				crypto: hostCrypto,
+				presentation: createPresentationForWeb({ crypto: hostCrypto }),
 				supportsExtensionRpMode: true,
+				resumesViewSession: surface === "popup",
 				clientAppLabel: "settings.extensionClient",
 				clientApp: ClientApp.Extension,
 				openExternalUrl: (url) => openExtensionAuthTab(browserApi, url),
@@ -163,14 +166,7 @@ function ExtensionAuthEntryFactoryLive(surface: ExtensionSurface) {
 						httpService,
 						defaultPostAuthRedirectUri: optionsPageUrl,
 						environment: createAmagiAuthEnvironmentForWeb({
-							persistentStorage: createStorageAreaRecordStore({
-								storageArea: storageService.local,
-								prefix: "amagi.extension.auth.",
-							}),
-							sessionStorage: createStorageAreaRecordStore({
-								storageArea: storageService.session,
-								prefix: "amagi.extension.auth.",
-							}),
+							...createExtensionAuthRecordStores(storageService),
 							...(mustOpenInTab
 								? {
 										openExternalUrl: (url: string) =>
@@ -186,6 +182,10 @@ function ExtensionAuthEntryFactoryLive(surface: ExtensionSurface) {
 }
 
 export function createExtensionContainer(surface: ExtensionSurface) {
+	const acceptsCapture =
+		surface === "popup" ||
+		(surface === "options" &&
+			new URLSearchParams(globalThis.location.search).has("capture"));
 	return createAppContainer(
 		Layer.mergeAll(
 			Layer.sync(WebAuthn, createWebAuthnClientForWeb),
@@ -194,6 +194,7 @@ export function createExtensionContainer(surface: ExtensionSurface) {
 			ExtensionLocalBookmarkSyncLive,
 			ExtensionScheduledSyncLive,
 			ExtensionTabCaptureLive,
+			...(acceptsCapture ? [ExtensionCaptureRequestLive] : []),
 			ExtensionOriginPermissionLive,
 		).pipe(
 			Layer.provideMerge(ExtensionStorageLive),
@@ -206,35 +207,18 @@ export function createExtensionContainer(surface: ExtensionSurface) {
 	);
 }
 
-/**
- * Explicit `?route=` target for options, capture when opened from the context
- * menu, or each surface's default landing route.
- */
-export async function resolveExtensionInitialPath(
-	surface: ExtensionSurface,
-	storageService: StorageService,
-): Promise<string> {
+export function resolveExtensionInitialPath(surface: ExtensionSurface): string {
 	if (surface === "options") {
-		const params = new URLSearchParams(globalThis.location.search);
-		const requestedRoute = params.get("route");
-		if (isSafeInternalRoute(requestedRoute)) {
-			return requestedRoute;
-		}
-		if (params.has("capture")) {
-			return "/capture";
-		}
-		return extensionInitialPathBySurface.options;
+		const route = new URLSearchParams(globalThis.location.search).get("route");
+		if (isSafeInternalRoute(route)) return route;
 	}
-	const capturing =
-		surface === "popup" &&
-		(await hasPendingCapture(storageService).catch(() => false));
-	return capturing ? "/capture" : extensionInitialPathBySurface[surface];
+	return extensionInitialPathBySurface[surface];
 }
-
 export function ExtensionApp(props: {
-	surface: ExtensionSurface;
-	initialPath?: string;
+	initialPath: string;
 	services: AppServices;
+	/** Where this surface was left, the last page on top. */
+	resumedPages: readonly string[];
 }) {
 	const queryClient = new QueryClient({
 		defaultOptions: {
@@ -244,10 +228,11 @@ export function ExtensionApp(props: {
 			},
 		},
 	});
-	const history = createMemoryHistory({
-		initialEntries: [
-			props.initialPath ?? extensionInitialPathBySurface[props.surface],
-		],
+	const history = untrack(() => {
+		const { initialPath, resumedPages } = props;
+		return createMemoryHistory({
+			initialEntries: resumedPages.length ? [...resumedPages] : [initialPath],
+		});
 	});
 	return (
 		<QueryClientProvider client={queryClient}>

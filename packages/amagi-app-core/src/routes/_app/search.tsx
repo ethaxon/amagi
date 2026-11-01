@@ -29,6 +29,7 @@ import {
 	apiSearchQueryKey,
 	isVaultUnlockRequired,
 } from "../../api-client";
+import { useVaultLibraries } from "../../api-client/vault-queries";
 import { useAppServices } from "../../app";
 import { SEARCH_INPUT_ID } from "../../components/layout/search-input-id";
 import { EmptyState } from "../../components/ui/empty-state";
@@ -62,7 +63,12 @@ const searchRouteSchema = type({
 });
 
 export const Route = createFileRoute("/_app/search")({
-	validateSearch: searchRouteSchema,
+	// A vault search names what is in the vault.
+	staticData: {
+		resume: true,
+		privateView: (search) => search.includeVault === true,
+	},
+	validateSearch: searchRouteSchema.onUndeclaredKey("delete"),
 	component: SearchRoute,
 });
 
@@ -100,19 +106,22 @@ function SearchRoute() {
 				)
 			: [],
 	);
-	const libraryId = createMemo(() => {
-		const requested = search().libraryId;
-		return !librariesQuery.isSuccess ||
-			libraries().some((library) => library.id === requested)
-			? requested
-			: undefined;
-	});
+	const libraryId = () => search().libraryId;
 	const tags = createMemo(() => parseTags(search().tags));
 	const starred = createMemo(() => search().starred === true);
 	const includeVault = createMemo(() => search().includeVault === true);
+	// Publish the URL immediately. Only the remote request waits for typing to pause.
+	const [term, setTerm] = createSignal("");
+	createEffect(
+		() => search().q ?? "",
+		(q) => {
+			const timer = setTimeout(() => setTerm(q.trim()), TYPING_PAUSE_MS);
+			return () => clearTimeout(timer);
+		},
+	);
 	const filter = createMemo(
 		(): AppCoreSearchBookmarksOptions => ({
-			...(search().q?.trim() ? { q: search().q?.trim() } : {}),
+			...(term() ? { q: term() } : {}),
 			...(libraryId() ? { libraryId: libraryId() } : {}),
 			...(tags().length > 0 ? { tags: tags() } : {}),
 			...(starred() ? { starred: true } : {}),
@@ -125,42 +134,14 @@ function SearchRoute() {
 		return Boolean(q || tags || starred);
 	});
 
-	const [text, setText] = createSignal("");
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	// Queries sent to the URL and not yet back from it.
-	let sent: string[] = [];
-	createEffect(
-		() => search().q ?? "",
-		(q) => {
-			const index = sent.indexOf(q);
-			if (index >= 0) {
-				sent = sent.slice(index + 1);
-				return;
-			}
-			// A link changed it, so it replaces whatever was being typed.
-			clearTimeout(timer);
-			sent = [];
-			setText(q);
-		},
-	);
-	const changeText = (value: string) => {
-		setText(value);
-		clearTimeout(timer);
-		timer = setTimeout(() => {
-			if (value !== (sent.at(-1) ?? search().q ?? "")) {
-				sent.push(value);
-				void navigate({
-					replace: true,
-					search: (current) => ({ ...current, q: value || undefined }),
-				});
-			}
-		}, TYPING_PAUSE_MS);
-	};
-
+	const changeText = (q: string) =>
+		void navigate({
+			replace: true,
+			search: (current) => ({ ...current, q: q || undefined }),
+		});
 	let searchInput: HTMLInputElement | undefined;
 	onSettled(() => {
 		searchInput?.focus();
-		return () => clearTimeout(timer);
 	});
 
 	return (
@@ -179,7 +160,7 @@ function SearchRoute() {
 							placeholder={t("search.titleAddressFolderTagOr")}
 							spellcheck="false"
 							type="search"
-							value={text()}
+							value={search().q ?? ""}
 						/>
 					</label>
 					<label class="sr-only" for="search-library">
@@ -271,11 +252,6 @@ function SearchRoute() {
 					>
 						<SearchResults
 							filter={filter()}
-							isVaultLibrary={(libraryId) =>
-								includeVault() &&
-								librariesQuery.isSuccess &&
-								!libraries().some((library) => library.id === libraryId)
-							}
 							onLeaveVaultOut={() =>
 								void navigate({
 									replace: true,
@@ -299,7 +275,7 @@ function SearchRoute() {
  */
 function SearchResults(props: {
 	filter: AppCoreSearchBookmarksOptions;
-	isVaultLibrary: (libraryId: string) => boolean;
+
 	onLeaveVaultOut: () => void;
 }) {
 	const { t } = useI18n();
@@ -309,17 +285,24 @@ function SearchResults(props: {
 		selectedAuthSource,
 	} = useAppServices();
 
+	const { grants, query: vaults } = useVaultLibraries(
+		() => !!props.filter.includeVault,
+	);
 	const resultsQuery = useInfiniteQuery(() => {
 		const activeClient = client();
 		const filter = props.filter;
+		const connection = {
+			apiBaseUrl: apiBaseUrl(),
+			selectedAuthSource: selectedAuthSource(),
+		};
 		return {
-			queryKey: apiSearchQueryKey(
-				{
-					apiBaseUrl: apiBaseUrl(),
-					selectedAuthSource: selectedAuthSource(),
-				},
-				filter,
-			),
+			queryKey: filter.includeVault
+				? [
+						...apiSearchQueryKey(connection),
+						grants().map((g) => g.vault.unlockSessionId),
+						filter,
+					]
+				: apiSearchQueryKey(connection, filter),
 			queryFn: async ({ pageParam }: { pageParam: string | null }) => {
 				if (!activeClient) {
 					throw new Error("API client is unavailable");
@@ -333,7 +316,8 @@ function SearchResults(props: {
 			initialPageParam: null as string | null,
 			getNextPageParam: (page: { nextCursor: string | null }) =>
 				page.nextCursor,
-			enabled: activeClient !== null,
+			enabled:
+				activeClient !== null && (!filter.includeVault || vaults.isSuccess),
 			// Keep previous normal results visible while filters change, but never retain
 			// vault results once the user searches without vault items.
 			placeholderData: (previousData, previousQuery) => {
@@ -364,7 +348,14 @@ function SearchResults(props: {
 	const items = createMemo(() => [
 		...new Map(
 			pages().flatMap((page) =>
-				page.items.map((item) => [item.node.id, item] as const),
+				page.items
+					.filter(
+						(item) =>
+							item.libraryKind === "normal" ||
+							(props.filter.includeVault &&
+								grants().some((g) => g.vault.id === item.node.libraryId)),
+					)
+					.map((item) => [item.node.id, item] as const),
 			),
 		).values(),
 	]);
@@ -373,6 +364,9 @@ function SearchResults(props: {
 	return (
 		<Switch>
 			{/* Also when a vault locks between pages: what it held goes with it. */}
+			<Match when={props.filter.includeVault && vaults.error}>
+				<p role="alert">{vaults.error?.message}</p>
+			</Match>
 			<Match when={isVaultUnlockRequired(resultsQuery.error)}>
 				<div class="p-4">
 					<Notice
@@ -440,7 +434,7 @@ function SearchResults(props: {
 					<For each={items()} keyed={(item) => item.node.id}>
 						{(item) => (
 							<ResultEntry
-								inVault={props.isVaultLibrary(item().node.libraryId)}
+								inVault={item().libraryKind === "vault"}
 								item={item()}
 							/>
 						)}
@@ -490,15 +484,21 @@ function ResultEntry(props: {
 		<li>
 			<Link
 				class="row row-roomy items-start gap-3 px-2"
-				search={{
-					libraryId: node().libraryId,
+				params={{
+					...(props.inVault
+						? { vaultLibraryId: node().libraryId }
+						: { libraryId: node().libraryId }),
 					folderId:
 						node().nodeType === "folder"
 							? node().id
 							: (node().parentId ?? undefined),
-					nodeId: node().id,
 				}}
-				to={props.inVault ? "/vault" : "/libraries"}
+				search={{ nodeId: node().id }}
+				to={
+					props.inVault
+						? "/vault/libraries/$vaultLibraryId/{-$folderId}"
+						: "/libraries/$libraryId/{-$folderId}"
+				}
 			>
 				<NodeTile
 					faviconAssetId={props.inVault ? null : node().meta?.faviconAssetId}

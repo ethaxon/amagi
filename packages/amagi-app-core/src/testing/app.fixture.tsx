@@ -12,11 +12,16 @@ import type {
 import { createAppContainer } from "../app";
 import type { AppCoreHostConfig } from "../app/host";
 import type { WebAuthnClient } from "../auth";
-import type { AppCoreTabCaptureClient } from "../capture";
+import type { AppCoreCapturedPage, AppCoreTabCaptureClient } from "../capture";
 import type { ClientMeta } from "../server-connection";
 import { ConnectionStatus } from "../server-connection";
 import { type ClientPreferences, defaultClientSettings } from "../settings";
-import type { StorageService } from "../storage";
+import {
+	createMemoryStorageArea,
+	createStorageService,
+	type StorageArea,
+	type StorageService,
+} from "../storage";
 import type { LocalBookmarkSyncClient, ScheduledSyncClient } from "../sync";
 import { libraryNodes } from "./bookmark.fixture";
 import { createTestSnapshot, testHostLayer } from "./host.fixture";
@@ -24,7 +29,7 @@ import { createFixtureResourceGrant } from "./resource-grant.fixture";
 
 export const testLibrary = {
 	id: "library",
-	kind: "normal",
+	kind: "normal" as const,
 	name: "Daily library",
 	currentRevisionClock: 15,
 	createdAt: "2026-01-01T00:00:00Z",
@@ -113,18 +118,36 @@ export const rebuildEvent: AppCoreAuditEventView = {
 	createdAt: "2026-12-01T02:00:00Z",
 };
 
+/** What a surface leaves when the browser closes it, which runs no cleanup. */
+export async function leftIn(area: StorageArea) {
+	const copy = createMemoryStorageArea();
+	for (const key of await area.keys()) {
+		await copy.setRaw(key, (await area.getRaw(key)) ?? "");
+	}
+	return copy;
+}
+
 /** The whole app on a memory history, signed in, over a stub API client. */
 export async function renderApp(options: {
-	path: string;
-	client?: Partial<AppCoreApi>;
+	/** Goes on top of the pages `viewSession` still has. Needed without them. */
+	path?: string;
+	client?: Partial<
+		Omit<AppCoreApi, "listLibraries" | "getLibraryTree" | "updateLibrary"> &
+			import("../api-client").LibraryOperations<
+				import("../api-client").Library
+			> & { listLibraries(): Promise<import("../api-client").Library[]> }
+	>;
 	localBookmarkSync?: LocalBookmarkSyncClient;
 	scheduledSync?: ScheduledSyncClient;
+	captureRequest?: (() => Promise<AppCoreCapturedPage | null>) | undefined;
 	tabCapture?: AppCoreTabCaptureClient;
 	webAuthn?: WebAuthnClient;
 	hostConfig?: Partial<AppCoreHostConfig>;
 	meta?: Partial<ClientMeta>;
 	storageService?: StorageService;
 	preferences?: Partial<ClientPreferences>;
+	/** Makes the host one that resumes, with what it finds here. */
+	viewSession?: StorageArea;
 }) {
 	const diagnostics = vi.spyOn(console, "warn").mockImplementation(() => {});
 	const errors = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -168,9 +191,19 @@ export async function renderApp(options: {
 			localBookmarkSync: options.localBookmarkSync,
 			scheduledSync: options.scheduledSync,
 			tabCapture: options.tabCapture,
+			captureRequest: options.captureRequest,
 			webAuthn: options.webAuthn,
-			hostConfig: options.hostConfig,
-			storageService: options.storageService,
+			hostConfig: {
+				resumesViewSession: !!options.viewSession,
+				...options.hostConfig,
+			},
+			storageService: options.viewSession
+				? createStorageService({
+						realm: createMemoryStorageArea(),
+						local: options.storageService?.local ?? null,
+						session: { area: options.viewSession, shared: true },
+					})
+				: options.storageService,
 			apiClient: () =>
 				({
 					listLibraries: async () => [testLibrary],
@@ -182,6 +215,7 @@ export async function renderApp(options: {
 					listSpokes: async () => [],
 					updatePeer: async () => {},
 					listSyncPeers: async () => [],
+					syncPlans: { listSyncBindings: async () => ({ bindings: [] }) },
 					listConflicts: async () => [],
 					listSyncPreviews: async () => [],
 					listAuditEvents: async () => [],
@@ -217,13 +251,19 @@ export async function renderApp(options: {
 						normalizedUrl: url,
 						matches: [],
 					}),
+					vaultLibraries: options.client,
 					...options.client,
 				}) as AppCoreApi,
 		}),
 	);
 	const services = await container.ready;
 	await services.auth.whenAuthenticatedReady();
-	const history = createMemoryHistory({ initialEntries: [options.path] });
+	const history = createMemoryHistory({
+		initialEntries: [
+			...(await services.viewSession.open()),
+			...(options.path === undefined ? [] : [options.path]),
+		],
+	});
 	const queryClient = new QueryClient({
 		defaultOptions: { queries: { retry: false, staleTime: 15_000 } },
 	});

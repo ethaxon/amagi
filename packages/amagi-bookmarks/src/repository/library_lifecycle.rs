@@ -1,3 +1,4 @@
+use crate::service::LibraryAccess;
 use amagi_db::entities::{
     audit_events, bookmark_meta, bookmark_nodes, libraries, library_heads, node_revisions,
     peer_node_mappings, sync_conflicts, sync_cursors, sync_merge_plans, users,
@@ -22,12 +23,14 @@ use super::db_error;
 impl BookmarkRepository {
     pub async fn update_library(
         txn: &DatabaseTransaction,
+        access: LibraryAccess,
         owner: Uuid,
         library_id: Uuid,
         request: &UpdateLibraryRequest,
     ) -> BookmarkResult<LibraryView> {
         let library =
-            Self::lock_accessible_library(txn, owner, library_id, LockType::NoKeyUpdate).await?;
+            Self::lock_accessible_library(txn, access, owner, library_id, LockType::NoKeyUpdate)
+                .await?;
         let name = request.name.trim();
         if !(1..=120).contains(&name.chars().count()) || name.contains('\0') {
             return Err(BookmarkError::InvalidRequest);
@@ -47,11 +50,16 @@ impl BookmarkRepository {
         )
         .await?;
         let head = Self::library_head(txn, library_id).await?;
-        Ok(library_view(library, head.current_revision_clock))
+        Ok(library_view(
+            library,
+            access.kind(),
+            head.current_revision_clock,
+        ))
     }
 
     pub async fn delete_library(
         txn: &DatabaseTransaction,
+        access: LibraryAccess,
         owner: Uuid,
         library_id: Uuid,
     ) -> BookmarkResult<DeleteLibraryResponse> {
@@ -62,7 +70,7 @@ impl BookmarkRepository {
             .map_err(|_| db_error("lock library owner"))?;
         // The exclusive lock also blocks foreign-key checks for new dependents.
         let library =
-            Self::lock_accessible_library(txn, owner, library_id, LockType::Update).await?;
+            Self::lock_accessible_library(txn, access, owner, library_id, LockType::Update).await?;
         if library.kind == LibraryKind::Normal.as_str()
             && libraries::Entity::find()
                 .filter(libraries::Column::OwnerUserId.eq(owner))

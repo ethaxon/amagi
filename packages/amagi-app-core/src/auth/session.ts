@@ -37,6 +37,7 @@ export function observeAuthSession(client: AmagiAuthClient) {
 				snapshot.status === ResourceStatus.Reloading
 					? snapshot.value
 					: null;
+			const subject = value?.metadata?.principal?.subject;
 			const error =
 				snapshot.status === ResourceStatus.Error ||
 				snapshot.status === ResourceStatus.LoadingError
@@ -44,7 +45,7 @@ export function observeAuthSession(client: AmagiAuthClient) {
 					: null;
 			return {
 				isAuthenticated: authenticated(authenticatedState),
-				subject: value?.metadata?.principal?.subject ?? null,
+				subject: typeof subject === "string" && subject.trim() ? subject : null,
 				loginInFlight,
 				checking:
 					snapshot.status === ResourceStatus.Loading ||

@@ -20,6 +20,7 @@ export const zhCnLibraries = {
 	"libraries.amagiServerReadsPageS":
 		"由你的 Amagi 服务器读取页面的标题、描述和图标。",
 	"libraries.archived": "已归档",
+	"libraries.backToBookmarks": "返回书签",
 	"libraries.bookmark": "书签",
 	"libraries.bookmarkDetails": "书签详情",
 	"libraries.bookmarksLiveLibraryOnServer":
@@ -106,7 +107,6 @@ export const zhCnLibraries = {
 		"它会立即从库中移除，并在下次同步时从浏览器中移除。你可以在此文件夹的已删除条目中恢复它。",
 	"libraries.libraryDeleted": "库已删除。",
 	"libraries.libraryName": "库名称",
-	"libraries.libraryNotLoadedYet": "此库尚未加载。",
 	"libraries.librarySeparateBookmarkTreeOwn":
 		"库是一棵独立的书签树，有自己的同步规则。",
 	"libraries.librarySettings": "库设置",

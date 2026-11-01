@@ -76,7 +76,7 @@ async fn passkey_ceremonies_and_vault_access_work_under_postgres_rls() {
     assert_eq!(
         call(&owner_app, "GET", &public_lookup, Value::Null, 200).await,
         json!({"normalizedUrl":"https://example.test/public","matches":[{
-            "node": public_node, "libraryName":"Public", "path":["Public"]
+            "node": public_node, "libraryKind":"normal","libraryName":"Public", "path":["Public"]
         }]})
     );
     assert_eq!(public_node["meta"]["description"], "Public notes");
@@ -148,15 +148,15 @@ async fn passkey_ceremonies_and_vault_access_work_under_postgres_rls() {
     )
     .await;
     let vault_id = vault["id"].as_str().unwrap();
-    let library_path = format!("{LIBRARIES}/{vault_id}");
+
     let vault_path = format!("{VAULTS}/{vault_id}");
     let unlock_start = format!("{vault_path}/unlock/start");
     let unlock_finish = format!("{vault_path}/unlock/finish");
     let lock_path = format!("{vault_path}/lock");
-    let tree_path = format!("{library_path}/tree");
+    let tree_path = format!("{vault_path}/tree");
     let search_all = format!("{SEARCH}?q=keyword&includeVault=true");
     let search_vault = format!("{search_all}&libraryId={vault_id}");
-    let batch_path = format!("{library_path}/nodes/batch-create");
+    let batch_path = format!("{vault_path}/nodes/batch-create");
     let private_lookup = format!("{LOOKUP}?url=https%3A%2F%2Fprivate.example.test%2Fbatch");
     let private_lookup_all = format!("{private_lookup}&includeVault=true");
     let private_lookup_vault = format!("{private_lookup_all}&libraryId={vault_id}");
@@ -386,7 +386,7 @@ async fn passkey_ceremonies_and_vault_access_work_under_postgres_rls() {
     .await;
     let second_id = second_vault["id"].as_str().unwrap();
     let second_path = format!("{VAULTS}/{second_id}");
-    let second_library_path = format!("{LIBRARIES}/{second_id}");
+
     let second_assertion = assertion_for(
         &owner_app,
         &mut authenticator,
@@ -405,12 +405,12 @@ async fn passkey_ceremonies_and_vault_access_work_under_postgres_rls() {
     let second_tree = call(
         &owner_app,
         "GET",
-        &format!("{second_library_path}/tree"),
+        &format!("{second_path}/tree"),
         Value::Null,
         200,
     )
     .await;
-    call(&owner_app, "POST", &format!("{second_library_path}/nodes"),
+    call(&owner_app, "POST", &format!("{second_path}/nodes"),
         json!({"nodeType":"bookmark","parentId":second_tree["nodes"][0]["id"],"title":"Shared keyword in locked vault","url":"https://private.example.test/locked"}), 201).await;
     call(
         &owner_app,
@@ -462,6 +462,24 @@ async fn passkey_ceremonies_and_vault_access_work_under_postgres_rls() {
     )
     .await;
 
+    // The same bearer identity on another surface has not completed the second factor.
+    for (path, status) in [
+        (&tree_path, 403),
+        (&search_all, 403),
+        (&private_lookup_all, 403),
+    ] {
+        let request = Request::builder()
+            .uri(path)
+            .header("authorization", "Bearer test")
+            .header("x-amagi-oidc-source", "test")
+            .header("x-amagi-vault-context", Uuid::now_v7().to_string())
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            response(&owner_app, request, status).await["code"],
+            "vault_unlock_required"
+        );
+    }
     let tree = call(&owner_app, "GET", &tree_path, Value::Null, 200).await;
     let root = &tree["nodes"][0]["id"];
     let batch = json!({"parentId":root,"folderTitle":"Captured","skipDuplicateUrls":true,"items":[
@@ -475,7 +493,7 @@ async fn passkey_ceremonies_and_vault_access_work_under_postgres_rls() {
     assert_eq!(
         call(&owner_app, "GET", &private_lookup_vault, Value::Null, 200).await,
         json!({"normalizedUrl":"https://private.example.test/batch","matches":[{
-            "node": captured["created"][0], "libraryName":"Private vault", "path":["Private vault","Captured"]
+            "node": captured["created"][0], "libraryKind":"vault","libraryName":"Private vault", "path":["Private vault","Captured"]
         }]})
     );
     for app in [&owner_app, &other_app] {
@@ -498,15 +516,23 @@ async fn passkey_ceremonies_and_vault_access_work_under_postgres_rls() {
     )
     .await;
     let create_node = json!({"nodeType":"bookmark","parentId":root,"title":"Shared keyword private","url":"https://private.example.test/bookmark"});
-    let nodes_path = format!("{library_path}/nodes");
+    let nodes_path = format!("{vault_path}/nodes");
     let node = call(&owner_app, "POST", &nodes_path, create_node.clone(), 201).await;
     let node_id = node["id"].as_str().unwrap();
-    let node_path = format!("/api/v1/nodes/{node_id}");
+    let node_path = format!("/api/v1/vault/nodes/{node_id}");
+    for path in [
+        format!("{LIBRARIES}/{vault_id}/tree"),
+        format!("{LIBRARIES}/{vault_id}/revisions"),
+        format!("{VAULTS}/{normal_id}/tree"),
+        format!("/api/v1/nodes/{node_id}"),
+    ] {
+        call(&owner_app, "GET", &path, Value::Null, 404).await;
+    }
     let meta_path = format!("{node_path}/meta");
     let move_path = format!("{node_path}/move");
     let delete_node = format!("{node_path}/delete");
     let restore_node = format!("{node_path}/restore");
-    let revision_path = format!("{library_path}/revisions");
+    let revision_path = format!("{vault_path}/revisions");
     assert_eq!(
         call(&owner_app, "GET", &node_path, Value::Null, 200).await["node"]["id"],
         node_id

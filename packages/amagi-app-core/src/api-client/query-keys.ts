@@ -1,9 +1,17 @@
 import type {
+	AppCoreApi,
 	AppCoreListAuditEventsOptions,
 	AppCoreListConflictsOptions,
 	AppCoreListSyncPreviewsOptions,
 	AppCoreSearchBookmarksOptions,
 } from "./contract";
+/** Who is asked, and as whom; lists read for it are cached under both. */
+export interface ListConnection {
+	client: AppCoreApi | null;
+	apiBaseUrl: string;
+	selectedAuthSource: string | null;
+}
+
 export function apiLibrariesQueryKey(options: {
 	apiBaseUrl: string;
 	selectedAuthSource: string | null;
@@ -209,5 +217,18 @@ export function apiVaultLibrariesQueryKey(options: {
 		options.apiBaseUrl,
 		options.selectedAuthSource ?? "none",
 		"vault-libraries",
+	] as const;
+}
+
+export function apiVaultTreeQueryKey(
+	connection: Parameters<typeof apiVaultLibrariesQueryKey>[0],
+	libraryId: string,
+	unlockSessionId?: string,
+) {
+	return [
+		...apiVaultLibrariesQueryKey(connection),
+		"tree",
+		libraryId,
+		...(unlockSessionId ? [unlockSessionId] : []),
 	] as const;
 }

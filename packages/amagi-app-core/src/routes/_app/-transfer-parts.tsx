@@ -1,5 +1,5 @@
 import ChevronRight from "@lucide/solid/icons/chevron-right";
-import { For } from "solid-js";
+import { For, Show } from "solid-js";
 import { Field } from "../../components/ui/field";
 import { useI18n } from "../../i18n";
 import { type BookmarkTree, displayTitle } from "./libraries/-tree-model";
@@ -20,6 +20,11 @@ export function FolderField(props: {
 				onChange={(event) => props.onChange(event.currentTarget.value)}
 				value={props.value}
 			>
+				<Show when={!props.value}>
+					<option disabled value="">
+						{t("transfer.folderMissing")}
+					</option>
+				</Show>
 				<For
 					each={props.tree.folderRows(() => true)}
 					keyed={(row) => row.node.id}

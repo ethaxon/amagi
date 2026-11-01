@@ -21,39 +21,31 @@ export function mountExtension(
 	ownership.defer(() => {
 		void container[Symbol.asyncDispose]();
 	});
-	const hasStaticSkeleton =
-		surface === "popup" &&
-		element.querySelector(".popup-boot-skeleton") !== null;
-	// Keep the zero-JS HTML skeleton in place for popup until the container is
-	// ready; mount BootScreen immediately for other surfaces.
-	let disposeRender: () => void = hasStaticSkeleton
-		? () => undefined
-		: render(() => <BootScreen title="Opening Amagi" />, element);
+	// The popup's page already shows this screen, before any script has loaded.
+	let disposeRender =
+		element.childElementCount > 0
+			? () => element.replaceChildren()
+			: render(() => <BootScreen />, element);
 	ownership.defer(() => {
 		disposeRender();
 	});
 
 	void container.ready
+		.then(async (services) => {
+			const initialPath = resolveExtensionInitialPath(surface);
+			const resumedPages = await services.viewSession.open().catch(() => []);
+			return { services, initialPath, resumedPages };
+		})
 		.then(
-			async (services) =>
-				[
-					services,
-					await resolveExtensionInitialPath(surface, services.storageService),
-				] as const,
-		)
-		.then(
-			([services, initialPath]) => {
+			({ services, initialPath, resumedPages }) => {
 				if (!mounted) return;
 				disposeRender();
-				if (hasStaticSkeleton) {
-					element.replaceChildren();
-				}
 				disposeRender = render(
 					() => (
 						<ExtensionApp
 							initialPath={initialPath}
+							resumedPages={resumedPages}
 							services={services}
-							surface={surface}
 						/>
 					),
 					element,
@@ -62,9 +54,6 @@ export function mountExtension(
 			(error) => {
 				if (!mounted) return;
 				disposeRender();
-				if (hasStaticSkeleton) {
-					element.replaceChildren();
-				}
 				disposeRender = render(
 					() => (
 						<ExtensionBootstrapNotice

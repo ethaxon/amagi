@@ -5,7 +5,7 @@ use amagi_bookmarks::{
     BookmarkError, BookmarkNodeDetailView, BookmarkNodeView, BookmarkSearchQuery,
     BookmarkSearchResponse, CreateLibraryRequest, CreateNodeWithMetaRequest, DeleteLibraryResponse,
     DeleteNodeRequest, EnrichNodeRequest, EnrichNodeResponse, EnrichmentError, ExternalImportError,
-    LibraryDuplicatesResponse, LibraryTreeView, LibraryView, LookupNodesByUrlQuery,
+    LibraryDuplicatesResponse, LibraryKind, LibraryTreeView, LibraryView, LookupNodesByUrlQuery,
     LookupNodesByUrlResponse, MergeDuplicatesRequest, MergeDuplicatesResponse, MoveNodeRequest,
     RestoreNodeRequest, RevisionFeedView, UpdateLibraryRequest, UpdateNodeMetaRequest,
     UpdateNodeRequest,
@@ -39,15 +39,8 @@ use crate::app::AppState;
 
 const SOURCE_HEADER: &str = "x-amagi-oidc-source";
 
-pub fn router() -> Router<AppState> {
+fn library_routes(kind: LibraryKind) -> Router<AppState> {
     Router::new()
-        .route(
-            paths::BOOKMARK_DECODE,
-            post(decode_bookmarks).layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
-        )
-        .route(paths::AUTH_RESOURCE_GRANTS, post(issue_resource_grant))
-        .route(paths::ME, get(me))
-        .route(paths::LIBRARIES, get(list_libraries).post(create_library))
         .route(
             paths::LIBRARIES_LIBRARY_ID,
             patch(update_library).delete(delete_library),
@@ -64,17 +57,31 @@ pub fn router() -> Router<AppState> {
             paths::LIBRARIES_LIBRARY_ID_NODES_BATCH_CREATE,
             post(batch_create_nodes),
         )
-        .route(paths::NODES_LOOKUP, get(lookup_nodes_by_url))
         .route(paths::NODES_NODE_ID, get(get_node).patch(update_node))
         .route(paths::NODES_NODE_ID_META, patch(update_node_meta))
-        .route(paths::NODES_NODE_ID_ENRICH, post(enrich_node))
-        .route(paths::ASSETS_ASSET_ID, get(get_favicon_asset))
-        .route(paths::SEARCH, get(search))
-        .route(paths::AUDIT_EVENTS, get(list_audit_events))
         .route(paths::NODES_NODE_ID_MOVE, post(move_node))
         .route(paths::NODES_NODE_ID_DELETE, post(delete_node))
         .route(paths::NODES_NODE_ID_RESTORE, post(restore_node))
         .route(paths::LIBRARIES_LIBRARY_ID_REVISIONS, get(revision_feed))
+        .layer(axum::Extension(kind))
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .merge(library_routes(LibraryKind::Normal))
+        .nest("/vault", library_routes(LibraryKind::Vault))
+        .route(
+            paths::BOOKMARK_DECODE,
+            post(decode_bookmarks).layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
+        .route(paths::AUTH_RESOURCE_GRANTS, post(issue_resource_grant))
+        .route(paths::ME, get(me))
+        .route(paths::LIBRARIES, get(list_libraries).post(create_library))
+        .route(paths::NODES_LOOKUP, get(lookup_nodes_by_url))
+        .route(paths::NODES_NODE_ID_ENRICH, post(enrich_node))
+        .route(paths::ASSETS_ASSET_ID, get(get_favicon_asset))
+        .route(paths::SEARCH, get(search))
+        .route(paths::AUDIT_EVENTS, get(list_audit_events))
         .route(paths::SPOKES, get(list_spokes))
         .route(paths::SYNC_PEER, patch(update_peer))
         .route(paths::SYNC_PEERS, get(list_sync_peers).post(create_peer))
@@ -162,16 +169,16 @@ async fn create_library(
 }
 
 async fn update_library(
+    axum::Extension(kind): axum::Extension<LibraryKind>,
     Path(library_id): Path<String>,
     State(state): State<AppState>,
     headers: HeaderMap,
     body: Result<Json<UpdateLibraryRequest>, JsonRejection>,
 ) -> Result<Json<LibraryView>, ResourceApiError> {
-    let user_id = resolve_resource_user_id(&state, &headers).await?;
+    let (user_id, bookmarks) = library_operations(&state, &headers, kind).await?;
     let request = parse_json_body(body)?;
     Ok(Json(
-        state
-            .bookmarks
+        bookmarks
             .update_library(
                 user_id,
                 parse_uuid(&library_id, "library_not_found")?,
@@ -182,44 +189,44 @@ async fn update_library(
 }
 
 async fn delete_library(
+    axum::Extension(kind): axum::Extension<LibraryKind>,
     Path(library_id): Path<String>,
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<DeleteLibraryResponse>, ResourceApiError> {
-    let user_id = resolve_resource_user_id(&state, &headers).await?;
+    let (user_id, bookmarks) = library_operations(&state, &headers, kind).await?;
     Ok(Json(
-        state
-            .bookmarks
+        bookmarks
             .delete_library(user_id, parse_uuid(&library_id, "library_not_found")?)
             .await?,
     ))
 }
 
 async fn list_duplicates(
+    axum::Extension(kind): axum::Extension<LibraryKind>,
     Path(library_id): Path<String>,
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<LibraryDuplicatesResponse>, ResourceApiError> {
-    let user_id = resolve_resource_user_id(&state, &headers).await?;
+    let (user_id, bookmarks) = library_operations(&state, &headers, kind).await?;
     Ok(Json(
-        state
-            .bookmarks
+        bookmarks
             .list_duplicates(user_id, parse_uuid(&library_id, "library_not_found")?)
             .await?,
     ))
 }
 
 async fn merge_duplicates(
+    axum::Extension(kind): axum::Extension<LibraryKind>,
     Path(library_id): Path<String>,
     State(state): State<AppState>,
     headers: HeaderMap,
     body: Result<Json<MergeDuplicatesRequest>, JsonRejection>,
 ) -> Result<Json<MergeDuplicatesResponse>, ResourceApiError> {
-    let user_id = resolve_resource_user_id(&state, &headers).await?;
+    let (user_id, bookmarks) = library_operations(&state, &headers, kind).await?;
     let request = parse_json_body(body)?;
     Ok(Json(
-        state
-            .bookmarks
+        bookmarks
             .merge_duplicates(
                 user_id,
                 parse_uuid(&library_id, "library_not_found")?,
@@ -230,27 +237,27 @@ async fn merge_duplicates(
 }
 
 async fn batch_nodes(
+    axum::Extension(kind): axum::Extension<LibraryKind>,
     State(state): State<AppState>,
     headers: HeaderMap,
     body: Result<Json<BatchNodesRequest>, JsonRejection>,
 ) -> Result<Json<BatchNodesResponse>, ResourceApiError> {
-    let user_id = resolve_resource_user_id(&state, &headers).await?;
+    let (user_id, bookmarks) = library_operations(&state, &headers, kind).await?;
     Ok(Json(
-        state
-            .bookmarks
+        bookmarks
             .batch_nodes(user_id, &parse_json_body(body)?)
             .await?,
     ))
 }
 
 async fn library_tree(
+    axum::Extension(kind): axum::Extension<LibraryKind>,
     Path(library_id): Path<String>,
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<LibraryTreeView>, ResourceApiError> {
-    let user_id = resolve_resource_user_id(&state, &headers).await?;
-    state
-        .bookmarks
+    let (user_id, bookmarks) = library_operations(&state, &headers, kind).await?;
+    bookmarks
         .tree(user_id, parse_uuid(&library_id, "library_not_found")?)
         .await
         .map(Json)
@@ -258,18 +265,18 @@ async fn library_tree(
 }
 
 async fn create_node(
+    axum::Extension(kind): axum::Extension<LibraryKind>,
     Path(library_id): Path<String>,
     State(state): State<AppState>,
     headers: HeaderMap,
     payload: Result<Json<CreateNodeWithMetaRequest>, JsonRejection>,
 ) -> Result<(StatusCode, Json<BookmarkNodeView>), ResourceApiError> {
-    let user_id = resolve_resource_user_id(&state, &headers).await?;
+    let (user_id, bookmarks) = library_operations(&state, &headers, kind).await?;
     let Json(payload) = payload.map_err(|_| ResourceApiError::BadRequest {
         code: "invalid_request",
         message: "expected a bookmark node".to_owned(),
     })?;
-    state
-        .bookmarks
+    bookmarks
         .create_node_with_meta(
             user_id,
             parse_uuid(&library_id, "library_not_found")?,
@@ -281,19 +288,19 @@ async fn create_node(
 }
 
 async fn batch_create_nodes(
+    axum::Extension(kind): axum::Extension<LibraryKind>,
     Path(library_id): Path<String>,
     State(state): State<AppState>,
     headers: HeaderMap,
     payload: Result<Json<BatchCreateNodesRequest>, JsonRejection>,
 ) -> Result<(StatusCode, Json<BatchCreateNodesResponse>), ResourceApiError> {
-    let user_id = resolve_resource_user_id(&state, &headers).await?;
+    let (user_id, bookmarks) = library_operations(&state, &headers, kind).await?;
     let Json(payload) = payload.map_err(|_| ResourceApiError::BadRequest {
         code: "invalid_request",
         message: "expected a bookmark batch".to_owned(),
     })?;
     let library_id = parse_uuid(&library_id, "library_id_invalid")?;
-    let result = state
-        .bookmarks
+    let result = bookmarks
         .batch_create_nodes(user_id, library_id, &payload)
         .await?;
     Ok((StatusCode::CREATED, Json(result)))
@@ -309,17 +316,22 @@ async fn lookup_nodes_by_url(
         code: "invalid_request",
         message: "invalid bookmark URL lookup query parameters".to_owned(),
     })?;
-    Ok(Json(state.bookmarks.lookup_by_url(user_id, &query).await?))
+    let service = if query.include_vault.unwrap_or_default() {
+        state.bookmarks.for_vault(vault_context(&headers)?)
+    } else {
+        state.bookmarks
+    };
+    Ok(Json(service.lookup_by_url(user_id, &query).await?))
 }
 
 async fn get_node(
+    axum::Extension(kind): axum::Extension<LibraryKind>,
     Path(node_id): Path<String>,
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<BookmarkNodeDetailView>, ResourceApiError> {
-    let user_id = resolve_resource_user_id(&state, &headers).await?;
-    state
-        .bookmarks
+    let (user_id, bookmarks) = library_operations(&state, &headers, kind).await?;
+    bookmarks
         .node(user_id, parse_uuid(&node_id, "node_not_found")?)
         .await
         .map(Json)
@@ -327,14 +339,14 @@ async fn get_node(
 }
 
 async fn update_node(
+    axum::Extension(kind): axum::Extension<LibraryKind>,
     Path(node_id): Path<String>,
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(payload): Json<UpdateNodeRequest>,
 ) -> Result<Json<BookmarkNodeView>, ResourceApiError> {
-    let user_id = resolve_resource_user_id(&state, &headers).await?;
-    state
-        .bookmarks
+    let (user_id, bookmarks) = library_operations(&state, &headers, kind).await?;
+    bookmarks
         .update_node(user_id, parse_uuid(&node_id, "node_not_found")?, &payload)
         .await
         .map(Json)
@@ -342,20 +354,20 @@ async fn update_node(
 }
 
 async fn update_node_meta(
+    axum::Extension(kind): axum::Extension<LibraryKind>,
     Path(node_id): Path<String>,
     State(state): State<AppState>,
     headers: HeaderMap,
     payload: Result<Json<UpdateNodeMetaRequest>, JsonRejection>,
 ) -> Result<Json<BookmarkNodeView>, ResourceApiError> {
-    let user_id = resolve_resource_user_id(&state, &headers).await?;
+    let (user_id, bookmarks) = library_operations(&state, &headers, kind).await?;
     let node_id = Uuid::parse_str(&node_id).map_err(|_| BookmarkError::NodeNotFound)?;
     let Json(payload) = payload.map_err(|_| ResourceApiError::BadRequest {
         code: "invalid_request",
         message: "expected a bookmark metadata patch".to_owned(),
     })?;
     Ok(Json(
-        state
-            .bookmarks
+        bookmarks
             .update_node_meta(user_id, node_id, &payload)
             .await?,
     ))
@@ -510,7 +522,12 @@ async fn search(
         code: "invalid_request",
         message: "invalid bookmark search query parameters".to_owned(),
     })?;
-    Ok(Json(state.bookmarks.search(user_id, &query).await?))
+    let service = if query.include_vault.unwrap_or_default() {
+        state.bookmarks.for_vault(vault_context(&headers)?)
+    } else {
+        state.bookmarks
+    };
+    Ok(Json(service.search(user_id, &query).await?))
 }
 
 async fn list_audit_events(
@@ -527,14 +544,14 @@ async fn list_audit_events(
 }
 
 async fn move_node(
+    axum::Extension(kind): axum::Extension<LibraryKind>,
     Path(node_id): Path<String>,
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(payload): Json<MoveNodeRequest>,
 ) -> Result<Json<BookmarkNodeView>, ResourceApiError> {
-    let user_id = resolve_resource_user_id(&state, &headers).await?;
-    state
-        .bookmarks
+    let (user_id, bookmarks) = library_operations(&state, &headers, kind).await?;
+    bookmarks
         .move_node(user_id, parse_uuid(&node_id, "node_not_found")?, &payload)
         .await
         .map(Json)
@@ -542,15 +559,15 @@ async fn move_node(
 }
 
 async fn delete_node(
+    axum::Extension(kind): axum::Extension<LibraryKind>,
     Path(node_id): Path<String>,
     State(state): State<AppState>,
     headers: HeaderMap,
     payload: Option<Json<DeleteNodeRequest>>,
 ) -> Result<Json<BookmarkNodeView>, ResourceApiError> {
-    let user_id = resolve_resource_user_id(&state, &headers).await?;
+    let (user_id, bookmarks) = library_operations(&state, &headers, kind).await?;
     let request = payload.map(|Json(payload)| payload).unwrap_or_default();
-    state
-        .bookmarks
+    bookmarks
         .delete_node(user_id, parse_uuid(&node_id, "node_not_found")?, &request)
         .await
         .map(Json)
@@ -558,34 +575,34 @@ async fn delete_node(
 }
 
 async fn restore_node(
+    axum::Extension(kind): axum::Extension<LibraryKind>,
     Path(node_id): Path<String>,
     State(state): State<AppState>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<BookmarkNodeView>, ResourceApiError> {
-    let user_id = resolve_resource_user_id(&state, &headers).await?;
+    let (user_id, bookmarks) = library_operations(&state, &headers, kind).await?;
     let request = if body.is_empty() {
         RestoreNodeRequest::default()
     } else {
         parse_json_body(Json::from_bytes(&body))?
     };
     Ok(Json(
-        state
-            .bookmarks
+        bookmarks
             .restore_node(user_id, parse_uuid(&node_id, "node_not_found")?, &request)
             .await?,
     ))
 }
 
 async fn revision_feed(
+    axum::Extension(kind): axum::Extension<LibraryKind>,
     Path(library_id): Path<String>,
     Query(query): Query<RevisionFeedQuery>,
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<RevisionFeedView>, ResourceApiError> {
-    let user_id = resolve_resource_user_id(&state, &headers).await?;
-    state
-        .bookmarks
+    let (user_id, bookmarks) = library_operations(&state, &headers, kind).await?;
+    bookmarks
         .revisions(
             user_id,
             parse_uuid(&library_id, "library_not_found")?,
@@ -845,6 +862,31 @@ async fn delete_sync_profile_rule(
         .await
         .map(Json)
         .map_err(ResourceApiError::from)
+}
+
+pub(super) fn vault_context(headers: &HeaderMap) -> Result<Uuid, ResourceApiError> {
+    headers
+        .get("x-amagi-vault-context")
+        .and_then(|header| header.to_str().ok())
+        .and_then(|value| Uuid::parse_str(value).ok())
+        .filter(|id| !id.is_nil())
+        .ok_or(ResourceApiError::BadRequest {
+            code: "vault_context_required",
+            message: "An X-Amagi-Vault-Context UUID is required".to_owned(),
+        })
+}
+async fn library_operations(
+    state: &AppState,
+    headers: &HeaderMap,
+    kind: LibraryKind,
+) -> Result<(Uuid, amagi_bookmarks::BookmarkService), ResourceApiError> {
+    let user_id =
+        resolve_resource_user_id_with_source(state, headers, kind == LibraryKind::Vault).await?;
+    let service = match kind {
+        LibraryKind::Normal => state.bookmarks.clone(),
+        LibraryKind::Vault => state.bookmarks.for_vault(vault_context(headers)?),
+    };
+    Ok((user_id, service))
 }
 
 async fn resolve_resource_user_id(

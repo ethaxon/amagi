@@ -12,7 +12,10 @@ export type AppCoreAuthenticatedHomeRoute =
 
 export interface AppCoreHostConfig {
 	presentation: HostPresentation;
+	crypto: import("../crypto").CryptoService;
 	supportsExtensionRpMode?: boolean;
+	/** Reopen the task on a surface the host may dismiss without warning. */
+	resumesViewSession?: boolean;
 	/** Names the surface this host renders, shown beside the product name. */
 	surfaceName: string;
 	clientAppLabel: import("../i18n").SimpleMessageKey;

@@ -10,6 +10,7 @@ import {
 	ApiClient,
 	type AppCoreHostConfig,
 	AuthEntryFactory,
+	CaptureRequest,
 	createPresentationForWeb,
 	HostConfig,
 	httpLayer,
@@ -25,7 +26,7 @@ import {
 import { createAmagiAuthClientEntry } from "../auth";
 import type { AppCoreAuthEntryFactory } from "../auth/service";
 import { createWebAuthnClient, type WebAuthnClient } from "../auth/webauthn";
-import type { AppCoreTabCaptureClient } from "../capture";
+import type { AppCoreCapturedPage, AppCoreTabCaptureClient } from "../capture";
 import { createCryptoServiceForStd } from "../crypto";
 import { ClientApp, loadInstallationForWeb } from "../installation";
 import { type ClientMeta, ConnectionStatus } from "../server-connection";
@@ -40,12 +41,12 @@ import {
 } from "../storage/service";
 import type { LocalBookmarkSyncClient, ScheduledSyncClient } from "../sync";
 
+const hostCrypto = createCryptoServiceForStd();
 export const testHostConfig = {
 	clientAppLabel: "settings.dashboardClient",
 	surfaceName: "Test client",
-	presentation: createPresentationForWeb({
-		crypto: createCryptoServiceForStd(),
-	}),
+	crypto: hostCrypto,
+	presentation: createPresentationForWeb({ crypto: hostCrypto }),
 	openExternalUrl: () => {},
 	clientApp: ClientApp.Dashboard,
 	authenticatedHomePath: "/libraries",
@@ -102,6 +103,7 @@ export interface TestHostOptions {
 	apiClient?: AppCoreApiClientFactory;
 	localBookmarkSync?: LocalBookmarkSyncClient | null;
 	scheduledSync?: ScheduledSyncClient | null;
+	captureRequest?: (() => Promise<AppCoreCapturedPage | null>) | undefined;
 	tabCapture?: AppCoreTabCaptureClient | null;
 	requestOriginPermission?: ((origin: string) => Promise<boolean>) | null;
 	webAuthn?: WebAuthnClient;
@@ -116,6 +118,9 @@ export function testHostLayer(options: TestHostOptions) {
 			? options.settingsInitializer
 			: () => options.snapshot.settings;
 	const optional = [
+		...(options.captureRequest
+			? [Layer.succeed(CaptureRequest, options.captureRequest)]
+			: []),
 		...(options.scheduledSync !== undefined
 			? [Layer.succeed(ScheduledSync, options.scheduledSync)]
 			: []),

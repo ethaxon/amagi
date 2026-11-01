@@ -56,6 +56,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn sdk_can_read_the_principal_even_when_account_binding_is_incomplete() {
+        let response = AuthenticatedOidcUserInfoResponse {
+            source: "work".into(),
+            user_info: amagi_securitydept::BackendOidcModeUserInfoResponse {
+                subject: "alice".into(),
+                display_name: "Alice".into(),
+                picture: None,
+                issuer: None,
+                claims: None,
+            },
+            principal_resolution: PrincipalResolutionResult::SkippedMissingClaim {
+                claim_name: "email".into(),
+            },
+        };
+        let body = serde_json::to_value(&response).unwrap();
+        assert_eq!(
+            body["principal_resolution"]["status"],
+            "skipped_missing_claim"
+        );
+        let principal: amagi_securitydept::BackendOidcModeUserInfoResponse =
+            serde_json::from_value(body).unwrap();
+        assert_eq!(principal, response.user_info);
+    }
+
+    #[test]
     fn external_identity_defaults_to_sub_identity_claim() {
         let identity = ExternalOidcIdentity::new(
             "primary",

@@ -15,12 +15,26 @@ import { Route as WelcomeRouteImport } from './routes/welcome'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppCaptureRouteImport } from './routes/_app/capture'
 import { Route as AppConflictsRouteImport } from './routes/_app/conflicts'
+import { Route as AppLibrariesRouteRouteImport } from './routes/_app/libraries/route'
 import { Route as AppSearchRouteImport } from './routes/_app/search'
 import { Route as AppSpokesRouteImport } from './routes/_app/spokes'
-import { Route as AppSyncRouteImport } from './routes/_app/sync'
-import { Route as AppVaultRouteImport } from './routes/_app/vault'
+import { Route as AppSyncRouteRouteImport } from './routes/_app/sync/route'
+import { Route as AppVaultRouteRouteImport } from './routes/_app/vault/route'
 import { Route as ClientSettingsIndexRouteImport } from './routes/client-settings/index'
 import { Route as AppLibrariesIndexRouteImport } from './routes/_app/libraries/index'
+import { Route as AppLibrariesLibraryIdRouteRouteImport } from './routes/_app/libraries/$libraryId/route'
+import { Route as AppLibrariesNewRouteImport } from './routes/_app/libraries/new'
+import { Route as AppSyncIndexRouteImport } from './routes/_app/sync/index'
+import { Route as AppSyncProfileIdRouteImport } from './routes/_app/sync/$profileId'
+import { Route as AppSyncNewRouteImport } from './routes/_app/sync/new'
+import { Route as AppVaultIndexRouteImport } from './routes/_app/vault/index'
+import { Route as AppVaultSecurityRouteImport } from './routes/_app/vault/security'
+import { Route as AppLibrariesLibraryIdBrowseRouteRouteImport } from './routes/_app/libraries/$libraryId/_browse/route'
+import { Route as AppLibrariesLibraryIdTransferRouteImport } from './routes/_app/libraries/$libraryId/transfer'
+import { Route as AppVaultLibrariesIndexRouteImport } from './routes/_app/vault/libraries/index'
+import { Route as AppVaultLibrariesNewRouteImport } from './routes/_app/vault/libraries/new'
+import { Route as AppLibrariesLibraryIdBrowseChar123FolderIdChar125RouteImport } from './routes/_app/libraries/$libraryId/_browse/{-$folderId}'
+import { Route as AppVaultLibrariesVaultLibraryIdChar123FolderIdChar125RouteImport } from './routes/_app/vault/libraries/$vaultLibraryId/{-$folderId}'
 import { Route as AuthTokenSetOidcSourceSourceCallbackRouteImport } from './routes/auth/token-set.oidc.source.$source.callback'
 
 const R404Route = R404RouteImport.update({
@@ -52,6 +66,11 @@ const AppConflictsRoute = AppConflictsRouteImport.update({
   path: '/conflicts',
   getParentRoute: () => AppRouteRoute,
 } as any)
+const AppLibrariesRouteRoute = AppLibrariesRouteRouteImport.update({
+  id: '/libraries',
+  path: '/libraries',
+  getParentRoute: () => AppRouteRoute,
+} as any)
 const AppSearchRoute = AppSearchRouteImport.update({
   id: '/search',
   path: '/search',
@@ -62,12 +81,12 @@ const AppSpokesRoute = AppSpokesRouteImport.update({
   path: '/spokes',
   getParentRoute: () => AppRouteRoute,
 } as any)
-const AppSyncRoute = AppSyncRouteImport.update({
+const AppSyncRouteRoute = AppSyncRouteRouteImport.update({
   id: '/sync',
   path: '/sync',
   getParentRoute: () => AppRouteRoute,
 } as any)
-const AppVaultRoute = AppVaultRouteImport.update({
+const AppVaultRouteRoute = AppVaultRouteRouteImport.update({
   id: '/vault',
   path: '/vault',
   getParentRoute: () => AppRouteRoute,
@@ -78,10 +97,79 @@ const ClientSettingsIndexRoute = ClientSettingsIndexRouteImport.update({
   getParentRoute: () => rootRouteImport,
 } as any)
 const AppLibrariesIndexRoute = AppLibrariesIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppLibrariesRouteRoute,
+} as any)
+const AppLibrariesLibraryIdRouteRoute =
+  AppLibrariesLibraryIdRouteRouteImport.update({
+    id: '/$libraryId',
+    path: '/$libraryId',
+    getParentRoute: () => AppLibrariesRouteRoute,
+  } as any)
+const AppLibrariesNewRoute = AppLibrariesNewRouteImport.update({
+  id: '/new',
+  path: '/new',
+  getParentRoute: () => AppLibrariesRouteRoute,
+} as any)
+const AppSyncIndexRoute = AppSyncIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppSyncRouteRoute,
+} as any)
+const AppSyncProfileIdRoute = AppSyncProfileIdRouteImport.update({
+  id: '/$profileId',
+  path: '/$profileId',
+  getParentRoute: () => AppSyncRouteRoute,
+} as any)
+const AppSyncNewRoute = AppSyncNewRouteImport.update({
+  id: '/new',
+  path: '/new',
+  getParentRoute: () => AppSyncRouteRoute,
+} as any)
+const AppVaultIndexRoute = AppVaultIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppVaultRouteRoute,
+} as any)
+const AppVaultSecurityRoute = AppVaultSecurityRouteImport.update({
+  id: '/security',
+  path: '/security',
+  getParentRoute: () => AppVaultRouteRoute,
+} as any)
+const AppLibrariesLibraryIdBrowseRouteRoute =
+  AppLibrariesLibraryIdBrowseRouteRouteImport.update({
+    id: '/_browse',
+    getParentRoute: () => AppLibrariesLibraryIdRouteRoute,
+  } as any)
+const AppLibrariesLibraryIdTransferRoute =
+  AppLibrariesLibraryIdTransferRouteImport.update({
+    id: '/transfer',
+    path: '/transfer',
+    getParentRoute: () => AppLibrariesLibraryIdRouteRoute,
+  } as any)
+const AppVaultLibrariesIndexRoute = AppVaultLibrariesIndexRouteImport.update({
   id: '/libraries/',
   path: '/libraries/',
-  getParentRoute: () => AppRouteRoute,
+  getParentRoute: () => AppVaultRouteRoute,
 } as any)
+const AppVaultLibrariesNewRoute = AppVaultLibrariesNewRouteImport.update({
+  id: '/libraries/new',
+  path: '/libraries/new',
+  getParentRoute: () => AppVaultRouteRoute,
+} as any)
+const AppLibrariesLibraryIdBrowseChar123FolderIdChar125Route =
+  AppLibrariesLibraryIdBrowseChar123FolderIdChar125RouteImport.update({
+    id: '/{-$folderId}',
+    path: '/{-$folderId}',
+    getParentRoute: () => AppLibrariesLibraryIdBrowseRouteRoute,
+  } as any)
+const AppVaultLibrariesVaultLibraryIdChar123FolderIdChar125Route =
+  AppVaultLibrariesVaultLibraryIdChar123FolderIdChar125RouteImport.update({
+    id: '/libraries/$vaultLibraryId/{-$folderId}',
+    path: '/libraries/$vaultLibraryId/{-$folderId}',
+    getParentRoute: () => AppVaultRouteRoute,
+  } as any)
 const AuthTokenSetOidcSourceSourceCallbackRoute =
   AuthTokenSetOidcSourceSourceCallbackRouteImport.update({
     id: '/auth/token-set/oidc/source/$source/callback',
@@ -93,14 +181,27 @@ export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/404': typeof R404Route
   '/welcome': typeof WelcomeRoute
+  '/libraries': typeof AppLibrariesRouteRouteWithChildren
+  '/sync': typeof AppSyncRouteRouteWithChildren
+  '/vault': typeof AppVaultRouteRouteWithChildren
   '/capture': typeof AppCaptureRoute
   '/conflicts': typeof AppConflictsRoute
   '/search': typeof AppSearchRoute
   '/spokes': typeof AppSpokesRoute
-  '/sync': typeof AppSyncRoute
-  '/vault': typeof AppVaultRoute
   '/client-settings/': typeof ClientSettingsIndexRoute
+  '/libraries/$libraryId': typeof AppLibrariesLibraryIdRouteRouteWithChildren
+  '/libraries/new': typeof AppLibrariesNewRoute
+  '/sync/$profileId': typeof AppSyncProfileIdRoute
+  '/sync/new': typeof AppSyncNewRoute
+  '/vault/security': typeof AppVaultSecurityRoute
   '/libraries/': typeof AppLibrariesIndexRoute
+  '/sync/': typeof AppSyncIndexRoute
+  '/vault/': typeof AppVaultIndexRoute
+  '/libraries/$libraryId/transfer': typeof AppLibrariesLibraryIdTransferRoute
+  '/vault/libraries/new': typeof AppVaultLibrariesNewRoute
+  '/vault/libraries/': typeof AppVaultLibrariesIndexRoute
+  '/libraries/$libraryId/{-$folderId}': typeof AppLibrariesLibraryIdBrowseChar123FolderIdChar125Route
+  '/vault/libraries/$vaultLibraryId/{-$folderId}': typeof AppVaultLibrariesVaultLibraryIdChar123FolderIdChar125Route
   '/auth/token-set/oidc/source/$source/callback': typeof AuthTokenSetOidcSourceSourceCallbackRoute
 }
 export interface FileRoutesByTo {
@@ -110,11 +211,21 @@ export interface FileRoutesByTo {
   '/conflicts': typeof AppConflictsRoute
   '/search': typeof AppSearchRoute
   '/spokes': typeof AppSpokesRoute
-  '/sync': typeof AppSyncRoute
-  '/vault': typeof AppVaultRoute
   '/': typeof AppIndexRoute
   '/client-settings': typeof ClientSettingsIndexRoute
+  '/libraries/$libraryId': typeof AppLibrariesLibraryIdRouteRouteWithChildren
+  '/libraries/new': typeof AppLibrariesNewRoute
+  '/sync/$profileId': typeof AppSyncProfileIdRoute
+  '/sync/new': typeof AppSyncNewRoute
+  '/vault/security': typeof AppVaultSecurityRoute
   '/libraries': typeof AppLibrariesIndexRoute
+  '/sync': typeof AppSyncIndexRoute
+  '/vault': typeof AppVaultIndexRoute
+  '/libraries/$libraryId/transfer': typeof AppLibrariesLibraryIdTransferRoute
+  '/vault/libraries/new': typeof AppVaultLibrariesNewRoute
+  '/vault/libraries': typeof AppVaultLibrariesIndexRoute
+  '/libraries/$libraryId/{-$folderId}': typeof AppLibrariesLibraryIdBrowseChar123FolderIdChar125Route
+  '/vault/libraries/$vaultLibraryId/{-$folderId}': typeof AppVaultLibrariesVaultLibraryIdChar123FolderIdChar125Route
   '/auth/token-set/oidc/source/$source/callback': typeof AuthTokenSetOidcSourceSourceCallbackRoute
 }
 export interface FileRoutesById {
@@ -122,15 +233,29 @@ export interface FileRoutesById {
   '/_app': typeof AppRouteRouteWithChildren
   '/404': typeof R404Route
   '/welcome': typeof WelcomeRoute
+  '/_app/libraries': typeof AppLibrariesRouteRouteWithChildren
+  '/_app/sync': typeof AppSyncRouteRouteWithChildren
+  '/_app/vault': typeof AppVaultRouteRouteWithChildren
   '/_app/capture': typeof AppCaptureRoute
   '/_app/conflicts': typeof AppConflictsRoute
   '/_app/search': typeof AppSearchRoute
   '/_app/spokes': typeof AppSpokesRoute
-  '/_app/sync': typeof AppSyncRoute
-  '/_app/vault': typeof AppVaultRoute
   '/_app/': typeof AppIndexRoute
   '/client-settings/': typeof ClientSettingsIndexRoute
+  '/_app/libraries/$libraryId': typeof AppLibrariesLibraryIdRouteRouteWithChildren
+  '/_app/libraries/new': typeof AppLibrariesNewRoute
+  '/_app/sync/$profileId': typeof AppSyncProfileIdRoute
+  '/_app/sync/new': typeof AppSyncNewRoute
+  '/_app/vault/security': typeof AppVaultSecurityRoute
   '/_app/libraries/': typeof AppLibrariesIndexRoute
+  '/_app/sync/': typeof AppSyncIndexRoute
+  '/_app/vault/': typeof AppVaultIndexRoute
+  '/_app/libraries/$libraryId/_browse': typeof AppLibrariesLibraryIdBrowseRouteRouteWithChildren
+  '/_app/libraries/$libraryId/transfer': typeof AppLibrariesLibraryIdTransferRoute
+  '/_app/vault/libraries/new': typeof AppVaultLibrariesNewRoute
+  '/_app/vault/libraries/': typeof AppVaultLibrariesIndexRoute
+  '/_app/libraries/$libraryId/_browse/{-$folderId}': typeof AppLibrariesLibraryIdBrowseChar123FolderIdChar125Route
+  '/_app/vault/libraries/$vaultLibraryId/{-$folderId}': typeof AppVaultLibrariesVaultLibraryIdChar123FolderIdChar125Route
   '/auth/token-set/oidc/source/$source/callback': typeof AuthTokenSetOidcSourceSourceCallbackRoute
 }
 export interface FileRouteTypes {
@@ -139,14 +264,27 @@ export interface FileRouteTypes {
     | '/'
     | '/404'
     | '/welcome'
+    | '/libraries'
+    | '/sync'
+    | '/vault'
     | '/capture'
     | '/conflicts'
     | '/search'
     | '/spokes'
-    | '/sync'
-    | '/vault'
     | '/client-settings/'
+    | '/libraries/$libraryId'
+    | '/libraries/new'
+    | '/sync/$profileId'
+    | '/sync/new'
+    | '/vault/security'
     | '/libraries/'
+    | '/sync/'
+    | '/vault/'
+    | '/libraries/$libraryId/transfer'
+    | '/vault/libraries/new'
+    | '/vault/libraries/'
+    | '/libraries/$libraryId/{-$folderId}'
+    | '/vault/libraries/$vaultLibraryId/{-$folderId}'
     | '/auth/token-set/oidc/source/$source/callback'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -156,26 +294,50 @@ export interface FileRouteTypes {
     | '/conflicts'
     | '/search'
     | '/spokes'
-    | '/sync'
-    | '/vault'
     | '/'
     | '/client-settings'
+    | '/libraries/$libraryId'
+    | '/libraries/new'
+    | '/sync/$profileId'
+    | '/sync/new'
+    | '/vault/security'
     | '/libraries'
+    | '/sync'
+    | '/vault'
+    | '/libraries/$libraryId/transfer'
+    | '/vault/libraries/new'
+    | '/vault/libraries'
+    | '/libraries/$libraryId/{-$folderId}'
+    | '/vault/libraries/$vaultLibraryId/{-$folderId}'
     | '/auth/token-set/oidc/source/$source/callback'
   id:
     | '__root__'
     | '/_app'
     | '/404'
     | '/welcome'
+    | '/_app/libraries'
+    | '/_app/sync'
+    | '/_app/vault'
     | '/_app/capture'
     | '/_app/conflicts'
     | '/_app/search'
     | '/_app/spokes'
-    | '/_app/sync'
-    | '/_app/vault'
     | '/_app/'
     | '/client-settings/'
+    | '/_app/libraries/$libraryId'
+    | '/_app/libraries/new'
+    | '/_app/sync/$profileId'
+    | '/_app/sync/new'
+    | '/_app/vault/security'
     | '/_app/libraries/'
+    | '/_app/sync/'
+    | '/_app/vault/'
+    | '/_app/libraries/$libraryId/_browse'
+    | '/_app/libraries/$libraryId/transfer'
+    | '/_app/vault/libraries/new'
+    | '/_app/vault/libraries/'
+    | '/_app/libraries/$libraryId/_browse/{-$folderId}'
+    | '/_app/vault/libraries/$vaultLibraryId/{-$folderId}'
     | '/auth/token-set/oidc/source/$source/callback'
   fileRoutesById: FileRoutesById
 }
@@ -231,6 +393,13 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof AppConflictsRouteImport
       parentRoute: typeof AppRouteRoute
     }
+    '/_app/libraries': {
+      id: '/_app/libraries'
+      path: '/libraries'
+      fullPath: '/libraries'
+      preLoaderRoute: typeof AppLibrariesRouteRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
     '/_app/search': {
       id: '/_app/search'
       path: '/search'
@@ -249,14 +418,14 @@ declare module '@tanstack/solid-router' {
       id: '/_app/sync'
       path: '/sync'
       fullPath: '/sync'
-      preLoaderRoute: typeof AppSyncRouteImport
+      preLoaderRoute: typeof AppSyncRouteRouteImport
       parentRoute: typeof AppRouteRoute
     }
     '/_app/vault': {
       id: '/_app/vault'
       path: '/vault'
       fullPath: '/vault'
-      preLoaderRoute: typeof AppVaultRouteImport
+      preLoaderRoute: typeof AppVaultRouteRouteImport
       parentRoute: typeof AppRouteRoute
     }
     '/client-settings/': {
@@ -268,10 +437,101 @@ declare module '@tanstack/solid-router' {
     }
     '/_app/libraries/': {
       id: '/_app/libraries/'
-      path: '/libraries'
+      path: '/'
       fullPath: '/libraries/'
       preLoaderRoute: typeof AppLibrariesIndexRouteImport
-      parentRoute: typeof AppRouteRoute
+      parentRoute: typeof AppLibrariesRouteRoute
+    }
+    '/_app/libraries/$libraryId': {
+      id: '/_app/libraries/$libraryId'
+      path: '/$libraryId'
+      fullPath: '/libraries/$libraryId'
+      preLoaderRoute: typeof AppLibrariesLibraryIdRouteRouteImport
+      parentRoute: typeof AppLibrariesRouteRoute
+    }
+    '/_app/libraries/new': {
+      id: '/_app/libraries/new'
+      path: '/new'
+      fullPath: '/libraries/new'
+      preLoaderRoute: typeof AppLibrariesNewRouteImport
+      parentRoute: typeof AppLibrariesRouteRoute
+    }
+    '/_app/sync/': {
+      id: '/_app/sync/'
+      path: '/'
+      fullPath: '/sync/'
+      preLoaderRoute: typeof AppSyncIndexRouteImport
+      parentRoute: typeof AppSyncRouteRoute
+    }
+    '/_app/sync/$profileId': {
+      id: '/_app/sync/$profileId'
+      path: '/$profileId'
+      fullPath: '/sync/$profileId'
+      preLoaderRoute: typeof AppSyncProfileIdRouteImport
+      parentRoute: typeof AppSyncRouteRoute
+    }
+    '/_app/sync/new': {
+      id: '/_app/sync/new'
+      path: '/new'
+      fullPath: '/sync/new'
+      preLoaderRoute: typeof AppSyncNewRouteImport
+      parentRoute: typeof AppSyncRouteRoute
+    }
+    '/_app/vault/': {
+      id: '/_app/vault/'
+      path: '/'
+      fullPath: '/vault/'
+      preLoaderRoute: typeof AppVaultIndexRouteImport
+      parentRoute: typeof AppVaultRouteRoute
+    }
+    '/_app/vault/security': {
+      id: '/_app/vault/security'
+      path: '/security'
+      fullPath: '/vault/security'
+      preLoaderRoute: typeof AppVaultSecurityRouteImport
+      parentRoute: typeof AppVaultRouteRoute
+    }
+    '/_app/libraries/$libraryId/_browse': {
+      id: '/_app/libraries/$libraryId/_browse'
+      path: ''
+      fullPath: '/libraries/$libraryId'
+      preLoaderRoute: typeof AppLibrariesLibraryIdBrowseRouteRouteImport
+      parentRoute: typeof AppLibrariesLibraryIdRouteRoute
+    }
+    '/_app/libraries/$libraryId/transfer': {
+      id: '/_app/libraries/$libraryId/transfer'
+      path: '/transfer'
+      fullPath: '/libraries/$libraryId/transfer'
+      preLoaderRoute: typeof AppLibrariesLibraryIdTransferRouteImport
+      parentRoute: typeof AppLibrariesLibraryIdRouteRoute
+    }
+    '/_app/vault/libraries/': {
+      id: '/_app/vault/libraries/'
+      path: '/libraries'
+      fullPath: '/vault/libraries/'
+      preLoaderRoute: typeof AppVaultLibrariesIndexRouteImport
+      parentRoute: typeof AppVaultRouteRoute
+    }
+    '/_app/vault/libraries/new': {
+      id: '/_app/vault/libraries/new'
+      path: '/libraries/new'
+      fullPath: '/vault/libraries/new'
+      preLoaderRoute: typeof AppVaultLibrariesNewRouteImport
+      parentRoute: typeof AppVaultRouteRoute
+    }
+    '/_app/libraries/$libraryId/_browse/{-$folderId}': {
+      id: '/_app/libraries/$libraryId/_browse/{-$folderId}'
+      path: '/{-$folderId}'
+      fullPath: '/libraries/$libraryId/{-$folderId}'
+      preLoaderRoute: typeof AppLibrariesLibraryIdBrowseChar123FolderIdChar125RouteImport
+      parentRoute: typeof AppLibrariesLibraryIdBrowseRouteRoute
+    }
+    '/_app/vault/libraries/$vaultLibraryId/{-$folderId}': {
+      id: '/_app/vault/libraries/$vaultLibraryId/{-$folderId}'
+      path: '/libraries/$vaultLibraryId/{-$folderId}'
+      fullPath: '/vault/libraries/$vaultLibraryId/{-$folderId}'
+      preLoaderRoute: typeof AppVaultLibrariesVaultLibraryIdChar123FolderIdChar125RouteImport
+      parentRoute: typeof AppVaultRouteRoute
     }
     '/auth/token-set/oidc/source/$source/callback': {
       id: '/auth/token-set/oidc/source/$source/callback'
@@ -283,26 +543,110 @@ declare module '@tanstack/solid-router' {
   }
 }
 
+interface AppLibrariesLibraryIdBrowseRouteRouteChildren {
+  AppLibrariesLibraryIdBrowseChar123FolderIdChar125Route: typeof AppLibrariesLibraryIdBrowseChar123FolderIdChar125Route
+}
+
+const AppLibrariesLibraryIdBrowseRouteRouteChildren: AppLibrariesLibraryIdBrowseRouteRouteChildren =
+  {
+    AppLibrariesLibraryIdBrowseChar123FolderIdChar125Route:
+      AppLibrariesLibraryIdBrowseChar123FolderIdChar125Route,
+  }
+
+const AppLibrariesLibraryIdBrowseRouteRouteWithChildren =
+  AppLibrariesLibraryIdBrowseRouteRoute._addFileChildren(
+    AppLibrariesLibraryIdBrowseRouteRouteChildren,
+  )
+
+interface AppLibrariesLibraryIdRouteRouteChildren {
+  AppLibrariesLibraryIdBrowseRouteRoute: typeof AppLibrariesLibraryIdBrowseRouteRouteWithChildren
+  AppLibrariesLibraryIdTransferRoute: typeof AppLibrariesLibraryIdTransferRoute
+}
+
+const AppLibrariesLibraryIdRouteRouteChildren: AppLibrariesLibraryIdRouteRouteChildren =
+  {
+    AppLibrariesLibraryIdBrowseRouteRoute:
+      AppLibrariesLibraryIdBrowseRouteRouteWithChildren,
+    AppLibrariesLibraryIdTransferRoute: AppLibrariesLibraryIdTransferRoute,
+  }
+
+const AppLibrariesLibraryIdRouteRouteWithChildren =
+  AppLibrariesLibraryIdRouteRoute._addFileChildren(
+    AppLibrariesLibraryIdRouteRouteChildren,
+  )
+
+interface AppLibrariesRouteRouteChildren {
+  AppLibrariesLibraryIdRouteRoute: typeof AppLibrariesLibraryIdRouteRouteWithChildren
+  AppLibrariesNewRoute: typeof AppLibrariesNewRoute
+  AppLibrariesIndexRoute: typeof AppLibrariesIndexRoute
+}
+
+const AppLibrariesRouteRouteChildren: AppLibrariesRouteRouteChildren = {
+  AppLibrariesLibraryIdRouteRoute: AppLibrariesLibraryIdRouteRouteWithChildren,
+  AppLibrariesNewRoute: AppLibrariesNewRoute,
+  AppLibrariesIndexRoute: AppLibrariesIndexRoute,
+}
+
+const AppLibrariesRouteRouteWithChildren =
+  AppLibrariesRouteRoute._addFileChildren(AppLibrariesRouteRouteChildren)
+
+interface AppSyncRouteRouteChildren {
+  AppSyncProfileIdRoute: typeof AppSyncProfileIdRoute
+  AppSyncNewRoute: typeof AppSyncNewRoute
+  AppSyncIndexRoute: typeof AppSyncIndexRoute
+}
+
+const AppSyncRouteRouteChildren: AppSyncRouteRouteChildren = {
+  AppSyncProfileIdRoute: AppSyncProfileIdRoute,
+  AppSyncNewRoute: AppSyncNewRoute,
+  AppSyncIndexRoute: AppSyncIndexRoute,
+}
+
+const AppSyncRouteRouteWithChildren = AppSyncRouteRoute._addFileChildren(
+  AppSyncRouteRouteChildren,
+)
+
+interface AppVaultRouteRouteChildren {
+  AppVaultSecurityRoute: typeof AppVaultSecurityRoute
+  AppVaultIndexRoute: typeof AppVaultIndexRoute
+  AppVaultLibrariesNewRoute: typeof AppVaultLibrariesNewRoute
+  AppVaultLibrariesIndexRoute: typeof AppVaultLibrariesIndexRoute
+  AppVaultLibrariesVaultLibraryIdChar123FolderIdChar125Route: typeof AppVaultLibrariesVaultLibraryIdChar123FolderIdChar125Route
+}
+
+const AppVaultRouteRouteChildren: AppVaultRouteRouteChildren = {
+  AppVaultSecurityRoute: AppVaultSecurityRoute,
+  AppVaultIndexRoute: AppVaultIndexRoute,
+  AppVaultLibrariesNewRoute: AppVaultLibrariesNewRoute,
+  AppVaultLibrariesIndexRoute: AppVaultLibrariesIndexRoute,
+  AppVaultLibrariesVaultLibraryIdChar123FolderIdChar125Route:
+    AppVaultLibrariesVaultLibraryIdChar123FolderIdChar125Route,
+}
+
+const AppVaultRouteRouteWithChildren = AppVaultRouteRoute._addFileChildren(
+  AppVaultRouteRouteChildren,
+)
+
 interface AppRouteRouteChildren {
+  AppLibrariesRouteRoute: typeof AppLibrariesRouteRouteWithChildren
+  AppSyncRouteRoute: typeof AppSyncRouteRouteWithChildren
+  AppVaultRouteRoute: typeof AppVaultRouteRouteWithChildren
   AppCaptureRoute: typeof AppCaptureRoute
   AppConflictsRoute: typeof AppConflictsRoute
   AppSearchRoute: typeof AppSearchRoute
   AppSpokesRoute: typeof AppSpokesRoute
-  AppSyncRoute: typeof AppSyncRoute
-  AppVaultRoute: typeof AppVaultRoute
   AppIndexRoute: typeof AppIndexRoute
-  AppLibrariesIndexRoute: typeof AppLibrariesIndexRoute
 }
 
 const AppRouteRouteChildren: AppRouteRouteChildren = {
+  AppLibrariesRouteRoute: AppLibrariesRouteRouteWithChildren,
+  AppSyncRouteRoute: AppSyncRouteRouteWithChildren,
+  AppVaultRouteRoute: AppVaultRouteRouteWithChildren,
   AppCaptureRoute: AppCaptureRoute,
   AppConflictsRoute: AppConflictsRoute,
   AppSearchRoute: AppSearchRoute,
   AppSpokesRoute: AppSpokesRoute,
-  AppSyncRoute: AppSyncRoute,
-  AppVaultRoute: AppVaultRoute,
   AppIndexRoute: AppIndexRoute,
-  AppLibrariesIndexRoute: AppLibrariesIndexRoute,
 }
 
 const AppRouteRouteWithChildren = AppRouteRoute._addFileChildren(

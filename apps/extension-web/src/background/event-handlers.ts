@@ -1,5 +1,7 @@
 import { InstallationLoader, Storage } from "@ethaxon/amagi-app-core/app/ports";
+import type { AppCoreCapturedPage } from "@ethaxon/amagi-app-core/capture";
 import { loadInstallationForWeb } from "@ethaxon/amagi-app-core/installation";
+import { APP_CORE_CLIENT_SETTINGS_STORAGE_KEY } from "@ethaxon/amagi-app-core/settings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -9,6 +11,8 @@ import {
 	type ContextMenuHandlers,
 	createContextMenuHandlers,
 } from "../capture/context-menu";
+import { TAKE_CAPTURE } from "../capture/menu-click";
+import { CaptureRequestStore } from "../capture/request-store";
 import { ExtensionStorageLive } from "../storage/extension-storage";
 import { createSyncMessageHandler } from "../sync/message-handler";
 import type { SyncMessageResponse } from "../sync/messages";
@@ -64,13 +68,27 @@ export class SyncMessageHandler extends Context.Service<SyncMessageHandler>()(
 	static readonly layer = Layer.effect(this, this.make);
 }
 
+export class PendingCaptureRequests extends Context.Service<PendingCaptureRequests>()(
+	"amagi/extension/PendingCaptureRequests",
+	{
+		make: Effect.gen(function* () {
+			return new CaptureRequestStore((yield* Storage).session);
+		}),
+	},
+) {
+	static readonly layer = Layer.effect(this, this.make);
+}
+
 export class ContextMenuCapture extends Context.Service<ContextMenuCapture>()(
 	"amagi/extension/ContextMenuCapture",
 	{
 		make: Effect.gen(function* () {
-			const browser = yield* BackgroundExtensionApi;
-			const storage = yield* Storage;
-			return createContextMenuHandlers(browser, storage);
+			const { local } = yield* Storage;
+			return createContextMenuHandlers({
+				browser: yield* BackgroundExtensionApi,
+				readSettings: () => local.getJson(APP_CORE_CLIENT_SETTINGS_STORAGE_KEY),
+				requests: yield* PendingCaptureRequests,
+			});
 		}),
 	},
 ) {
@@ -82,13 +100,16 @@ export const BackgroundLive = Layer.mergeAll(
 	SyncMessageHandler.layer,
 	ContextMenuCapture.layer,
 ).pipe(
+	Layer.provideMerge(PendingCaptureRequests.layer),
 	Layer.provideMerge(BackgroundAuth.layer),
 	Layer.provideMerge(Layer.succeed(InstallationLoader, loadInstallationForWeb)),
 	Layer.provideMerge(ExtensionStorageLive),
 );
 
 export interface BackgroundEventHandlers extends AsyncDisposable {
-	handleMessage(message: unknown): Promise<SyncMessageResponse>;
+	handleMessage(
+		message: unknown,
+	): Promise<SyncMessageResponse | AppCoreCapturedPage | null>;
 	handleAlarm(alarm: { name: string }): Promise<void>;
 	contextMenu: ContextMenuHandlers;
 	restore(): Promise<void>;
@@ -105,16 +126,24 @@ export async function createBackgroundEventHandlers(
 		BackgroundLive.pipe(Layer.provideMerge(backgroundBrowserLayer(browser))),
 	);
 	try {
-		const { syncHandler, contextCapture } = await managedRuntime.runPromise(
-			Effect.gen(function* () {
-				return {
-					syncHandler: yield* SyncMessageHandler,
-					contextCapture: yield* ContextMenuCapture,
-				};
-			}),
-		);
+		const { syncHandler, contextCapture, requests } =
+			await managedRuntime.runPromise(
+				Effect.gen(function* () {
+					return {
+						syncHandler: yield* SyncMessageHandler,
+						contextCapture: yield* ContextMenuCapture,
+						requests: yield* PendingCaptureRequests,
+					};
+				}),
+			);
 		return {
-			handleMessage: (message) => syncHandler.handleMessage(message),
+			handleMessage: (message) =>
+				message &&
+				typeof message === "object" &&
+				"type" in message &&
+				message.type === TAKE_CAPTURE
+					? requests.take()
+					: syncHandler.handleMessage(message),
 			handleAlarm: (alarm) => syncHandler.scheduler.handleAlarm(alarm),
 			contextMenu: contextCapture,
 			restore: () => syncHandler.scheduler.restore(),

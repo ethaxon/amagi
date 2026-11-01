@@ -5,9 +5,9 @@ use amagi_db::DatabaseService;
 use amagi_securitydept::{
     BackendOidcModeAuthorizeQuery, BackendOidcModeMetadataRedemptionRequest,
     BackendOidcModeMetadataRedemptionResponse, BackendOidcModeRefreshPayload,
-    BackendOidcModeUserInfoRequest, FrontendOidcModeConfigProjection, OidcCodeCallbackSearchParams,
-    SecurityDeptHttpResponse, SecurityDeptOidcGateway, SecurityDeptOidcSourceEntry,
-    VerifiedBearerPrincipalFacts, VerifiedOidcUserInfo,
+    BackendOidcModeUserInfoRequest, BackendOidcModeUserInfoResponse,
+    FrontendOidcModeConfigProjection, OidcCodeCallbackSearchParams, SecurityDeptHttpResponse,
+    SecurityDeptOidcGateway, SecurityDeptOidcSourceEntry, VerifiedBearerPrincipalFacts,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -57,7 +57,9 @@ pub enum PrincipalResolutionResult {
 #[derive(Debug, Clone, Serialize)]
 pub struct AuthenticatedOidcUserInfoResponse {
     pub source: String,
-    pub user_info: VerifiedOidcUserInfo,
+    // SecurityDept reads the principal from the top level on metadata fallback.
+    #[serde(flatten)]
+    pub user_info: BackendOidcModeUserInfoResponse,
     pub principal_resolution: PrincipalResolutionResult,
 }
 
@@ -314,10 +316,19 @@ impl OidcAuthService {
     pub async fn resolve_principal_from_verified_oidc_claims(
         &self,
         source: &str,
-        user_info: &VerifiedOidcUserInfo,
+        user_info: &BackendOidcModeUserInfoResponse,
     ) -> AuthResult<PrincipalResolutionResult> {
+        let mut claims = user_info.claims.clone().unwrap_or_default();
+        // Account binding and the SDK must use the same verified subject.
+        claims.insert("sub".to_owned(), Value::String(user_info.subject.clone()));
+        claims
+            .entry("name".to_owned())
+            .or_insert_with(|| Value::String(user_info.display_name.clone()));
+        if let Some(issuer) = &user_info.issuer {
+            claims.insert("iss".to_owned(), Value::String(issuer.clone()));
+        }
         match self
-            .resolve_principal(source, user_info.claims_snapshot())
+            .resolve_principal(source, Value::Object(claims.into_iter().collect()))
             .await
         {
             Ok(binding) => Ok(PrincipalResolutionResult::Resolved {

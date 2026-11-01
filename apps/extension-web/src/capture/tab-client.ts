@@ -1,4 +1,4 @@
-import { Storage, TabCapture } from "@ethaxon/amagi-app-core/app/ports";
+import { TabCapture } from "@ethaxon/amagi-app-core/app/ports";
 import type {
 	AppCoreCapturedPage,
 	AppCoreTabCaptureClient,
@@ -7,13 +7,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ExtensionPageApi, type ExtensionTabInfo } from "../pages/browser-api";
 import { isWebUrl } from "./menu-click";
-import { consumePendingCapture } from "./pending-capture";
 
 export const ExtensionTabCaptureLive = Layer.effect(
 	TabCapture,
 	Effect.gen(function* () {
 		const browserApi = yield* ExtensionPageApi;
-		const storageService = yield* Storage;
+
 		return {
 			async getActiveTab() {
 				const tabs = await browserApi.tabs?.query({
@@ -26,7 +25,6 @@ export const ExtensionTabCaptureLive = Layer.effect(
 				const tabs = await browserApi.tabs?.query({ currentWindow: true });
 				return tabs?.flatMap(toCapturedPage) ?? [];
 			},
-			consumePendingContextCapture: () => consumePendingCapture(storageService),
 		} satisfies AppCoreTabCaptureClient;
 	}),
 );

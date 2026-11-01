@@ -249,7 +249,9 @@ Self-hosted client, CORS, and Vault WebAuthn settings:
 
 ## 6. Vault access control
 
-Tree, node, metadata, batch create, library revision feed, vault search, and vault URL lookup operations require base authentication and an active unlock session for the library. Sessions are scoped to the user and library. The normal library list, default search and URL lookup, sync, and HTML import and export exclude vault content. The extension must keep vault content out of regular persistent local state.
+Tree, node, metadata, batch create, library revision feed, vault search, and vault URL lookup operations require base authentication and an active unlock session for the library. Sessions are scoped to the user, library and `X-Amagi-Vault-Context`. Clients hold this random UUID in page memory only and keep it out of URLs, view snapshots and audit events. Reloading the page or signing in again requires another unlock. Token renewal preserves the context. The normal library list, default search and URL lookup, sync, and HTML import and export exclude vault content. The extension must keep vault content out of regular persistent local state.
+
+An OIDC subject identifies a draft owner who may sign in on multiple pages or devices. SecurityDept token-set snapshots have no required login session ID that survives token renewal. The client login generation only isolates local state. The server independently checks the vault unlock context.
 
 `vault.unlock_ttl_seconds` defaults to 900 seconds and accepts 60–3600 seconds. First-time access and access after expiration or revocation require unlocking again via passkey, TOTP, or a single-use recovery code. Locking revokes every active unlock session for the current user and library.
 

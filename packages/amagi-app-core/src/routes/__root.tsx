@@ -1,7 +1,9 @@
+import type { QueryClient } from "@tanstack/solid-query";
 import { createRootRouteWithContext, Outlet } from "@tanstack/solid-router";
 import { Loading, lazy } from "solid-js";
 import { Toaster } from "solid-sonner";
 import { type AppServices, useAppServices } from "../app";
+import { CaptureDialog } from "../capture/dialog";
 import { AppLayout } from "../components/layout/app-layout";
 
 const RouterDevtools =
@@ -13,6 +15,7 @@ const RouterDevtools =
 
 function RootLayout() {
 	const { currentSettings: settings, hostConfig } = useAppServices();
+
 	const showDevtools = RouterDevtools !== null && !hostConfig.openInFullPage;
 
 	return (
@@ -20,6 +23,7 @@ function RootLayout() {
 			<AppLayout>
 				<Outlet />
 			</AppLayout>
+			<CaptureDialog />
 			<Toaster
 				closeButton
 				mobileOffset={{ bottom: "4.5rem" }}
@@ -36,6 +40,7 @@ function RootLayout() {
 }
 
 export interface AppRouterContext {
+	queryClient: QueryClient;
 	services: AppServices;
 }
 

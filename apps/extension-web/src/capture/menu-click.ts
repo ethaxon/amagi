@@ -1,4 +1,6 @@
 import type { AppCoreCapturedPage } from "@ethaxon/amagi-app-core/capture";
+export const TAKE_CAPTURE = "amagi.capture.take";
+
 // The worker imports this module before polyfills so a click can open Firefox's popup synchronously.
 export function beginMenuCapture({
 	info,

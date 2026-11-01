@@ -18,7 +18,7 @@ export interface ExtensionStorageAreaApi {
 export interface ExtensionStorageApiTrait {
 	storage: {
 		local: ExtensionStorageAreaApi;
-		/** Absent on browsers without `storage.session`, falling back to a prefixed local area. */
+		/** Only a native session area can be shared across extension surfaces. */
 		session?: ExtensionStorageAreaApi;
 	};
 }

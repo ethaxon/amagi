@@ -1,3 +1,4 @@
+import { type } from "arktype";
 import { isEqual } from "es-toolkit/predicate";
 import { createMemo, createSignal, Show } from "solid-js";
 import type {
@@ -16,6 +17,8 @@ import { Field } from "../../../components/ui/field";
 import { Notice, NoticeTone } from "../../../components/ui/notice";
 import { SegmentedControl } from "../../../components/ui/segmented-control";
 import { useI18n } from "../../../i18n";
+import { syncDirectionSchema } from "../../../sync/preset";
+import { draftSchema, useDraft } from "../../../view-session";
 import {
 	directionOptions,
 	intervalError,
@@ -24,6 +27,15 @@ import {
 	parseInterval,
 } from "./sync-labels";
 
+const settingsSchema = draftSchema({
+	id: "string",
+	name: "string",
+	enabled: "boolean",
+	mode: type.enumerated(...Object.values(SyncProfileMode)),
+	interval: "string",
+	defaultDirection: syncDirectionSchema,
+	conflictPolicy: type.enumerated(...Object.values(SyncConflictPolicy)),
+});
 const LAST_MANUAL_PROFILE = "sync.onlyEnabledManualProfileEnable";
 
 export const LAST_MANUAL_PROFILE_MODE = "sync.amagiKeepsAtLeastOne";
@@ -75,7 +87,15 @@ export function ProfileSettings(props: {
 		}),
 		{ equals: isEqual },
 	);
-	const [draft, setDraft] = createSignal(() => saved());
+	const {
+		values: draft,
+		change,
+		reset,
+	} = useDraft(() => ({
+		key: ["settings", saved().id],
+		schema: settingsSchema,
+		base: saved(),
+	}));
 	const dirty = createMemo(() => !isEqual(draft(), saved()));
 	const scheduled = () => draft().mode === SyncProfileMode.Scheduled;
 	const intervalInvalid = createMemo(
@@ -114,7 +134,7 @@ export function ProfileSettings(props: {
 						class="toggle toggle-sm"
 						onChange={(event) => {
 							const enabled = event.currentTarget.checked;
-							setDraft((current) => ({ ...current, enabled }));
+							change({ enabled });
 						}}
 						type="checkbox"
 					/>
@@ -127,7 +147,7 @@ export function ProfileSettings(props: {
 							id="sync-profile-name"
 							onInput={(event) => {
 								const name = event.currentTarget.value;
-								setDraft((current) => ({ ...current, name }));
+								change({ name });
 							}}
 							type="text"
 							value={draft().name}
@@ -143,7 +163,7 @@ export function ProfileSettings(props: {
 							onChange={(event) => {
 								const conflictPolicy = event.currentTarget
 									.value as SyncProfileDetailView["conflictPolicy"];
-								setDraft((current) => ({ ...current, conflictPolicy }));
+								change({ conflictPolicy });
 							}}
 							value={draft().conflictPolicy}
 						>
@@ -159,7 +179,7 @@ export function ProfileSettings(props: {
 							describedBy="sync-profile-mode-hint"
 							legend={t("sync.mode")}
 							name="sync-profile-mode"
-							onChange={(mode) => setDraft((current) => ({ ...current, mode }))}
+							onChange={(mode) => change({ mode })}
 							options={modeOptions()}
 							showLegend
 							value={draft().mode}
@@ -175,9 +195,7 @@ export function ProfileSettings(props: {
 					<SegmentedControl
 						legend={t("sync.defaultDirection")}
 						name="sync-profile-direction"
-						onChange={(defaultDirection) =>
-							setDraft((current) => ({ ...current, defaultDirection }))
-						}
+						onChange={(defaultDirection) => change({ defaultDirection })}
 						options={directionOptions.map((option) => ({
 							...option,
 							label: t(option.label),
@@ -203,7 +221,7 @@ export function ProfileSettings(props: {
 							min={ScheduleIntervalMinutes.Min}
 							onInput={(event) => {
 								const interval = event.currentTarget.value;
-								setDraft((current) => ({ ...current, interval }));
+								change({ interval });
 							}}
 							type="number"
 							value={draft().interval}
@@ -221,7 +239,7 @@ export function ProfileSettings(props: {
 						</button>
 						<button
 							class="btn btn-ghost btn-sm"
-							onClick={() => setDraft(saved())}
+							onClick={() => reset()}
 							type="button"
 						>
 							{t("common.discard")}

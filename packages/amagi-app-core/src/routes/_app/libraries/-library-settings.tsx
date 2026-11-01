@@ -1,10 +1,15 @@
 import { createMemo, createSignal, flush, Show } from "solid-js";
-import type { AppCoreLibraryView } from "../../../api-client";
+import type { Library } from "../../../api-client";
 import { AppCoreLastOneErrorCode, apiErrorCode } from "../../../api-client";
-import { ConfirmDialog, Dialog } from "../../../components/ui/dialog";
+import {
+	ConfirmDialog,
+	Dialog,
+	DialogClosedBy,
+} from "../../../components/ui/dialog";
 import { Field } from "../../../components/ui/field";
 import { Notice, NoticeTone } from "../../../components/ui/notice";
 import { useI18n } from "../../../i18n";
+import { draftSchema, useDraft } from "../../../view-session";
 
 const NAME_LIMIT = 120;
 
@@ -12,7 +17,7 @@ const LAST_LIBRARY = "libraries.onlyLibraryCreateAnotherOne";
 
 /** Renames or deletes the library on screen; also serves unlocked vaults. */
 export function LibrarySettings(props: {
-	library: Pick<AppCoreLibraryView, "id" | "name" | "kind">;
+	library: Pick<Library, "id" | "name" | "kind">;
 	/** The server keeps at least one normal library per account. */
 	lastNormal: boolean;
 	open: boolean;
@@ -28,7 +33,18 @@ export function LibrarySettings(props: {
 	} | null>(null);
 	const [busy, setBusy] = createSignal(false);
 	const [error, setError] = createSignal<string | null>(null);
+	const rename = useDraft(() => ({
+		key: ["rename", props.library.id],
+		schema: draftSchema({ name: "string" }),
+		base: { name: props.library.name },
+	}));
+	const close = () => {
+		rename.reset();
+		props.onClose();
+	};
 	const isVault = createMemo(() => props.library.kind === "vault");
+	const closedBy = () =>
+		isVault() ? DialogClosedBy.CloseRequest : DialogClosedBy.Any;
 
 	const remove = async (libraryId: string) => {
 		setBusy(true);
@@ -54,13 +70,16 @@ export function LibrarySettings(props: {
 	return (
 		<>
 			<Dialog
-				onClose={() => props.onClose()}
+				closedBy={closedBy()}
+				onClose={close}
 				open={props.open}
 				title={
 					isVault() ? t("common.vaultSettings") : t("libraries.librarySettings")
 				}
 			>
 				<RenameForm
+					draft={rename.values().name}
+					onChange={(name) => rename.change({ name })}
 					label={isVault() ? t("common.vaultName") : t("libraries.libraryName")}
 					name={props.library.name}
 					onRename={(name) => props.onRename(props.library.id, name)}
@@ -80,7 +99,7 @@ export function LibrarySettings(props: {
 						onClick={() => {
 							setError(null);
 							setDeleting({ id: props.library.id, name: props.library.name });
-							props.onClose();
+							close();
 						}}
 						type="button"
 					>
@@ -92,6 +111,7 @@ export function LibrarySettings(props: {
 			</Dialog>
 			<ConfirmDialog
 				busy={busy()}
+				closedBy={closedBy()}
 				confirmLabel={
 					isVault() ? t("libraries.deleteVault") : t("libraries.deleteLibrary")
 				}
@@ -135,15 +155,17 @@ export function LibrarySettings(props: {
 }
 
 function RenameForm(props: {
+	draft: string;
+	onChange: (name: string) => void;
 	label: string;
 	name: string;
 	onRename: (name: string) => Promise<void>;
 }) {
 	const { t } = useI18n();
-	const [draft, setDraft] = createSignal(() => props.name);
+
 	const [busy, setBusy] = createSignal(false);
 	const [error, setError] = createSignal<string | null>(null);
-	const next = createMemo(() => draft().trim());
+	const next = createMemo(() => props.draft.trim());
 
 	return (
 		<form
@@ -175,9 +197,9 @@ function RenameForm(props: {
 					class="input w-full"
 					id="library-rename"
 					maxlength={NAME_LIMIT}
-					onInput={(event) => setDraft(event.currentTarget.value)}
+					onInput={(event) => props.onChange(event.currentTarget.value)}
 					type="text"
-					value={draft()}
+					value={props.draft}
 				/>
 			</Field>
 			<button

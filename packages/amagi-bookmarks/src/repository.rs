@@ -1,3 +1,4 @@
+use crate::service::LibraryAccess;
 mod enrichment;
 mod library_lifecycle;
 mod node_maintenance;
@@ -44,11 +45,12 @@ impl BookmarkRepository {
     pub async fn list_vault_libraries(
         txn: &DatabaseTransaction,
         owner_user_id: Uuid,
+        context: Uuid,
     ) -> BookmarkResult<Vec<VaultLibrarySummaryView>> {
         let libraries =
             Self::list_libraries_by_kind(txn, owner_user_id, LibraryKind::Vault).await?;
         let mut sessions = HashMap::new();
-        for session in vault_unlock_sessions::active_for_user(owner_user_id)
+        for session in vault_unlock_sessions::active_for_context(owner_user_id, context)
             .order_by_desc(vault_unlock_sessions::Column::ExpiresAt)
             .order_by_desc(vault_unlock_sessions::Column::Id)
             .all(txn)
@@ -111,7 +113,7 @@ impl BookmarkRepository {
             let clock = heads
                 .remove(&library.id)
                 .ok_or(BookmarkError::LibraryNotFound)?;
-            views.push(library_view(library, clock));
+            views.push(library_view(library, kind, clock));
         }
 
         Ok(views)
@@ -220,17 +222,18 @@ impl BookmarkRepository {
         }
 
         Ok(LibraryTreeView {
-            library: library_view(library, revision.logical_clock),
+            library: library_view(library, kind, revision.logical_clock),
             nodes: vec![node_view(root, BookmarkMetaView::default())],
         })
     }
 
     pub async fn tree(
         txn: &DatabaseTransaction,
+        access: LibraryAccess,
         owner_user_id: Uuid,
         library_id: Uuid,
     ) -> BookmarkResult<LibraryTreeView> {
-        let library = Self::accessible_library(txn, owner_user_id, library_id).await?;
+        let library = Self::accessible_library(txn, access, owner_user_id, library_id).await?;
         let head = Self::library_head(txn, library_id).await?;
         let nodes = bookmark_nodes::Entity::find()
             .filter(bookmark_nodes::Column::LibraryId.eq(library_id))
@@ -247,44 +250,53 @@ impl BookmarkRepository {
             .collect();
 
         Ok(LibraryTreeView {
-            library: library_view(library, head.current_revision_clock),
+            library: library_view(library, access.kind(), head.current_revision_clock),
             nodes,
         })
     }
 
     pub async fn node(
         txn: &DatabaseTransaction,
+        access: LibraryAccess,
         owner_user_id: Uuid,
         node_id: Uuid,
     ) -> BookmarkResult<BookmarkNodeDetailView> {
-        let node = Self::owned_live_node(txn, owner_user_id, node_id).await?;
+        let node = Self::owned_live_node(txn, access, owner_user_id, node_id).await?;
         let library = Self::owned_library(txn, owner_user_id, node.library_id).await?;
         let head = Self::library_head(txn, node.library_id).await?;
 
         Ok(BookmarkNodeDetailView {
-            library: library_view(library, head.current_revision_clock),
+            library: library_view(library, access.kind(), head.current_revision_clock),
             node: load_node_view(txn, node).await?,
         })
     }
 
     pub async fn create_node(
         txn: &DatabaseTransaction,
+        access: LibraryAccess,
         owner_user_id: Uuid,
         library_id: Uuid,
         request: &CreateNodeRequest,
     ) -> BookmarkResult<BookmarkNodeView> {
-        Self::create_node_with_meta(txn, owner_user_id, library_id, request, None).await
+        Self::create_node_with_meta(txn, access, owner_user_id, library_id, request, None).await
     }
 
     pub async fn create_node_with_meta(
         txn: &DatabaseTransaction,
+        access: LibraryAccess,
         owner_user_id: Uuid,
         library_id: Uuid,
         request: &CreateNodeRequest,
         meta: Option<&UpdateNodeMetaRequest>,
     ) -> BookmarkResult<BookmarkNodeView> {
-        Self::lock_accessible_library(txn, owner_user_id, library_id, LockType::NoKeyUpdate)
-            .await?;
+        Self::lock_accessible_library(
+            txn,
+            access,
+            owner_user_id,
+            library_id,
+            LockType::NoKeyUpdate,
+        )
+        .await?;
         let parent_id = request.parent_id.ok_or(BookmarkError::InvalidParent)?;
         Self::folder_parent(txn, library_id, parent_id).await?;
         Self::insert_node(txn, owner_user_id, library_id, request, parent_id, meta).await
@@ -363,12 +375,19 @@ impl BookmarkRepository {
 
     pub async fn batch_create_nodes(
         txn: &DatabaseTransaction,
+        access: LibraryAccess,
         owner_user_id: Uuid,
         library_id: Uuid,
         request: &BatchCreateNodesRequest,
     ) -> BookmarkResult<BatchCreateNodesResponse> {
-        Self::lock_accessible_library(txn, owner_user_id, library_id, LockType::NoKeyUpdate)
-            .await?;
+        Self::lock_accessible_library(
+            txn,
+            access,
+            owner_user_id,
+            library_id,
+            LockType::NoKeyUpdate,
+        )
+        .await?;
         if !(1..=200).contains(&request.items.len()) {
             return Err(BookmarkError::InvalidRequest);
         }
@@ -551,21 +570,23 @@ impl BookmarkRepository {
 
     pub async fn update_node(
         txn: &DatabaseTransaction,
+        access: LibraryAccess,
         owner_user_id: Uuid,
         node_id: Uuid,
         request: &UpdateNodeRequest,
     ) -> BookmarkResult<BookmarkNodeView> {
-        let node = Self::update_node_model(txn, owner_user_id, node_id, request).await?;
+        let node = Self::update_node_model(txn, access, owner_user_id, node_id, request).await?;
         load_node_view(txn, node).await
     }
 
     async fn update_node_model(
         txn: &DatabaseTransaction,
+        access: LibraryAccess,
         owner_user_id: Uuid,
         node_id: Uuid,
         request: &UpdateNodeRequest,
     ) -> BookmarkResult<bookmark_nodes::Model> {
-        let node = Self::lock_live_node(txn, owner_user_id, node_id).await?;
+        let node = Self::lock_live_node(txn, access, owner_user_id, node_id).await?;
         Self::ensure_not_root(&node)?;
         let node_type = NodeType::from_db(&node.node_type)?;
         let next_title = request
@@ -623,11 +644,12 @@ impl BookmarkRepository {
 
     pub async fn update_node_meta(
         txn: &DatabaseTransaction,
+        access: LibraryAccess,
         owner_user_id: Uuid,
         node_id: Uuid,
         request: &UpdateNodeMetaRequest,
     ) -> BookmarkResult<BookmarkNodeView> {
-        let node = Self::lock_live_node(txn, owner_user_id, node_id).await?;
+        let node = Self::lock_live_node(txn, access, owner_user_id, node_id).await?;
         Self::ensure_not_root(&node)?;
         if node.node_type == NodeType::Separator.as_str() {
             return Err(BookmarkError::InvalidNodeType);
@@ -686,11 +708,12 @@ impl BookmarkRepository {
 
     pub async fn move_node(
         txn: &DatabaseTransaction,
+        access: LibraryAccess,
         owner_user_id: Uuid,
         node_id: Uuid,
         request: &MoveNodeRequest,
     ) -> BookmarkResult<BookmarkNodeView> {
-        let node = Self::lock_live_node(txn, owner_user_id, node_id).await?;
+        let node = Self::lock_live_node(txn, access, owner_user_id, node_id).await?;
         Self::ensure_not_root(&node)?;
         let parent = Self::folder_parent(txn, node.library_id, request.parent_id).await?;
         if parent.id == node_id || Self::is_descendant(txn, node_id, parent.id).await? {
@@ -742,21 +765,23 @@ impl BookmarkRepository {
 
     pub async fn delete_node(
         txn: &DatabaseTransaction,
+        access: LibraryAccess,
         owner_user_id: Uuid,
         node_id: Uuid,
         request: &DeleteNodeRequest,
     ) -> BookmarkResult<BookmarkNodeView> {
-        let node = Self::delete_node_model(txn, owner_user_id, node_id, request).await?;
+        let node = Self::delete_node_model(txn, access, owner_user_id, node_id, request).await?;
         load_node_view(txn, node).await
     }
 
     async fn delete_node_model(
         txn: &DatabaseTransaction,
+        access: LibraryAccess,
         owner_user_id: Uuid,
         node_id: Uuid,
         request: &DeleteNodeRequest,
     ) -> BookmarkResult<bookmark_nodes::Model> {
-        let node = Self::lock_owned_node(txn, owner_user_id, node_id).await?;
+        let node = Self::lock_owned_node(txn, access, owner_user_id, node_id).await?;
         Self::ensure_not_root(&node)?;
         if node.is_deleted {
             return Ok(node);
@@ -803,11 +828,12 @@ impl BookmarkRepository {
 
     pub async fn restore_node(
         txn: &DatabaseTransaction,
+        access: LibraryAccess,
         owner_user_id: Uuid,
         node_id: Uuid,
         recursive: bool,
     ) -> BookmarkResult<BookmarkNodeView> {
-        let node = Self::lock_owned_node(txn, owner_user_id, node_id).await?;
+        let node = Self::lock_owned_node(txn, access, owner_user_id, node_id).await?;
         let parent_id = node.parent_id.ok_or(BookmarkError::RootNodeImmutable)?;
         Self::folder_parent(txn, node.library_id, parent_id).await?;
 
@@ -856,12 +882,13 @@ impl BookmarkRepository {
 
     pub async fn revisions(
         txn: &DatabaseTransaction,
+        access: LibraryAccess,
         owner_user_id: Uuid,
         library_id: Uuid,
         after_clock: i64,
         limit: u64,
     ) -> BookmarkResult<RevisionFeedView> {
-        Self::accessible_library(txn, owner_user_id, library_id).await?;
+        Self::accessible_library(txn, access, owner_user_id, library_id).await?;
         let limit = limit.clamp(1, 500);
         let revisions = node_revisions::Entity::find()
             .filter(node_revisions::Column::LibraryId.eq(library_id))
@@ -901,7 +928,7 @@ impl BookmarkRepository {
         if ops.is_empty() {
             return Ok(());
         }
-        Self::accessible_library(txn, owner_user_id, library_id).await?;
+        Self::accessible_library(txn, LibraryAccess::Normal, owner_user_id, library_id).await?;
 
         let created_ids: HashSet<Uuid> = ops
             .iter()
@@ -1241,11 +1268,12 @@ impl BookmarkRepository {
 
     async fn accessible_library(
         txn: &DatabaseTransaction,
+        access: LibraryAccess,
         owner_user_id: Uuid,
         library_id: Uuid,
     ) -> BookmarkResult<libraries::Model> {
         let library = Self::owned_library(txn, owner_user_id, library_id).await?;
-        Self::ensure_library_access(txn, owner_user_id, &library).await?;
+        Self::ensure_library_access(txn, access, owner_user_id, &library).await?;
         Ok(library)
     }
 
@@ -1268,24 +1296,29 @@ impl BookmarkRepository {
 
     async fn lock_accessible_library(
         txn: &DatabaseTransaction,
+        access: LibraryAccess,
         owner_user_id: Uuid,
         library_id: Uuid,
         lock: LockType,
     ) -> BookmarkResult<libraries::Model> {
         // Serialize topology and metadata changes before taking node or Vault session locks.
         let library = Self::lock_owned_library(txn, owner_user_id, library_id, lock).await?;
-        Self::ensure_library_access(txn, owner_user_id, &library).await?;
+        Self::ensure_library_access(txn, access, owner_user_id, &library).await?;
         Ok(library)
     }
 
     async fn ensure_library_access(
         txn: &DatabaseTransaction,
+        access: LibraryAccess,
         owner_user_id: Uuid,
         library: &libraries::Model,
     ) -> BookmarkResult<()> {
-        if library.kind == LibraryKind::Vault.as_str() {
+        if library.kind != access.kind().as_str() {
+            return Err(BookmarkError::LibraryNotFound);
+        }
+        if let LibraryAccess::Vault(context) = access {
             // A concurrent lock waits for operations already authorized by this session.
-            vault_unlock_sessions::active_for_user(owner_user_id)
+            vault_unlock_sessions::active_for_context(owner_user_id, context)
                 .filter(vault_unlock_sessions::Column::LibraryId.eq(library.id))
                 .order_by_desc(vault_unlock_sessions::Column::ExpiresAt)
                 .order_by_desc(vault_unlock_sessions::Column::Id)
@@ -1302,6 +1335,7 @@ impl BookmarkRepository {
 
     async fn owned_node(
         txn: &DatabaseTransaction,
+        access: LibraryAccess,
         owner_user_id: Uuid,
         node_id: Uuid,
     ) -> BookmarkResult<bookmark_nodes::Model> {
@@ -1312,12 +1346,13 @@ impl BookmarkRepository {
                 action: "load bookmark node",
             })?
             .ok_or(BookmarkError::NodeNotFound)?;
-        Self::accessible_library(txn, owner_user_id, node.library_id).await?;
+        Self::accessible_library(txn, access, owner_user_id, node.library_id).await?;
         Ok(node)
     }
 
     async fn lock_owned_node(
         txn: &DatabaseTransaction,
+        access: LibraryAccess,
         owner_user_id: Uuid,
         node_id: Uuid,
     ) -> BookmarkResult<bookmark_nodes::Model> {
@@ -1331,12 +1366,18 @@ impl BookmarkRepository {
                 action: "locate bookmark node",
             })?
             .ok_or(BookmarkError::NodeNotFound)?;
-        Self::lock_accessible_library(txn, owner_user_id, library_id, LockType::NoKeyUpdate)
-            .await
-            .map_err(|error| match error {
-                BookmarkError::LibraryNotFound => BookmarkError::NodeNotFound,
-                error => error,
-            })?;
+        Self::lock_accessible_library(
+            txn,
+            access,
+            owner_user_id,
+            library_id,
+            LockType::NoKeyUpdate,
+        )
+        .await
+        .map_err(|error| match error {
+            BookmarkError::LibraryNotFound => BookmarkError::NodeNotFound,
+            error => error,
+        })?;
         bookmark_nodes::Entity::find_by_id(node_id)
             .filter(bookmark_nodes::Column::LibraryId.eq(library_id))
             .one(txn)
@@ -1349,10 +1390,11 @@ impl BookmarkRepository {
 
     async fn lock_live_node(
         txn: &DatabaseTransaction,
+        access: LibraryAccess,
         owner_user_id: Uuid,
         node_id: Uuid,
     ) -> BookmarkResult<bookmark_nodes::Model> {
-        let node = Self::lock_owned_node(txn, owner_user_id, node_id).await?;
+        let node = Self::lock_owned_node(txn, access, owner_user_id, node_id).await?;
         if node.is_deleted {
             return Err(BookmarkError::NodeNotFound);
         }
@@ -1361,10 +1403,11 @@ impl BookmarkRepository {
 
     async fn owned_live_node(
         txn: &DatabaseTransaction,
+        access: LibraryAccess,
         owner_user_id: Uuid,
         node_id: Uuid,
     ) -> BookmarkResult<bookmark_nodes::Model> {
-        let node = Self::owned_node(txn, owner_user_id, node_id).await?;
+        let node = Self::owned_node(txn, access, owner_user_id, node_id).await?;
         if node.is_deleted {
             return Err(BookmarkError::NodeNotFound);
         }
@@ -1920,10 +1963,14 @@ async fn flush_locked_deletes(
     Ok(())
 }
 
-fn library_view(library: libraries::Model, current_revision_clock: i64) -> LibraryView {
+fn library_view(
+    library: libraries::Model,
+    kind: LibraryKind,
+    current_revision_clock: i64,
+) -> LibraryView {
     LibraryView {
         id: library.id.to_string(),
-        kind: library.kind,
+        kind,
         name: library.name,
         current_revision_clock,
         created_at: library.created_at.to_rfc3339(),

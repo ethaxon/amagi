@@ -28,6 +28,7 @@ const rustBook = {
 			readingState: null,
 		},
 	}),
+	libraryKind: "normal" as const,
 	libraryName: "Daily library",
 	path: ["Daily library", "Rust"],
 };
@@ -35,7 +36,7 @@ const rustBook = {
 const unlockedVault: AppCoreVaultLibrarySummaryView = {
 	...testLibrary,
 	id: "vault-1",
-	kind: "vault",
+	kind: "vault" as const,
 	name: "Private",
 	unlocked: true,
 	unlockSessionId: "session-1",
@@ -165,7 +166,7 @@ describe("CommandPalette", () => {
 		await waitFor(() => expect(app.active()).toBe("Daily library"));
 		app.press("Enter");
 		await waitFor(() =>
-			expect(app.history.location.href).toBe("/libraries?libraryId=library"),
+			expect(app.history.location.href).toBe("/libraries/library"),
 		);
 	});
 
@@ -226,7 +227,7 @@ describe("CommandPalette", () => {
 		app.press("Enter");
 		await waitFor(() =>
 			expect(app.history.location.href).toBe(
-				"/libraries?libraryId=library&folderId=rust&nodeId=book",
+				"/libraries/library/rust?nodeId=book",
 			),
 		);
 		expect(palette()).toBeNull();
@@ -264,7 +265,7 @@ describe("CommandPalette", () => {
 			libraryId,
 			locked: true,
 		}));
-		let vaults = [unlockedVault];
+		let vaults: AppCoreVaultLibrarySummaryView[] = [unlockedVault];
 		const app = await openPalette({
 			listVaultLibraries: async () => vaults,
 			lockVaultLibrary:
@@ -273,7 +274,15 @@ describe("CommandPalette", () => {
 		const option = await screen.findByRole("option", {
 			name: "Lock unlocked vaults",
 		});
-		vaults = [{ ...unlockedVault, unlocked: false, expiresAt: null }];
+		vaults = [
+			{
+				...unlockedVault,
+				unlocked: false,
+				expiresAt: null,
+				unlockSessionId: null,
+				authMethod: null,
+			},
+		];
 		fireEvent.click(option);
 		await waitFor(() =>
 			expect(lockVaultLibrary.mock.calls).toEqual([["vault-1"]]),
@@ -288,8 +297,7 @@ describe("CommandPalette", () => {
 	});
 
 	it("stays out of the way of another dialog", async () => {
-		await renderApp({ path: "/libraries" });
-		fireEvent.click(await screen.findByRole("button", { name: "New library" }));
+		await renderApp({ path: "/libraries/library?dialog=settings" });
 		await screen.findByRole("textbox", { name: "Library name" });
 		const event = new KeyboardEvent("keydown", {
 			bubbles: true,

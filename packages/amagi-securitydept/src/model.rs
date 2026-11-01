@@ -66,15 +66,6 @@ pub struct SecurityDeptHttpResponse {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct VerifiedOidcUserInfo {
-    pub subject: String,
-    pub display_name: String,
-    pub picture: Option<String>,
-    pub issuer: Option<String>,
-    pub claims: Option<serde_json::Map<String, Value>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct VerifiedBearerPrincipalFacts {
     pub source_key: String,
     pub subject: Option<String>,
@@ -83,26 +74,6 @@ pub struct VerifiedBearerPrincipalFacts {
     pub scopes: Vec<String>,
     pub authorized_party: Option<String>,
     pub claims: serde_json::Map<String, Value>,
-}
-
-impl VerifiedOidcUserInfo {
-    pub fn claims_snapshot(&self) -> Value {
-        let mut claims = self.claims.clone().unwrap_or_default();
-
-        claims
-            .entry("sub".to_owned())
-            .or_insert_with(|| Value::String(self.subject.clone()));
-        claims
-            .entry("name".to_owned())
-            .or_insert_with(|| Value::String(self.display_name.clone()));
-        if let Some(issuer) = &self.issuer {
-            claims
-                .entry("iss".to_owned())
-                .or_insert_with(|| Value::String(issuer.clone()));
-        }
-
-        Value::Object(claims)
-    }
 }
 
 impl From<ResourceTokenPrincipal> for VerifiedBearerPrincipalFacts {

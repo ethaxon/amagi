@@ -1,6 +1,5 @@
-import type { JSX } from "@solidjs/web";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/solid-query";
-import { type Accessor, createMemo, For, Match, Show, Switch } from "solid-js";
+import { useMutation } from "@tanstack/solid-query";
+import { createMemo, For, Match, Show, Switch } from "solid-js";
 import { toast } from "solid-sonner";
 import type {
 	AppCoreBatchNodesAction,
@@ -8,117 +7,43 @@ import type {
 	AppCoreBookmarkNodeView,
 	AppCoreCreateNodeInput,
 	AppCoreEnrichNodeInput,
-	AppCoreLibraryTreeView,
 	AppCoreMoveNodeInput,
 } from "../../../api-client";
 import {
 	AppCoreBatchActionType,
-	apiAuditEventsQueryKey,
-	apiLibraryTreeQueryKey,
-	apiSearchQueryKey,
 	isVaultUnlockRequired,
 } from "../../../api-client";
 import { useAppServices } from "../../../app";
 import { Notice, NoticeTone } from "../../../components/ui/notice";
 import { type Translate, useI18n } from "../../../i18n";
+import type { LibraryBrowseLocation } from "./-browse-location";
 import { LibrariesWorkspace } from "./-libraries-workspace";
+import {
+	useLibraryTree,
+	useRefreshLibrary,
+	type VaultTreeAccess,
+} from "./-library-queries";
 import type { NodeSaveInput } from "./-node-inspector";
-import { BookmarkTree, displayTitle } from "./-tree-model";
+import { displayTitle } from "./-tree-model";
 
-/** Where in a library someone is; pages keep it in their URL. */
-export interface LibraryPlace {
-	folderId?: string | undefined;
-	nodeId?: string | undefined;
-	deleted?: boolean | undefined;
-	starred?: boolean | undefined;
-}
-
-export interface LibraryPaneState {
-	tree: Accessor<BookmarkTree | null>;
-	folderId: Accessor<string | null>;
-	refresh: () => Promise<void>;
-}
-
-/**
- * Mounted only with a library to show: a disabled query never resolves, and its
- * pending read would hold every update committed alongside it.
- */
+/** A folder of a library, with what can be done to its bookmarks. */
 export function LibraryPane(props: {
 	libraryId: string;
-	place: LibraryPlace;
+	place: LibraryBrowseLocation;
 	onPlaceChange: (
-		update: (current: LibraryPlace) => LibraryPlace,
+		update: (current: LibraryBrowseLocation) => LibraryBrowseLocation,
 		options?: { replace?: boolean },
 	) => void;
-	/**
-	 * Keeps nothing of the library once it is off screen, and reports when the
-	 * server asks for another unlock.
-	 */
-	vault?: { onUnlockRequired: (libraryId: string) => void };
-	children?: (pane: LibraryPaneState) => JSX.Element;
+	/** Set when the library is a vault. */
+	vault?: VaultTreeAccess;
 }) {
 	const { t } = useI18n();
-	const queryClient = useQueryClient();
-	const {
-		apiClient: client,
-		apiBaseUrl,
-		selectedAuthSource,
-	} = useAppServices();
-
-	const connectionOptions = createMemo(() => ({
-		apiBaseUrl: apiBaseUrl(),
-		selectedAuthSource: selectedAuthSource(),
+	const { apiClient: client } = useAppServices();
+	const { query: treeQuery, tree } = useLibraryTree(() => ({
+		libraryId: props.libraryId,
+		vault: props.vault,
 	}));
-	const treeQuery = useQuery(() => {
-		const activeClient = client();
-		const { libraryId, vault } = props;
-		return {
-			queryKey: apiLibraryTreeQueryKey(connectionOptions(), libraryId),
-			queryFn: async () => {
-				if (!activeClient) {
-					throw new Error("API client is unavailable");
-				}
-				try {
-					return await activeClient.getLibraryTree(libraryId);
-				} catch (error) {
-					if (isVaultUnlockRequired(error)) {
-						vault?.onUnlockRequired(libraryId);
-					}
-					throw error;
-				}
-			},
-			enabled: activeClient !== null,
-			...(vault
-				? {
-						gcTime: 0,
-						retry: (failures: number, error: Error) =>
-							failures < 3 && !isVaultUnlockRequired(error),
-					}
-				: {}),
-		};
-	});
-
-	const inVault = createMemo(
-		() =>
-			props.vault !== undefined ||
-			(treeQuery.isSuccess && treeQuery.data?.library.kind !== "normal"),
-	);
-	// Plain copies: the query store's proxies must not leak into event handlers.
-	const tree = createMemo(() =>
-		treeQuery.isSuccess && treeQuery.data
-			? new BookmarkTree(
-					treeQuery.data.nodes.map((node) => ({
-						...node,
-						meta: node.meta && {
-							...node.meta,
-							tags: [...node.meta.tags],
-							// A cached icon would outlive the vault's lock.
-							...(inVault() ? { faviconAssetId: null } : {}),
-						},
-					})),
-				)
-			: null,
-	);
+	const inVault = () => props.vault !== undefined;
 	const selectedNodeId = createMemo(
 		() => tree()?.get(props.place.nodeId)?.id ?? null,
 	);
@@ -127,49 +52,12 @@ export function LibraryPane(props: {
 		const requested = current?.get(props.place.folderId);
 		return requested?.nodeType === "folder" && !requested.isDeleted
 			? requested.id
-			: (current?.root?.id ?? null);
+			: props.place.folderId === undefined
+				? (current?.root?.id ?? null)
+				: null;
 	});
 
-	async function refreshTree(changedNode?: AppCoreBookmarkNodeView) {
-		const queryKey = apiLibraryTreeQueryKey(
-			connectionOptions(),
-			changedNode?.libraryId ?? props.libraryId,
-		);
-		const cached =
-			changedNode &&
-			queryClient.getQueryState<AppCoreLibraryTreeView>(queryKey);
-		const current = cached?.data;
-		// A single delete or undo returns the complete node. Never recreate a
-		// locked vault's cache or race a tree read that could undo this write.
-		const canPatchNode =
-			changedNode &&
-			cached?.fetchStatus === "idle" &&
-			cached.status === "success" &&
-			!props.vault &&
-			current?.library.kind === "normal" &&
-			current.nodes.some((node) => node.id === changedNode.id);
-		if (canPatchNode) {
-			queryClient.setQueryData<AppCoreLibraryTreeView>(queryKey, {
-				...current,
-				nodes: current.nodes.map((node) =>
-					node.id === changedNode.id ? changedNode : node,
-				),
-			});
-		}
-		await Promise.all([
-			queryClient.invalidateQueries({
-				queryKey,
-				// The response has no library clock. Revalidate on the next read.
-				refetchType: canPatchNode ? "none" : "active",
-			}),
-			queryClient.invalidateQueries({
-				queryKey: apiSearchQueryKey(connectionOptions()),
-			}),
-			queryClient.invalidateQueries({
-				queryKey: apiAuditEventsQueryKey(connectionOptions()),
-			}),
-		]);
-	}
+	const refreshLibrary = useRefreshLibrary(() => props.vault);
 
 	type TreeMutationInput =
 		| { kind: "create"; libraryId: string; input: AppCoreCreateNodeInput }
@@ -182,7 +70,7 @@ export function LibraryPane(props: {
 		mutationFn: async (
 			input: TreeMutationInput,
 		): Promise<AppCoreBookmarkNodeView> => {
-			const activeClient = client();
+			const activeClient = inVault() ? client()?.vaultLibraries : client();
 			if (!activeClient) {
 				throw new Error("API client is unavailable");
 			}
@@ -298,7 +186,10 @@ export function LibraryPane(props: {
 			const singleNode =
 				(input.kind === "delete" || input.kind === "restore") &&
 				!input.recursive;
-			await refreshTree(singleNode ? node : undefined);
+			await refreshLibrary(
+				node?.libraryId ?? props.libraryId,
+				singleNode ? node : undefined,
+			);
 		},
 	}));
 
@@ -314,7 +205,7 @@ export function LibraryPane(props: {
 			return activeClient.enrichNode(input.nodeId, input.input);
 		},
 		onSettled: async () => {
-			await refreshTree();
+			await refreshLibrary(props.libraryId);
 		},
 	}));
 
@@ -323,7 +214,7 @@ export function LibraryPane(props: {
 			nodeIds: string[];
 			action: AppCoreBatchNodesAction;
 		}) => {
-			const activeClient = client();
+			const activeClient = inVault() ? client()?.vaultLibraries : client();
 			if (!activeClient) {
 				throw new Error("API client is unavailable");
 			}
@@ -382,116 +273,124 @@ export function LibraryPane(props: {
 			}
 		},
 		onSettled: async () => {
-			await refreshTree();
+			await refreshLibrary(props.libraryId);
 		},
 	}));
 
 	return (
-		<>
-			<Switch fallback={<TreeSkeleton />}>
-				<Match when={treeQuery.error}>
-					{(error) => (
-						<LoadFailure
-							message={error().message}
-							onRetry={() => void treeQuery.refetch()}
-							title={t("common.libraryCouldNotLoaded")}
-						/>
-					)}
-				</Match>
-				<Match when={tree()}>
-					{(currentTree) => (
-						<Show when={folderId()}>
-							{(currentFolderId) => (
-								<LibrariesWorkspace
-									busy={treeMutation.isPending || batchMutation.isPending}
-									folderId={currentFolderId()}
-									enrichingNodeId={
-										enrichMutation.isPending
-											? (enrichMutation.variables?.nodeId ?? null)
-											: null
+		<Switch fallback={<TreeSkeleton />}>
+			<Match when={treeQuery.error}>
+				{(error) => (
+					<LoadFailure
+						message={error().message}
+						onRetry={() => void treeQuery.refetch()}
+						title={t("common.libraryCouldNotLoaded")}
+					/>
+				)}
+			</Match>
+			<Match when={tree()}>
+				{(currentTree) => (
+					<Show
+						when={folderId()}
+						fallback={
+							<p class="page-gutter" role="alert">
+								{t("transfer.folderMissing")}
+							</p>
+						}
+					>
+						{(currentFolderId) => (
+							<LibrariesWorkspace
+								busy={treeMutation.isPending || batchMutation.isPending}
+								folderId={currentFolderId()}
+								enrichingNodeId={
+									enrichMutation.isPending
+										? (enrichMutation.variables?.nodeId ?? null)
+										: null
+								}
+								inVault={inVault()}
+								onBatch={async (nodeIds, action) => {
+									await batchMutation.mutate({ nodeIds, action });
+								}}
+								onCreateNode={async (input) => {
+									return treeMutation
+										.mutate({
+											kind: "create",
+											libraryId: props.libraryId,
+											input,
+										})
+										.then(
+											() => true,
+											() => false,
+										);
+								}}
+								onDeleteNode={(nodeId, recursive) =>
+									treeMutation.mutate({ kind: "delete", nodeId, recursive })
+								}
+								onEnrichNode={async (nodeId, input) => {
+									if (inVault()) {
+										throw new Error(
+											t("libraries.pageLookupDisabledVaultBookmarks"),
+										);
 									}
-									inVault={inVault()}
-									onBatch={async (nodeIds, action) => {
-										await batchMutation.mutate({ nodeIds, action });
-									}}
-									onCreateNode={async (input) => {
-										return treeMutation
-											.mutate({
-												kind: "create",
-												libraryId: props.libraryId,
-												input,
-											})
-											.then(
-												() => true,
-												() => false,
-											);
-									}}
-									onDeleteNode={(nodeId, recursive) =>
-										treeMutation.mutate({ kind: "delete", nodeId, recursive })
-									}
-									onEnrichNode={async (nodeId, input) => {
-										if (inVault()) {
-											throw new Error(
-												t("libraries.pageLookupDisabledVaultBookmarks"),
-											);
-										}
-										return enrichMutation.mutate({ nodeId, input });
-									}}
-									onMoveNode={(nodeId, input) =>
-										treeMutation.mutate({ kind: "move", nodeId, input })
-									}
-									onOpenFolder={(nextFolderId) =>
-										props.onPlaceChange((current) => ({
+									return enrichMutation.mutate({ nodeId, input });
+								}}
+								onMoveNode={(nodeId, input) =>
+									treeMutation.mutate({ kind: "move", nodeId, input })
+								}
+								onOpenFolder={(nextFolderId) =>
+									props.onPlaceChange((current) => ({
+										...current,
+										// The library's own address already shows its root.
+										folderId:
+											nextFolderId === currentTree().root?.id
+												? undefined
+												: nextFolderId,
+										nodeId: undefined,
+									}))
+								}
+								onRestoreNode={(nodeId, recursive) =>
+									treeMutation.mutate({ kind: "restore", nodeId, recursive })
+								}
+								onSaveNode={(nodeId, input) =>
+									treeMutation.mutate({ kind: "save", nodeId, input })
+								}
+								onSelectNode={(nodeId) =>
+									props.onPlaceChange(
+										(current) => ({
 											...current,
-											folderId: nextFolderId,
-											nodeId: undefined,
-										}))
-									}
-									onRestoreNode={(nodeId, recursive) =>
-										treeMutation.mutate({ kind: "restore", nodeId, recursive })
-									}
-									onSaveNode={(nodeId, input) =>
-										treeMutation.mutate({ kind: "save", nodeId, input })
-									}
-									onSelectNode={(nodeId) =>
-										props.onPlaceChange(
-											(current) => ({
-												...current,
-												nodeId: nodeId ?? undefined,
-											}),
-											{ replace: true },
-										)
-									}
-									onShowDeletedChange={(showDeleted) =>
-										props.onPlaceChange(
-											(current) => ({
-												...current,
-												deleted: showDeleted || undefined,
-											}),
-											{ replace: true },
-										)
-									}
-									onStarredOnlyChange={(starredOnly) =>
-										props.onPlaceChange(
-											(current) => ({
-												...current,
-												starred: starredOnly || undefined,
-											}),
-											{ replace: true },
-										)
-									}
-									selectedNodeId={selectedNodeId()}
-									showDeleted={props.place.deleted ?? false}
-									starredOnly={props.place.starred ?? false}
-									tree={currentTree()}
-								/>
-							)}
-						</Show>
-					)}
-				</Match>
-			</Switch>
-			{props.children?.({ tree, folderId, refresh: () => refreshTree() })}
-		</>
+											nodeId: nodeId ?? undefined,
+										}),
+										{ replace: true },
+									)
+								}
+								onShowDeletedChange={(showDeleted) =>
+									props.onPlaceChange(
+										(current) => ({
+											...current,
+											deleted: showDeleted || undefined,
+										}),
+										{ replace: true },
+									)
+								}
+								onStarredOnlyChange={(starredOnly) =>
+									props.onPlaceChange(
+										(current) => ({
+											...current,
+											starred: starredOnly || undefined,
+										}),
+										{ replace: true },
+									)
+								}
+								selectedNodeId={selectedNodeId()}
+								showDeleted={props.place.deleted ?? false}
+								starredOnly={props.place.starred ?? false}
+								tree={currentTree()}
+							/>
+						)}
+					</Show>
+				)}
+			</Match>
+		</Switch>
 	);
 }
 

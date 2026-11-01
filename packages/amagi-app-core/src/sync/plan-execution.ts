@@ -4,7 +4,7 @@ import type { BookmarkTreeAccess } from "./bookmark-tree-access";
 import { LocalApplyError, SyncDomainError, SyncErrorCode } from "./errors";
 import type { SyncBindingRef } from "./preset";
 import type { AmagiSyncApi } from "./protocol";
-import { computeLocalNodesDigest } from "./snapshot";
+import { matchesLocalObservation } from "./snapshot";
 import {
 	LocalSyncStatus,
 	type PendingPlanState,
@@ -47,15 +47,12 @@ export async function applyAndAckSyncPlan(options: {
 		});
 	}
 	if (!stored.serverApplied) {
-		const currentNodes = await bookmarkTree.readSubtree({
-			...binding,
-			localAnchorExternalId: stored.localAnchorExternalId,
+		const matches = await matchesLocalObservation({
+			binding,
+			stored,
+			bookmarkTree,
+			crypto: options.crypto,
 		});
-		const matches =
-			(await computeLocalNodesDigest({
-				...currentNodes,
-				crypto: options.crypto,
-			})) === stored.localNodesDigest;
 		if (!matches) {
 			throw new SyncDomainError({
 				code: SyncErrorCode.LocalTreeChanged,

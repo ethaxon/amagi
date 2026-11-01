@@ -40,7 +40,7 @@ const enabledTotpStatus: AppCoreTotpStatusView = {
 
 const lockedVault: AppCoreVaultLibrarySummaryView = {
 	id: "vault-1",
-	kind: "vault",
+	kind: "vault" as const,
 	name: "Private Vault",
 	currentRevisionClock: 1,
 	createdAt: "2026-12-01T03:00:00Z",
@@ -65,7 +65,7 @@ const unlockedVault = (minutes = 15): AppCoreVaultLibrarySummaryView => ({
 });
 
 const vaultTree = {
-	library: { ...testLibrary, id: "vault-1", kind: "vault" },
+	library: { ...testLibrary, id: "vault-1", kind: "vault" as const },
 	nodes: [
 		bookmarkNode({
 			id: "root",
@@ -150,7 +150,7 @@ function unlockingClient(expiresInMinutes = 15) {
 			libraryId: "vault-1",
 			locked: true,
 		})),
-	} satisfies Partial<AppCoreApi>;
+	} satisfies NonNullable<Parameters<typeof renderApp>[0]>["client"];
 }
 
 const passkeys = async () =>
@@ -179,7 +179,7 @@ describe("Vault route", () => {
 			await screen.findByRole("heading", { name: "“Private Vault” is locked" }),
 		).toBeTruthy();
 		expect(createVaultLibrary).toHaveBeenCalledWith({ name: "Private Vault" });
-		expect(app.history.location.search).toBe("?libraryId=vault-1");
+		expect(app.history.location.pathname).toBe("/vault/libraries/vault-1");
 		await waitFor(() =>
 			expect(screen.queryByLabelText("Vault name")).toBeNull(),
 		);
@@ -668,7 +668,7 @@ describe("Vault route", () => {
 			await screen.findByRole("button", { name: "Open Vault in Dashboard" }),
 		);
 		expect(openExternalUrl).toHaveBeenCalledWith(
-			"http://localhost:4174/vault?libraryId=vault-1",
+			"http://localhost:4174/vault/libraries/vault-1",
 		);
 		fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
 		await waitFor(() =>
@@ -681,7 +681,7 @@ describe("Vault route", () => {
 
 	it("renames and deletes an unlocked vault", async () => {
 		const vault = unlockedVault();
-		const updateLibrary = vi.fn<AppCoreApi["updateLibrary"]>(
+		const updateLibrary = vi.fn<AppCoreApi["vaultLibraries"]["updateLibrary"]>(
 			async (_, { name }) => ({ ...lockedVault, name }),
 		);
 		const deleteLibrary = vi.fn(async (id: string) => ({ deleted: true, id }));
@@ -833,7 +833,7 @@ describe("Vault route", () => {
 			bookmarkNode({ id: "new", libraryId: "vault-1", title: "Another" }),
 		);
 		await renderApp({
-			path: "/vault?libraryId=vault-1",
+			path: "/vault/libraries/vault-1",
 			client: {
 				listVaultLibraries: async () => [unlockedVault()],
 				getLibraryTree: async () => vaultTree,
@@ -1064,7 +1064,7 @@ describe("Vault route", () => {
 
 	it("switches between vaults, each with its own state", async () => {
 		const app = await renderApp({
-			path: "/vault?libraryId=vault-1",
+			path: "/vault/libraries/vault-1",
 			client: {
 				listVaultLibraries: async () => [
 					unlockedVault(),
@@ -1083,13 +1083,15 @@ describe("Vault route", () => {
 			await screen.findByRole("heading", { name: "“Second” is locked" }),
 		).toBeTruthy();
 		expect(screen.queryByText("Secret plan")).toBeNull();
-		expect(app.history.location.search).toBe("?libraryId=vault-2");
+		expect(app.history.location.pathname).toBe("/vault/libraries/vault-2");
 		expect(app.solidDiagnostics()).toEqual([]);
 	});
 
 	it("shows failures in place and retries them", async () => {
 		const listVaultLibraries = vi
 			.fn<() => Promise<AppCoreVaultLibrarySummaryView[]>>()
+			// Once to choose a vault on the way in, once for the page itself.
+			.mockRejectedValueOnce(new Error("server is down"))
 			.mockRejectedValueOnce(new Error("server is down"))
 			.mockResolvedValue([lockedVault]);
 		const listWebAuthnCredentials = vi
@@ -1224,6 +1226,10 @@ describe("Vault route", () => {
 				name: "Set up TOTP before adding a Passkey?",
 			}),
 		).toBeTruthy();
+		// A stray click on the backdrop closes no vault dialog.
+		expect(
+			screen.queryByRole("button", { hidden: true, name: "Dismiss" }),
+		).toBeNull();
 		fireEvent.click(
 			screen.getByRole("button", { name: "Set up TOTP first (Recommended)" }),
 		);
@@ -1236,7 +1242,14 @@ describe("Vault route", () => {
 		}) as HTMLButtonElement;
 		await waitFor(() => expect(verifyButton.disabled).toBe(false));
 		fireEvent.click(verifyButton);
-		expect(await screen.findByText("AAAA-BBBB-CCCC")).toBeTruthy();
+		const code = await screen.findByText("AAAA-BBBB-CCCC");
+		// Shown once, so Escape must not take them away either.
+		const dialog = code.closest("dialog") as HTMLDialogElement;
+		expect(dialog.getAttribute("closedby")).toBe("none");
+		expect(
+			dialog.dispatchEvent(new Event("cancel", { cancelable: true })),
+		).toBe(false);
+		expect(screen.getByText("AAAA-BBBB-CCCC")).toBeTruthy();
 		fireEvent.click(
 			screen.getByRole("button", {
 				name: "I’ve saved these codes — continue to Passkey",
@@ -1275,7 +1288,9 @@ describe("Vault route", () => {
 			}),
 		).toBeTruthy();
 		expect(
-			screen.getByText("Strongly recommended: enable TOTP alongside Passkeys"),
+			await screen.findByText(
+				"Strongly recommended: enable TOTP alongside Passkeys",
+			),
 		).toBeTruthy();
 		fireEvent.click(
 			screen.getByRole("button", { name: "Dismiss for this session" }),
@@ -1419,7 +1434,7 @@ describe("Vault route", () => {
 			(await passkeys()).getByRole("button", { name: "Manage in Dashboard" }),
 		);
 		expect(openExternalUrl).toHaveBeenLastCalledWith(
-			"http://localhost:4174/vault?libraryId=vault-1",
+			"http://localhost:4174/vault/libraries/vault-1",
 		);
 		fireEvent.click(
 			screen.getByRole("button", { name: "Open Vault in Dashboard" }),
@@ -1468,4 +1483,22 @@ describe("Vault route", () => {
 		).toBeNull();
 		expect(app.solidDiagnostics()).toEqual([]);
 	});
+});
+
+it("never renders an unlocked vault from a normal address while membership is pending", async () => {
+	const area = createMemoryStorageService().session;
+	const app = await renderApp({
+		path: "/vault",
+		viewSession: area,
+		client: {
+			listVaultLibraries: async () => [unlockedVault()],
+			listLibraries: () => new Promise(() => {}),
+			getLibraryTree: async () => vaultTree,
+		},
+	});
+	await screen.findByRole("list", { name: "Folder contents" });
+	app.history.push("/libraries/vault-1?nodeId=secret");
+	await screen.findByRole("heading", { name: "Libraries", level: 1 });
+	expect(screen.queryByDisplayValue("Secret plan")).toBeNull();
+	expect(screen.queryByRole("list", { name: "Folder contents" })).toBeNull();
 });

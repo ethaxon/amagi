@@ -518,6 +518,7 @@ impl VaultAuthService {
         &self,
         user_id: Uuid,
         library_id: Uuid,
+        context: Uuid,
         request: VaultUnlockFinishRequest,
     ) -> VaultAuthResult<VaultUnlockSessionView> {
         let pending = self
@@ -567,8 +568,8 @@ impl VaultAuthService {
                 &txn,
                 user_id,
                 library_id,
+                context,
                 AUTH_METHOD_WEBAUTHN,
-                "phr",
                 vec!["hwk".to_owned(), "user".to_owned()],
             )
             .await?;
@@ -785,6 +786,7 @@ impl VaultAuthService {
         &self,
         user_id: Uuid,
         library_id: Uuid,
+        context: Uuid,
         request: TotpVerifyRequest,
     ) -> VaultAuthResult<VaultUnlockSessionView> {
         let parsed = parse_verify_request(&request)?;
@@ -826,7 +828,7 @@ impl VaultAuthService {
             vec!["otp".to_owned()]
         };
         let view = self
-            .create_unlock_session(&txn, user_id, library_id, verified.method, "aal2", amr)
+            .create_unlock_session(&txn, user_id, library_id, context, verified.method, amr)
             .await?;
         txn.commit()
             .await
@@ -996,8 +998,8 @@ impl VaultAuthService {
         txn: &DatabaseTransaction,
         user_id: Uuid,
         library_id: Uuid,
+        context: Uuid,
         auth_method: &'static str,
-        acr: &'static str,
         amr: Vec<String>,
     ) -> VaultAuthResult<VaultUnlockSessionView> {
         let created_at = db_now(txn).await?;
@@ -1006,8 +1008,15 @@ impl VaultAuthService {
             id: Set(Uuid::now_v7()),
             user_id: Set(user_id),
             library_id: Set(library_id),
-            auth_context_json: Set(json!({ "authMethod": auth_method })),
-            acr: Set(Some(acr.to_owned())),
+            auth_context_json: Set(json!({ "authMethod": auth_method,"vaultContext":context })),
+            acr: Set(Some(
+                if auth_method == AUTH_METHOD_WEBAUTHN {
+                    "phr"
+                } else {
+                    "aal2"
+                }
+                .to_owned(),
+            )),
             amr: Set(amr),
             expires_at: Set(created_at + self.unlock_ttl),
             created_at: Set(created_at),

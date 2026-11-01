@@ -87,6 +87,8 @@ Profile constraints:
 
 ### 4.1 Manual
 
+Restoring a preview requires a reference to the exact plan. Check its binding, scope, direction, exclusions, replacement intent, write policy, cloud revision, status and expiry. Local sync rereads bookmarks and checks the observation digest. A file plan identifies the submitted input by plan ID. Selecting another file or changing format requires a new preview. Files and handles stay out of the view session. Restoration never applies a plan. Applied plans remain available for download and readback verification.
+
 Preferred mode.
 Only executes preview/apply when the user explicitly acts.
 

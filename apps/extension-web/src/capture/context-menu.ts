@@ -1,11 +1,9 @@
 import {
-	type ClientLocale,
 	normalizeClientLocale,
 	resolveClientLocale,
 	type SupportedLocale,
 } from "@ethaxon/amagi-app-core/i18n/locale";
 import { APP_CORE_CLIENT_SETTINGS_STORAGE_KEY } from "@ethaxon/amagi-app-core/settings";
-import type { StorageService } from "@ethaxon/amagi-app-core/storage";
 import { contextMenuTitles } from "../i18n/context-menu";
 import {
 	type ContextMenuClick,
@@ -13,15 +11,15 @@ import {
 	type ContextMenuTab,
 	type MenuCapture,
 } from "./menu-click";
-import { storePendingCapture } from "./pending-capture";
+import type { CaptureRequestStore } from "./request-store";
 /** Tells the options page that it was opened to capture. */
-export const CAPTURE_PAGE_PATH = "/options.html?capture";
+export const CAPTURE_FALLBACK_PATH = "/options.html?capture";
 
 const WEB_PATTERNS = ["http://*/*", "https://*/*"];
 
 export interface ContextMenuApi {
 	runtime?: {
-		getURL?: (path: typeof CAPTURE_PAGE_PATH) => string;
+		getURL?: (path: typeof CAPTURE_FALLBACK_PATH) => string;
 	};
 	contextMenus?: {
 		create(properties: {
@@ -51,18 +49,22 @@ export interface ContextMenuHandlers {
 	handleCapture(capture: MenuCapture): Promise<void>;
 }
 
-/** Builds context-menu capture handlers over an initialized storage service. */
-export function createContextMenuHandlers(
-	browser: ContextMenuApi,
-	storage: StorageService,
-): ContextMenuHandlers {
+export function createContextMenuHandlers({
+	browser,
+	readSettings,
+	requests,
+}: {
+	browser: ContextMenuApi;
+	readSettings: () => Promise<unknown>;
+	requests: Pick<CaptureRequestStore, "store">;
+}): ContextMenuHandlers {
 	return {
 		async handleInstalled() {
 			const { contextMenus } = browser;
 			if (!contextMenus) {
 				return;
 			}
-			const locale = await readContextMenuLocale(storage);
+			const locale = contextMenuLocale(await readSettings());
 			await contextMenus.removeAll();
 			const titles = contextMenuTitles[locale];
 			contextMenus.create({
@@ -88,12 +90,9 @@ export function createContextMenuHandlers(
 			) {
 				return;
 			}
-			const locale = resolveClientLocale({
-				preferredLanguages: navigator.languages,
-				locale: localeFromStoredSettings(
-					changes[APP_CORE_CLIENT_SETTINGS_STORAGE_KEY]?.newValue,
-				),
-			});
+			const locale = contextMenuLocale(
+				changes[APP_CORE_CLIENT_SETTINGS_STORAGE_KEY]?.newValue,
+			);
 			const titles = contextMenuTitles[locale];
 			void contextMenus.update(ContextMenuId.Page, {
 				title: titles[ContextMenuId.Page],
@@ -104,35 +103,27 @@ export function createContextMenuHandlers(
 		},
 		async handleCapture({ page, popupOpened }) {
 			const [, didOpenPopup] = await Promise.all([
-				storePendingCapture(storage, page),
+				requests.store(page),
 				popupOpened,
 			]);
 			if (!didOpenPopup) {
 				await browser.tabs?.create?.({
 					url:
-						browser.runtime?.getURL?.(CAPTURE_PAGE_PATH) ?? CAPTURE_PAGE_PATH,
+						browser.runtime?.getURL?.(CAPTURE_FALLBACK_PATH) ??
+						CAPTURE_FALLBACK_PATH,
 				});
 			}
 		},
 	};
 }
 
-async function readContextMenuLocale(
-	storage: StorageService,
-): Promise<SupportedLocale> {
-	const stored = await storage.local.getJson<unknown>(
-		APP_CORE_CLIENT_SETTINGS_STORAGE_KEY,
-	);
+function contextMenuLocale(stored: unknown): SupportedLocale {
 	return resolveClientLocale({
 		preferredLanguages: navigator.languages,
-		locale: localeFromStoredSettings(stored),
+		locale: normalizeClientLocale(
+			stored && typeof stored === "object" && "locale" in stored
+				? stored.locale
+				: undefined,
+		),
 	});
-}
-
-function localeFromStoredSettings(stored: unknown): ClientLocale {
-	return normalizeClientLocale(
-		stored && typeof stored === "object" && "locale" in stored
-			? stored.locale
-			: undefined,
-	);
 }

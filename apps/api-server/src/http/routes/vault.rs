@@ -259,7 +259,13 @@ async fn list_libraries(
     headers: HeaderMap,
 ) -> Result<Json<Vec<VaultLibrarySummaryView>>, ResourceApiError> {
     let user = resolve_vault_user_id(&state, &headers).await?;
-    Ok(Json(state.bookmarks.list_vault_libraries(user).await?))
+    Ok(Json(
+        state
+            .bookmarks
+            .for_vault(super::resources::vault_context(&headers)?)
+            .list_vault_libraries(user)
+            .await?,
+    ))
 }
 
 async fn create_library(
@@ -304,7 +310,12 @@ async fn finish_unlock(
     Ok(Json(
         state
             .vault_auth
-            .finish_unlock(user, library_id, request(body)?)
+            .finish_unlock(
+                user,
+                library_id,
+                super::resources::vault_context(&headers)?,
+                request(body)?,
+            )
             .await?,
     ))
 }
@@ -320,7 +331,12 @@ async fn unlock_with_totp(
     Ok(Json(
         state
             .vault_auth
-            .unlock_with_totp(user, library_id, request(body)?)
+            .unlock_with_totp(
+                user,
+                library_id,
+                super::resources::vault_context(&headers)?,
+                request(body)?,
+            )
             .await?,
     ))
 }

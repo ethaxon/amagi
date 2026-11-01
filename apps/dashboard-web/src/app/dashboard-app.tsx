@@ -93,19 +93,21 @@ const DashboardAuthEntryFactoryLive = Layer.effect(
 	}),
 );
 
-const DashboardHostConfigLive = Layer.sync(HostConfig, () => ({
-	clientAppLabel: "settings.dashboardClient" as const,
-	surfaceName: "Dashboard",
-	presentation: createPresentationForWeb({
-		crypto: createCryptoServiceForStd(),
-	}),
-	openExternalUrl: (url: string) => {
-		window.open(url, "_blank", "noopener,noreferrer");
-	},
-	clientApp: ClientApp.Dashboard,
-	authenticatedHomePath: AppCoreAuthenticatedHomePath.Libraries,
-	captureUrl: new URL("/capture", globalThis.location.origin).toString(),
-}));
+const DashboardHostConfigLive = Layer.sync(HostConfig, () => {
+	const hostCrypto = createCryptoServiceForStd();
+	return {
+		clientAppLabel: "settings.dashboardClient" as const,
+		surfaceName: "Dashboard",
+		crypto: hostCrypto,
+		presentation: createPresentationForWeb({ crypto: hostCrypto }),
+		openExternalUrl: (url: string) => {
+			window.open(url, "_blank", "noopener,noreferrer");
+		},
+		clientApp: ClientApp.Dashboard,
+		authenticatedHomePath: AppCoreAuthenticatedHomePath.Libraries,
+		captureUrl: new URL("/capture", globalThis.location.origin).toString(),
+	};
+});
 
 const DashboardHostLive = Layer.mergeAll(
 	Layer.sync(WebAuthn, createWebAuthnClientForWeb),

@@ -28,6 +28,8 @@ export const enSyncPlan = {
 	"syncPlan.blockedByConflicts":
 		"Resolve {count} {count:conflict|conflicts} to apply.",
 	"syncPlan.blockedByDraft": "This plan is not ready to apply yet.",
+	"syncPlan.reopenFailed":
+		"The previous preview could not be verified. Preview again before merging.",
 	"syncPlan.blockedByExpiry": "This preview has expired. Preview again.",
 	"syncPlan.blockedByFinished": "This plan has already been applied.",
 	"syncPlan.blockedByWrapper":

@@ -1142,3 +1142,25 @@ fn resolve_property_schema<'a>(spec: &'a Value, schema: &'a Value) -> &'a Value 
         .expect("local schema ref");
     &spec["components"]["schemas"][name]
 }
+
+#[test]
+fn vault_content_requires_the_unlock_context_and_excludes_enrichment() {
+    let paths = &SPEC["paths"];
+    for (method, path) in [
+        ("get", "libraries/{libraryId}/tree"),
+        ("get", "libraries/{libraryId}/revisions"),
+        ("patch", "nodes/{nodeId}/meta"),
+        ("post", "nodes/batch"),
+    ] {
+        let operation = &paths[format!("/api/v1/vault/{path}")][method];
+        assert!(
+            operation["parameters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["name"] == "X-Amagi-Vault-Context" && p["required"] == true),
+            "{method} {path}"
+        );
+    }
+    assert!(paths.get("/api/v1/vault/nodes/{nodeId}/enrich").is_none());
+}

@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/solid-query";
 import { Link } from "@tanstack/solid-router";
 import { createMemo, For, Match, Show, Switch } from "solid-js";
-import { apiNodeLookupQueryKey } from "../../../api-client";
-import { useAppServices } from "../../../app";
-import { Notice, NoticeTone } from "../../../components/ui/notice";
-import { useI18n } from "../../../i18n";
-import { displayTitle } from "../libraries/-tree-model";
+import { apiNodeLookupQueryKey } from "../api-client";
+import { useAppServices } from "../app";
+import { Notice, NoticeTone } from "../components/ui/notice";
+import { useI18n } from "../i18n";
+import { displayTitle } from "../routes/_app/libraries/-tree-model";
 
 const VISIBLE_MATCHES = 3;
 
@@ -13,10 +13,11 @@ const VISIBLE_MATCHES = 3;
  * Where an address is already saved. Mounted once per address, because a
  * disabled query never resolves.
  */
-export function DuplicateNotice(props: { url: string }) {
+export function DuplicateNotice(props: { url: string; onOpen: () => void }) {
 	const { t } = useI18n();
 	const {
 		apiClient: client,
+		capture,
 		apiBaseUrl,
 		selectedAuthSource,
 	} = useAppServices();
@@ -35,7 +36,7 @@ export function DuplicateNotice(props: { url: string }) {
 				if (!activeClient) {
 					throw new Error("API client is unavailable");
 				}
-				return activeClient.lookupNodesByUrl({ url });
+				return capture.lookupDuplicates({ client: activeClient, url });
 			},
 			enabled: activeClient !== null,
 			// It answers for right now, so nothing about it is worth keeping.
@@ -74,13 +75,14 @@ export function DuplicateNotice(props: { url: string }) {
 								<li>
 									<Link
 										class="text-link"
-										search={{
+										onClick={() => props.onOpen()}
+										params={{
 											libraryId: match().node.libraryId,
 											folderId: match().node.parentId ?? undefined,
-											nodeId: match().node.id,
 										}}
+										search={{ nodeId: match().node.id }}
 										title={t("capture.openInLibraries")}
-										to="/libraries"
+										to="/libraries/$libraryId/{-$folderId}"
 									>
 										{displayTitle(match().node, t)}
 									</Link>{" "}

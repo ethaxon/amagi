@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-	BookmarkTree,
-	normalizeUrlInput,
-	urlHost,
-} from "../routes/_app/libraries/-tree-model";
+import { normalizeUrlInput, urlHost } from "../bookmarks/url";
+import { BookmarkTree } from "../routes/_app/libraries/-tree-model";
 import { bookmarkNode, libraryNodes } from "../testing/bookmark.fixture";
 
 describe("BookmarkTree", () => {

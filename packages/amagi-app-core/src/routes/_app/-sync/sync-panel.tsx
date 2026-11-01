@@ -1,6 +1,7 @@
 import FolderSync from "@lucide/solid/icons/folder-sync";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/solid-query";
 import {
+	createEffect,
 	createMemo,
 	createSignal,
 	For,
@@ -8,6 +9,7 @@ import {
 	Show,
 	Switch,
 	snapshot,
+	untrack,
 } from "solid-js";
 import { toast } from "solid-sonner";
 import {
@@ -24,7 +26,6 @@ import { type SimpleMessageKey, useI18n } from "../../../i18n";
 import {
 	buildSyncResolutionRequest,
 	type LocalBookmarkSyncClient,
-	type LocalMergePlan,
 	LocalSyncStatus,
 	MergePlanStatus,
 	parseSyncSelection,
@@ -35,6 +36,14 @@ import {
 	type SyncPreset,
 	type SyncResolvePlanRequest,
 } from "../../../sync";
+import {
+	type LocalPreview,
+	type LocalPreviewReference,
+	localPreviewReferenceSchema,
+	referenceForPreview,
+	restoreLocalPreview,
+} from "../../../sync/local-preview";
+import { draftSchema, useDraft, useViewState } from "../../../view-session";
 import { Exclusions } from "../-transfer-parts";
 import { applyBlockerLabels, syncErrorLabel } from "./merge-plan-labels";
 import {
@@ -46,12 +55,6 @@ import { MergePreviewTree } from "./merge-preview-tree";
 import { PeerBindingBar } from "./peer-binding-bar";
 import { RebuildMappings } from "./rebuild-mappings";
 import { WrapperRootCard } from "./wrapper-root-card";
-
-interface ActivePlan {
-	selection: SyncPreset["selection"];
-	binding: SyncBindingRef;
-	plan: LocalMergePlan;
-}
 
 /** Links a browser folder to a library folder, and merges the two. */
 export function SyncPanel(props: {
@@ -70,12 +73,81 @@ export function SyncPanel(props: {
 	const queryClient = useQueryClient();
 	const { apiClient, apiBaseUrl, selectedAuthSource } = useAppServices();
 
-	const [active, setActive] = createSignal<ActivePlan | null>(null);
 	const [error, setError] = createSignal<{
 		title: SimpleMessageKey;
 		cause: unknown;
 	} | null>(null);
-	const [anchorId, setAnchorId] = createSignal<string | null>(null);
+	const scope = useDraft(() => ({
+		key: "scope",
+		schema: draftSchema({
+			anchorId: "string | null",
+			paths: "string",
+			titles: "string",
+			replace: "boolean",
+		}),
+		base: {
+			anchorId: null as string | null,
+			paths: "",
+			titles: "",
+			replace: false,
+		},
+	}));
+	const [anchorId, setAnchorId] = scope.field("anchorId");
+	const [paths, setPaths] = scope.field("paths");
+	const [titles, setTitles] = scope.field("titles");
+	const [replace, setReplace] = scope.field("replace");
+
+	const [previewReference, setPreviewReference] = useViewState(() => ({
+		key: "preview",
+		initial: null as LocalPreviewReference | null,
+		schema: localPreviewReferenceSchema,
+	}));
+	// The preview on screen when the host was closed. Either side may have moved
+	// since, so it is checked before it is shown, and never applied by itself.
+	const resumed = untrack(() =>
+		props.client.reopenPreview ? previewReference() : null,
+	);
+	const resumedInputs = untrack(scope.values);
+	const resumedQuery = useQuery(() => {
+		const { client } = props;
+		return {
+			queryKey: ["reopen-preview", resumed?.planId],
+			queryFn: async () =>
+				resumed
+					? restoreLocalPreview({
+							client,
+							reference: resumed,
+							inputs: resumedInputs,
+						})
+					: null,
+			enabled: resumed !== null,
+			gcTime: 0,
+			staleTime: Number.POSITIVE_INFINITY,
+			retry: false,
+		};
+	});
+	/** `undefined` until something here replaces what was resumed. */
+	const [currentPlan, setCurrentPlan] = createSignal<LocalPreview | null>();
+	const resuming = () => resumed !== null && currentPlan() === undefined;
+	const checking = () => resuming() && resumedQuery.isLoading;
+	const active = createMemo((): LocalPreview | null => {
+		const current = currentPlan();
+		if (current !== undefined) return current;
+		return resumed && resumedQuery.isSuccess
+			? (resumedQuery.data ?? null)
+			: null;
+	});
+	const outdated = createMemo(
+		() => resumed !== null && resumedQuery.isSuccess && !resumedQuery.data,
+	);
+	// Said once: the next time the host opens there is nothing left to check.
+	createEffect(outdated, (isOutdated) => {
+		if (isOutdated && currentPlan() === undefined) setPreviewReference(null);
+	});
+	const setActive = (next: LocalPreview | null) => {
+		setCurrentPlan(next);
+		setPreviewReference(next ? referenceForPreview(next) : null);
+	};
 	const [confirming, setConfirming] = createSignal(false);
 	const [rebuilding, setRebuilding] = createSignal(false);
 
@@ -172,9 +244,6 @@ export function SyncPanel(props: {
 			);
 		},
 	}));
-	const [paths, setPaths] = createSignal("");
-	const [titles, setTitles] = createSignal("");
-	const [replace, setReplace] = createSignal(false);
 	const previewMutation = useMutation(() => ({
 		mutationFn: (preset: SyncPreset) => props.client.preview(preset),
 	}));
@@ -183,7 +252,7 @@ export function SyncPanel(props: {
 			props.client.resolve(input),
 	}));
 	const applyMutation = useMutation(() => ({
-		mutationFn: (current: ActivePlan) =>
+		mutationFn: (current: LocalPreview) =>
 			props.client.applyAndAck({
 				planId: current.plan.planId,
 				binding: current.binding,
@@ -240,6 +309,7 @@ export function SyncPanel(props: {
 	};
 	const busy = () =>
 		props.busy ||
+		checking() ||
 		rebuildMutation.isPending ||
 		saveMutation.isPending ||
 		unlinkMutation.isPending ||
@@ -299,6 +369,9 @@ export function SyncPanel(props: {
 					<p class="caption">{t("syncPlan.folderSyncHint")}</p>
 				</div>
 			</div>
+			<Show when={resuming() && (outdated() || resumedQuery.isError)}>
+				<Notice tone={NoticeTone.Warning}>{t("syncPlan.reopenFailed")}</Notice>
+			</Show>
 			<Show when={unfinished()}>
 				<Notice title={t("syncPlan.unfinishedTitle")} tone={NoticeTone.Warning}>
 					{t("syncPlan.unfinishedHint")}
@@ -349,8 +422,13 @@ export function SyncPanel(props: {
 						busy={busy()}
 						libraries={libraries()}
 						anchorId={anchorId()}
-						onAnchorChange={setAnchorId}
+						onAnchorChange={(id) => {
+							setAnchorId(id);
+							setReplace(false);
+							setActive(null);
+						}}
 						onEdit={() => {
+							setReplace(false);
 							setActive(null);
 							setError(null);
 						}}
@@ -430,13 +508,22 @@ export function SyncPanel(props: {
 								idPrefix="sync-plan"
 								paths={paths()}
 								titles={titles()}
-								onPathsChange={setPaths}
-								onTitlesChange={setTitles}
+								onPathsChange={(value) => {
+									setActive(null);
+									setPaths(value);
+								}}
+								onTitlesChange={(value) => {
+									setActive(null);
+									setTitles(value);
+								}}
 							/>
 							<CheckboxField
 								checked={replace()}
 								label={t("transfer.replaceOneWay")}
-								onChange={setReplace}
+								onChange={(value) => {
+									setActive(null);
+									setReplace(value);
+								}}
 							/>
 						</div>
 					</PeerBindingBar>

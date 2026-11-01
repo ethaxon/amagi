@@ -1,5 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/solid-query";
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { useNavigate, useSearch } from "@tanstack/solid-router";
+import { type } from "arktype";
+import { createMemo, For, Show } from "solid-js";
 import {
 	AppCoreExternalImportFormat,
 	apiSyncPeersQueryKey,
@@ -12,16 +14,28 @@ import { SegmentedControl } from "../../../components/ui/segmented-control";
 import { type SimpleMessageKey, useI18n } from "../../../i18n";
 import { SyncDirection } from "../../../sync";
 import { PeerTemplate, peerFromTemplate } from "../../../sync-peer";
+import { draftSchema, useDraft, useViewState } from "../../../view-session";
 import { peerLabels } from "../-peer-labels";
 import { PeerTreeTransfer } from "./-peer-tree-transfer";
 import type { BookmarkTree } from "./-tree-model";
 
+const newPeerSchema = draftSchema({
+	template: type.enumerated(...Object.values(PeerTemplate)),
+	name: "string",
+});
+const metadataSchema = draftSchema({
+	name: "string",
+	declaredBrowser: "string",
+	profileLabel: "string",
+	deviceLabel: "string",
+	notes: "string",
+});
 const directionOptions = [
 	{ value: SyncDirection.Push, label: "libraries.import" },
 	{ value: SyncDirection.Pull, label: "libraries.export" },
 ] as const;
 
-const ImportFormat = {
+export const ImportFormat = {
 	...DocumentFormat,
 	...AppCoreExternalImportFormat,
 } as const;
@@ -72,31 +86,44 @@ const importFormatOrder = Object.values(ImportFormat);
 
 interface FileTransferProps {
 	libraryId: string;
-	folderId: string;
 	tree: BookmarkTree;
 	onPlanApplied: () => Promise<void>;
 }
 
-/** Contents of the import and export dialog. Failures stay inside it, where a toast would be covered. */
+/** Failures show beside what caused them, and stay until it is tried again. */
 export function FileTransfer(props: FileTransferProps) {
 	const { t } = useI18n();
-	const [direction, setDirection] = createSignal<SyncDirection>(
-		SyncDirection.Push,
-	);
-
-	const [outputFormat, setOutputFormat] = createSignal<DocumentFormat>(
-		DocumentFormat.NetscapeHtml,
-	);
-	const [selectedFormat, setSelectedFormat] = createSignal<ImportFormat>(
-		ImportFormat.NetscapeHtml,
-	);
+	const newPeer = useDraft(() => ({
+		key: "new-peer",
+		schema: newPeerSchema,
+		base: {
+			template: PeerTemplate.Safari as PeerTemplate,
+			name: PeerTemplate.Safari as string,
+		},
+	}));
+	const search = useSearch({ from: "/_app/libraries/$libraryId/transfer" });
+	const navigate = useNavigate({ from: "/libraries/$libraryId/transfer" });
+	const update = (patch: Partial<ReturnType<typeof search>>) =>
+		void navigate({
+			replace: true,
+			search: (current) => ({ ...current, ...patch }),
+		});
+	const direction = () => search().direction ?? SyncDirection.Push;
+	const outputFormat = () =>
+		search().outputFormat ?? DocumentFormat.NetscapeHtml;
+	const selectedFormat = () =>
+		search().inputFormat ?? ImportFormat.NetscapeHtml;
+	const folderId = () => {
+		const id = search().folderId;
+		if (id === undefined) return props.tree.root?.id ?? "";
+		const target = props.tree.get(id);
+		return target?.nodeType === "folder" && !target.isDeleted ? id : "";
+	};
 	const services = useAppServices();
 	const { presentation } = services.hostConfig;
-	const [selectedPeerId, selectPeer] = createSignal("");
-	const [template, setTemplate] = createSignal<PeerTemplate>(
-		PeerTemplate.Safari,
-	);
-	const [name, setName] = createSignal<string>(PeerTemplate.Safari);
+	const selectedPeerId = () => search().peerId ?? "";
+	const [template, setTemplate] = newPeer.field("template");
+	const [name, setName] = newPeer.field("name");
 	const peers = useQuery(() => {
 		const client = services.apiClient();
 		return {
@@ -119,8 +146,9 @@ export function FileTransfer(props: FileTransferProps) {
 			return client.createPeer(input);
 		},
 		onSuccess: async (peer) => {
+			newPeer.reset();
 			await peers.refetch();
-			selectPeer(peer.id);
+			update({ peerId: peer.id });
 		},
 	}));
 
@@ -129,19 +157,6 @@ export function FileTransfer(props: FileTransferProps) {
 			const host = services.localBookmarkSync;
 			if (!host?.bindLocalPeer) throw new Error("Local bookmarks unavailable");
 			await host.bindLocalPeer(id);
-		},
-		onSuccess: async () => {
-			await peers.refetch();
-		},
-	}));
-	const edit = useMutation(() => ({
-		mutationFn: async (options: {
-			peerId: string;
-			input: import("../../../api-client").PeerUpdate;
-		}) => {
-			const client = services.apiClient();
-			if (!client) throw new Error("API client unavailable");
-			await client.updatePeer(options);
 		},
 		onSuccess: async () => {
 			await peers.refetch();
@@ -156,8 +171,10 @@ export function FileTransfer(props: FileTransferProps) {
 					class="select w-full"
 					value={selectedPeerId()}
 					onChange={(e) => {
-						selectPeer(e.currentTarget.value);
-						setDirection(SyncDirection.Push);
+						update({
+							peerId: e.currentTarget.value || undefined,
+							direction: undefined,
+						});
 					}}
 					disabled={create.isPending}
 				>
@@ -172,96 +189,147 @@ export function FileTransfer(props: FileTransferProps) {
 				{(error) => <p role="alert">{error().message}</p>}
 			</Show>
 			<Show keyed when={peers.data?.find((p) => p.id === selectedPeerId())}>
-				{(peer) => (
-					<>
-						<Show
-							when={services.localBookmarkSync?.bindLocalPeer && !peer.spokeId}
-						>
-							<button
-								type="button"
-								class="btn btn-sm"
-								disabled={bind.isPending}
-								onClick={() => void bind.mutate(peer.id).catch(() => {})}
+				{(peer) => {
+					const metadataDraft = useDraft(() => ({
+						key: ["peer-metadata", peer.id],
+						schema: metadataSchema,
+						base: {
+							name: peer.displayName,
+							declaredBrowser: peer.metadata.declaredBrowser ?? "",
+							profileLabel: peer.metadata.profileLabel ?? "",
+							deviceLabel: peer.metadata.deviceLabel ?? "",
+							notes: peer.metadata.notes ?? "",
+						},
+					}));
+					const [expanded, setExpanded] = useViewState(() => ({
+						key: ["edit-peer", peer.id],
+						initial: false,
+						schema: type("boolean"),
+					}));
+					const edit = useMutation(() => ({
+						mutationFn: async (options: {
+							peerId: string;
+							input: import("../../../api-client").PeerUpdate;
+						}) => {
+							const client = services.apiClient();
+							if (!client) throw new Error("API client unavailable");
+							await client.updatePeer(options);
+						},
+						onSuccess: async () => {
+							metadataDraft.reset();
+							await peers.refetch();
+						},
+					}));
+					return (
+						<>
+							<Show
+								when={
+									services.localBookmarkSync?.bindLocalPeer && !peer.spokeId
+								}
 							>
-								{t("transfer.bindLocal")}
-							</button>
-							<Show when={bind.error}>
-								{(error) => <p role="alert">{error().message}</p>}
-							</Show>
-						</Show>
-						<details>
-							<summary>{t("transfer.editPeer")}</summary>
-							<form
-								class="control-stack"
-								onSubmit={(event) => {
-									event.preventDefault();
-									const data = new FormData(event.currentTarget);
-									const field = (key: string) =>
-										String(data.get(key) ?? "").trim() || null;
-									const name = field("name");
-									void edit
-										.mutate({
-											peerId: peer.id,
-											input: {
-												action: "setMetadata",
-												...(name && name !== peer.displayName ? { name } : {}),
-												metadata: {
-													declaredBrowser: field("declaredBrowser"),
-													profileLabel: field("profileLabel"),
-													deviceLabel: field("deviceLabel"),
-													notes: field("notes"),
-												},
-											},
-										})
-										.catch(() => {});
-								}}
-							>
-								<Field for="edit-peer-name" label={t("transfer.peerName")}>
-									<input
-										id="edit-peer-name"
-										class="input w-full"
-										name="name"
-										value={peer.displayName}
-										maxlength={80}
-										required
-									/>
-								</Field>
-								<For
-									each={
-										[
-											["declaredBrowser", "transfer.declaredBrowser"],
-											["profileLabel", "transfer.profileLabel"],
-											["deviceLabel", "transfer.deviceLabel"],
-											["notes", "transfer.notes"],
-										] as const
-									}
-								>
-									{([key, label]) => (
-										<Field for={`edit-peer-${key}`} label={t(label)}>
-											<input
-												class="input w-full"
-												id={`edit-peer-${key}`}
-												name={key}
-												value={peer.metadata[key] ?? ""}
-												maxlength={key === "notes" ? 2048 : 80}
-											/>
-										</Field>
-									)}
-								</For>
 								<button
-									type="submit"
+									type="button"
 									class="btn btn-sm"
-									disabled={edit.isPending}
+									disabled={bind.isPending}
+									onClick={() => void bind.mutate(peer.id).catch(() => {})}
 								>
-									{t("sync.save")}
+									{t("transfer.bindLocal")}
 								</button>
-								<Show when={edit.error}>
+								<Show when={bind.error}>
 									{(error) => <p role="alert">{error().message}</p>}
 								</Show>
-							</form>
-						</details>
-					</>
-				)}
+							</Show>
+							<details
+								open={expanded()}
+								onToggle={(event) => setExpanded(event.currentTarget.open)}
+							>
+								<summary>{t("transfer.editPeer")}</summary>
+								<form
+									class="control-stack"
+									onSubmit={(event) => {
+										event.preventDefault();
+										const values = metadataDraft.values();
+										const field = (key: keyof typeof values) =>
+											values[key].trim() || null;
+										const name = field("name");
+										void edit
+											.mutate({
+												peerId: peer.id,
+												input: {
+													action: "setMetadata",
+													...(name && name !== peer.displayName
+														? { name }
+														: {}),
+													metadata: {
+														declaredBrowser: field("declaredBrowser"),
+														profileLabel: field("profileLabel"),
+														deviceLabel: field("deviceLabel"),
+														notes: field("notes"),
+													},
+												},
+											})
+											.catch(() => {});
+									}}
+								>
+									<Field for="edit-peer-name" label={t("transfer.peerName")}>
+										<input
+											id="edit-peer-name"
+											class="input w-full"
+											name="name"
+											value={metadataDraft.values().name}
+											onInput={(event) =>
+												metadataDraft.change({
+													name: event.currentTarget.value,
+												})
+											}
+											disabled={edit.isPending}
+											maxlength={80}
+											required
+										/>
+									</Field>
+									<For
+										each={
+											[
+												["declaredBrowser", "transfer.declaredBrowser"],
+												["profileLabel", "transfer.profileLabel"],
+												["deviceLabel", "transfer.deviceLabel"],
+												["notes", "transfer.notes"],
+											] as const
+										}
+									>
+										{([key, label]) => (
+											<Field for={`edit-peer-${key}`} label={t(label)}>
+												<input
+													class="input w-full"
+													id={`edit-peer-${key}`}
+													name={key}
+													value={metadataDraft.values()[key]}
+													onInput={(event) =>
+														metadataDraft.change({
+															[key]: event.currentTarget.value,
+														})
+													}
+													disabled={edit.isPending}
+													maxlength={key === "notes" ? 2048 : 80}
+												/>
+											</Field>
+										)}
+									</For>
+									<button
+										type="submit"
+										class="btn btn-sm"
+										disabled={edit.isPending}
+									>
+										{t("sync.save")}
+									</button>
+									<Show when={edit.error}>
+										{(error) => <p role="alert">{error().message}</p>}
+									</Show>
+								</form>
+							</details>
+						</>
+					);
+				}}
 			</Show>
 
 			<Show when={selectedPeerId() === "new"}>
@@ -330,15 +398,29 @@ export function FileTransfer(props: FileTransferProps) {
 				</form>
 			</Show>
 			<Show
+				when={
+					selectedPeerId() &&
+					selectedPeerId() !== "new" &&
+					peers.isSuccess &&
+					!peers.data?.some((peer) => peer.id === selectedPeerId())
+				}
+			>
+				<p role="alert">{t("transfer.peerMissing")}</p>
+			</Show>
+			<Show
 				keyed
-				when={selectedPeerId() === "new" ? null : selectedPeerId() || "file"}
+				when={
+					selectedPeerId()
+						? peers.data?.find((p) => p.id === selectedPeerId())?.id
+						: "file"
+				}
 			>
 				{(peer) => (
 					<>
 						<SegmentedControl
 							legend={t("common.direction")}
 							name="peer-transfer-direction"
-							onChange={setDirection}
+							onChange={(direction) => update({ direction })}
 							options={[
 								...directionOptions,
 								{
@@ -351,7 +433,7 @@ export function FileTransfer(props: FileTransferProps) {
 							}))}
 							value={direction()}
 						/>
-						<div class="grid items-start gap-3 @min-[22rem]/dialog:grid-cols-2">
+						<div class="grid items-start gap-3 @min-[22rem]/transfer:grid-cols-2">
 							<Field
 								for="transfer-format"
 								label={t("libraries.format")}
@@ -365,7 +447,7 @@ export function FileTransfer(props: FileTransferProps) {
 										const value = importFormatOrder.find(
 											(f) => f === event.currentTarget.value,
 										);
-										if (value) setSelectedFormat(value);
+										if (value) update({ inputFormat: value });
 									}}
 								>
 									<For each={importFormatOrder}>
@@ -387,7 +469,7 @@ export function FileTransfer(props: FileTransferProps) {
 										const next = Object.values(DocumentFormat).find(
 											(f) => f === e.currentTarget.value,
 										);
-										if (next) setOutputFormat(next);
+										if (next) update({ outputFormat: next });
 									}}
 								>
 									<For each={Object.values(DocumentFormat)}>
@@ -431,7 +513,8 @@ export function FileTransfer(props: FileTransferProps) {
 								});
 							}}
 							libraryId={props.libraryId}
-							folderId={props.folderId}
+							folderId={folderId()}
+							onFolderChange={(folderId) => update({ folderId })}
 							tree={props.tree}
 							onApplied={props.onPlanApplied}
 						/>

@@ -240,7 +240,7 @@ describe("Recent previews", () => {
 			name: "Recent previews",
 		});
 		expect(await within(section).findByText("history is down")).toBeTruthy();
-		expect(screen.getByRole("heading", { name: "Rules" })).toBeTruthy();
+		expect(await screen.findByRole("heading", { name: "Rules" })).toBeTruthy();
 		fireEvent.click(within(section).getByRole("button", { name: "Retry" }));
 		expect(await within(section).findByText("Applied")).toBeTruthy();
 	});
@@ -405,7 +405,7 @@ describe("Deleting a sync profile", () => {
 			id,
 		}));
 		const app = await renderApp({
-			path: "/sync?profileId=profile-2",
+			path: "/sync/profile-2",
 			client: {
 				listSyncProfiles: async () => [profile, laptop],
 				deleteSyncProfile,
@@ -421,13 +421,13 @@ describe("Deleting a sync profile", () => {
 			within(dialog).getByRole("button", { name: "Delete profile" }),
 		);
 		await vi.waitFor(() =>
-			expect(screen.queryByRole("button", { name: "Laptop" })).toBeNull(),
+			expect(app.history.location.pathname).toBe("/sync/profile-1"),
 		);
 		expect(deleteSyncProfile).toHaveBeenCalledWith("profile-2");
+		expect(screen.queryByRole("link", { name: "Laptop" })).toBeNull();
 		expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe(
 			"Desktop browsers",
 		);
-		await vi.waitFor(() => expect(app.history.location.search).toBe(""));
 		expect(toastMock.success).toHaveBeenCalledWith(
 			"Deleted sync profile Laptop.",
 		);
@@ -476,18 +476,18 @@ describe("Scheduled profiles", () => {
 			client: { listSyncProfiles: async () => [profile], createSyncProfile },
 		});
 		await screen.findByRole("heading", { name: "Rules" });
-		fireEvent.click(screen.getByRole("button", { name: "New profile" }));
-		const dialog = await screen.findByRole("dialog");
-		input(within(dialog).getByLabelText("Name"), "Laptop");
-		expect(within(dialog).queryByLabelText(/Schedule interval/)).toBeNull();
-		fireEvent.click(within(dialog).getByRole("radio", { name: "Scheduled" }));
-		const interval = await within(dialog).findByLabelText<HTMLInputElement>(
+		fireEvent.click(screen.getByRole("link", { name: "New profile" }));
+		const create = await screen.findByRole<HTMLButtonElement>("button", {
+			name: "Create profile",
+		});
+		expect(app.history.location.pathname).toBe("/sync/new");
+		input(screen.getByLabelText("Name"), "Laptop");
+		expect(screen.queryByLabelText(/Schedule interval/)).toBeNull();
+		fireEvent.click(screen.getByRole("radio", { name: "Scheduled" }));
+		const interval = await screen.findByLabelText<HTMLInputElement>(
 			"Schedule interval (minutes)",
 		);
 		expect(interval.value).toBe("30");
-		const create = within(dialog).getByRole<HTMLButtonElement>("button", {
-			name: "Create profile",
-		});
 		for (const value of ["4", "1441", "7.5", ""]) {
 			input(interval, value);
 			await vi.waitFor(() => expect(create.disabled).toBe(true));
@@ -505,6 +505,7 @@ describe("Scheduled profiles", () => {
 			}),
 		);
 		expect(await screen.findByText("Scheduled, every 45 min")).toBeTruthy();
+		expect(app.history.location.pathname).toBe("/sync/profile-2");
 		expect(app.solidDiagnostics()).toEqual([]);
 	});
 
@@ -516,7 +517,7 @@ describe("Scheduled profiles", () => {
 			}),
 		);
 		const app = await renderApp({
-			path: "/sync?profileId=profile-2",
+			path: "/sync/profile-2",
 			client: {
 				listSyncProfiles: async () => [profile, other],
 				updateSyncProfile,
@@ -573,7 +574,7 @@ describe("Scheduled profiles", () => {
 
 	it("keeps the only enabled manual profile manual", async () => {
 		await renderApp({
-			path: "/sync?profileId=profile-1",
+			path: "/sync/profile-1",
 			client: { listSyncProfiles: async () => [profile, scheduled] },
 		});
 		expect(
@@ -588,7 +589,7 @@ describe("Scheduled profiles", () => {
 
 	it("explains last_enabled_manual_profile when the server refuses the switch", async () => {
 		await renderApp({
-			path: "/sync?profileId=profile-2",
+			path: "/sync/profile-2",
 			client: {
 				listSyncProfiles: async () => [profile, other],
 				updateSyncProfile: async () => {
@@ -701,9 +702,9 @@ describe("Projection simulator", () => {
 	const vault = {
 		...testLibrary,
 		id: "vault",
-		kind: "vault",
+		kind: "vault" as const,
 		name: "Secrets",
-		unlocked: false,
+		unlocked: false as const,
 		unlockSessionId: null,
 		expiresAt: null,
 		authMethod: null,

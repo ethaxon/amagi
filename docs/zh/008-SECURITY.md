@@ -249,7 +249,9 @@ WebAuthn 挑战、TOTP 配置会话与统一 `stepUpToken` 保存在发起请求
 
 ## 6. Vault 访问控制
 
-树、节点、元数据、批量创建、库 revision feed，以及启用 Vault 的搜索和 URL 查重，都要求基础认证及目标库的有效 unlock session。会话按用户和库隔离。普通库列表、默认搜索和 URL 查重、Sync 和 HTML 导入导出排除 Vault 内容，扩展不得在普通本地状态中持久化 Vault 内容。
+树、节点、元数据、批量创建、库 revision feed，以及启用 Vault 的搜索和 URL 查重，都要求基础认证及目标库的有效 unlock session。会话绑定用户、库和 `X-Amagi-Vault-Context`。该随机 UUID 只保存在客户端页面内存中，不写入 URL、视图快照或审计事件。重载页面或重新登录需要再次解锁。令牌续期保留上下文。普通库列表、默认搜索和 URL 查重、Sync 和 HTML 导入导出排除 Vault 内容，扩展不得在普通本地状态中持久化 Vault 内容。
+
+OIDC 主体可用于区分草稿归属。同一主体可同时登录多个页面或设备。SecurityDept 的 token-set 快照没有必备且跨令牌续期稳定的登录会话 ID。客户端的登录代次只隔离本地缓存，服务端独立校验私密库解锁上下文。
 
 `vault.unlock_ttl_seconds` 默认 900 秒，可配置为 60–3600 秒。过期、撤销或首次访问时需要重新通过 Passkey、TOTP 或一次性恢复码解锁。主动锁定撤销当前用户在该库的全部有效解锁会话。
 

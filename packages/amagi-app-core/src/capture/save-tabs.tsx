@@ -12,16 +12,13 @@ import {
 import {
 	type AppCoreBatchCreateNodesInput,
 	BATCH_CREATE_NODES_LIMIT,
-} from "../../../api-client";
-import type {
-	AppCoreCapturedPage,
-	AppCoreTabCaptureClient,
-} from "../../../capture";
-import { CheckboxField, Field } from "../../../components/ui/field";
-import { Notice, NoticeTone } from "../../../components/ui/notice";
-import { useI18n } from "../../../i18n";
-import { urlHost } from "../libraries/-tree-model";
-import { sessionFolderTitle } from "./capture-model";
+} from "../api-client";
+import { urlHost } from "../bookmarks/url";
+import { CheckboxField, Field } from "../components/ui/field";
+import { Notice, NoticeTone } from "../components/ui/notice";
+import { useI18n } from "../i18n";
+import { sessionFolderTitle } from "./draft";
+import type { AppCoreCapturedPage, AppCoreTabCaptureClient } from "./index";
 
 /** Contents of the dialog that saves what is open in this window. */
 export function SaveTabs(props: {

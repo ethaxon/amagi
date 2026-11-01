@@ -313,7 +313,7 @@ describe("Restoring deleted items", () => {
 			nodes: structuredClone(nodes),
 		}));
 		const app = await renderApp({
-			path: "/libraries?folderId=dev&nodeId=gone&deleted=true",
+			path: "/libraries/library/dev?nodeId=gone&deleted=true",
 			client: {
 				getLibraryTree,
 				restoreNode: async (id) =>
@@ -356,7 +356,7 @@ describe("Restoring deleted items", () => {
 			return current.find((node) => node.id === "attic") ?? nodes[0];
 		});
 		const app = await renderApp({
-			path: "/libraries?folderId=dev&nodeId=attic&deleted=true",
+			path: "/libraries/library/dev?nodeId=attic&deleted=true",
 			client: { getLibraryTree, restoreNode },
 		});
 		fireEvent.click(await button("Restore folder & contents"));
@@ -390,7 +390,7 @@ describe("Batch changes on the route", () => {
 			},
 		);
 		const app = await renderApp({
-			path: "/libraries?folderId=dev",
+			path: "/libraries/library/dev",
 			client: {
 				getLibraryTree: async () => ({
 					library: testLibrary,
@@ -431,7 +431,7 @@ describe("Batch changes on the route", () => {
 			}),
 		);
 		await renderApp({
-			path: "/libraries?folderId=dev&nodeId=a",
+			path: "/libraries/library/dev?nodeId=a",
 			client: {
 				getLibraryTree: async () => ({ library: testLibrary, nodes }),
 				batchNodes,

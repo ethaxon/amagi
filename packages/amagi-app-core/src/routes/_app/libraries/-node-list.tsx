@@ -8,10 +8,11 @@ import {
 	Show,
 } from "solid-js";
 import type { AppCoreBookmarkNodeView } from "../../../api-client";
+import { urlHost } from "../../../bookmarks/url";
 import { useI18n } from "../../../i18n";
 import { NodeTile } from "./-node-glyph";
 import { StarMark, TagLine } from "./-node-meta";
-import { type BookmarkTree, displayTitle, urlHost } from "./-tree-model";
+import { type BookmarkTree, displayTitle } from "./-tree-model";
 
 export function NodeList(props: {
 	tree: BookmarkTree;

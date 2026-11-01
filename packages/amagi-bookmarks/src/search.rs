@@ -46,6 +46,7 @@ impl BookmarkService {
             owner_user_id.into(),
             library_id.into(),
             include_vault.into(),
+            self.vault_context().map(|id| id.to_string()).into(),
             terms.into(),
             query.starred.into(),
             limit.into(),
@@ -78,6 +79,7 @@ impl BookmarkService {
                     owner_user_id.into(),
                     library_id.into(),
                     query.include_vault.unwrap_or_default().into(),
+                    self.vault_context().map(|id| id.to_string()).into(),
                     normalized_url.clone().into(),
                 ],
             ))
@@ -192,6 +194,19 @@ fn decode_match(row: &QueryResult) -> BookmarkResult<Option<BookmarkSearchHit>> 
     };
     Ok(Some(BookmarkSearchHit {
         node: node_view(node, meta),
+        library_kind: match row
+            .try_get::<String>("", "library_kind")
+            .map_err(decode_error)?
+            .as_str()
+        {
+            "vault" => crate::LibraryKind::Vault,
+            "normal" => crate::LibraryKind::Normal,
+            _ => {
+                return Err(BookmarkError::DatabaseQuery {
+                    action: "decode library kind",
+                });
+            }
+        },
         library_name: row.try_get("", "library_name").map_err(decode_error)?,
         path: row.try_get("", "path").map_err(decode_error)?,
     }))
@@ -201,7 +216,7 @@ const VISIBLE_LIBRARIES_SQL: &str = "
 WITH RECURSIVE vault_access AS MATERIALIZED (
     SELECT l.id, EXISTS (
         SELECT FROM vault_unlock_sessions s
-        WHERE s.user_id = $1 AND s.library_id = l.id
+        WHERE s.user_id = $1 AND s.library_id = l.id AND s.auth_context_json->>'vaultContext' = $4::text
           AND s.revoked_at IS NULL AND s.expires_at > statement_timestamp()
     ) AS unlocked
     FROM libraries l
@@ -213,7 +228,7 @@ vault_guard AS (
     FROM vault_access
 ),
 owned_libraries AS (
-    SELECT id, name FROM libraries
+    SELECT id, name, kind FROM libraries
     WHERE owner_user_id = $1 AND ($2::uuid IS NULL OR id = $2)
       AND (kind = 'normal' OR id IN (SELECT id FROM vault_access WHERE unlocked))
 ),";
@@ -229,7 +244,7 @@ fn build_search_page_sql(filter_by_tags: bool) -> String {
         "LEFT JOIN bookmark_meta m ON m.node_id = n.id"
     };
     let tag_filter = if filter_by_tags {
-        "      AND m.tags @> $9::text[]\n"
+        "      AND m.tags @> $10::text[]\n"
     } else {
         ""
     };
@@ -240,7 +255,7 @@ folders AS (
     SELECT n.id, n.library_id, ARRAY[l.name] AS path
     FROM owned_libraries l
     JOIN bookmark_nodes n ON n.library_id = l.id
-    WHERE $8::boolean AND n.parent_id IS NULL AND n.node_type = 'folder' AND NOT n.is_deleted
+    WHERE $9::boolean AND n.parent_id IS NULL AND n.node_type = 'folder' AND NOT n.is_deleted
     UNION ALL
     SELECT n.id, n.library_id, array_append(f.path, n.title)
     FROM folders f
@@ -249,7 +264,7 @@ folders AS (
 ),
 terms AS MATERIALIZED (
     SELECT lower(term) AS needle, plainto_tsquery('simple', term) AS tsquery, ordinal
-    FROM unnest($4::text[]) WITH ORDINALITY AS input(term, ordinal)
+    FROM unnest($5::text[]) WITH ORDINALITY AS input(term, ordinal)
 ),
 title_hits AS (
     SELECT n.id, array_agg(t.ordinal) AS terms
@@ -270,7 +285,7 @@ metadata_hits AS (
     GROUP BY m.node_id
 ),
 matched AS (
-    SELECT n.*, l.name AS library_name, f.path,
+    SELECT n.*, l.name AS library_name, l.kind AS library_kind, f.path,
            m.description, m.reading_state, m.page_title, m.canonical_url, m.favicon_asset_id,
            coalesce(m.tags, '{}') AS tags,
            coalesce(m.starred, false) AS starred, hits.rank
@@ -303,13 +318,13 @@ matched AS (
         ) hit
     ) hits
     WHERE NOT n.is_deleted AND n.node_type IN ('folder', 'bookmark')
-      AND ($5::boolean IS NULL OR coalesce(m.starred, false) = $5)
+      AND ($6::boolean IS NULL OR coalesce(m.starred, false) = $6)
 ",
         tag_filter,
         "      AND hits.matches_all
 ),
 page AS (
-    SELECT * FROM matched ORDER BY rank DESC, updated_at DESC, id DESC LIMIT $6 OFFSET $7
+    SELECT * FROM matched ORDER BY rank DESC, updated_at DESC, id DESC LIMIT $7 OFFSET $8
 )
 SELECT page.*, totals.total_count, vault_guard.vault_locked
 FROM (SELECT count(*) AS total_count FROM matched) totals
@@ -329,10 +344,10 @@ static LOOKUP_BY_URL: LazyLock<String> = LazyLock::new(|| {
         VISIBLE_LIBRARIES_SQL,
         "
 candidates AS (
-    SELECT n.*, l.name AS library_name
+    SELECT n.*, l.name AS library_name, l.kind AS library_kind
     FROM owned_libraries l
     JOIN bookmark_nodes n ON n.library_id = l.id
-    WHERE n.url_normalized = $4 AND n.node_type = 'bookmark' AND NOT n.is_deleted
+    WHERE n.url_normalized = $5 AND n.node_type = 'bookmark' AND NOT n.is_deleted
 ),
 ancestors AS (
     SELECT c.id AS node_id, c.library_id, f.id AS folder_id, f.parent_id,

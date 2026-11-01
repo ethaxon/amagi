@@ -850,8 +850,12 @@ async fn enrichment_and_assets_use_owner_rls_and_the_http_contract() {
         .unwrap();
     let library_id = library.library.id.parse().unwrap();
     let root_id = library.nodes[0].id.parse().unwrap();
-    let create = |user, library_id, root_id, url: &'static str| {
-        let service = state.bookmarks.clone();
+    let context = Uuid::now_v7();
+    let create_with = |service: amagi_bookmarks::BookmarkService,
+                       user,
+                       library_id,
+                       root_id,
+                       url: &'static str| {
         async move {
             service
                 .create_node(
@@ -869,6 +873,9 @@ async fn enrichment_and_assets_use_owner_rls_and_the_http_contract() {
                 .unwrap()
                 .id
         }
+    };
+    let create = |user, library_id, root_id, url| {
+        create_with(state.bookmarks.clone(), user, library_id, root_id, url)
     };
     let node = create(owner, library_id, root_id, "https://example.test/page").await;
     let second = create(owner, library_id, root_id, "https://example.test/page").await;
@@ -1424,7 +1431,7 @@ async fn enrichment_and_assets_use_owner_rls_and_the_http_contract() {
         id: Set(Uuid::now_v7()),
         user_id: Set(owner),
         library_id: Set(vault_id),
-        auth_context_json: Set(json!({"authMethod":"webauthn"})),
+        auth_context_json: Set(json!({"authMethod":"webauthn","vaultContext":context})),
         expires_at: Set((chrono::Utc::now() + chrono::Duration::minutes(5)).fixed_offset()),
         ..Default::default()
     }
@@ -1432,8 +1439,14 @@ async fn enrichment_and_assets_use_owner_rls_and_the_http_contract() {
     .await
     .unwrap();
     txn.commit().await.unwrap();
-    let vault_tree = state.bookmarks.tree(owner, vault_id).await.unwrap();
-    let private = create(
+    let vault_tree = state
+        .bookmarks
+        .for_vault(context)
+        .tree(owner, vault_id)
+        .await
+        .unwrap();
+    let private = create_with(
+        state.bookmarks.for_vault(context),
         owner,
         vault_id,
         vault_tree.nodes[0].id.parse().unwrap(),
@@ -1445,7 +1458,11 @@ async fn enrichment_and_assets_use_owner_rls_and_the_http_contract() {
         if !unlocked {
             state.vault_auth.lock(owner, vault_id).await.unwrap();
             assert!(matches!(
-                state.bookmarks.tree(owner, vault_id).await,
+                state
+                    .bookmarks
+                    .for_vault(context)
+                    .tree(owner, vault_id)
+                    .await,
                 Err(BookmarkError::VaultUnlockRequired)
             ));
         }

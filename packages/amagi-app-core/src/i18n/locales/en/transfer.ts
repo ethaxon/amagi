@@ -1,4 +1,7 @@
 export const enTransfer = {
+	"transfer.folderMissing":
+		"This folder is unavailable. Choose another folder.",
+	"transfer.peerMissing": "This peer is unavailable. Choose another peer.",
 	"transfer.incompleteReplace":
 		"Some input rows could not be read. Resolve the warnings before replacing destination contents.",
 	"transfer.replaceDestination":

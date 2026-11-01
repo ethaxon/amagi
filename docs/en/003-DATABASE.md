@@ -474,6 +474,8 @@ Index recommendations:
 
 ### 7.1 `vault_unlock_sessions`
 
+`auth_context_json.vaultContext` holds the random UUID supplied at unlock. Protected reads and writes match this value, the user, the library and the validity period. Explicit locking revokes all contexts for that user and library.
+
 Sessions bind `user_id` to `library_id`. The `vault_unlock_sessions_owner_isolation` policy checks both user and library ownership. Access requires `revoked_at IS NULL AND expires_at > statement_timestamp()`. The lookup index uses `(user_id, library_id, expires_at)`.
 
 A WebAuthn unlock records `auth_context_json.authMethod = "webauthn"`, `acr = "phr"`, `amr = ["hwk", "user"]`; a TOTP unlock records `authMethod = "totp"`, `acr = "aal2"`, `amr = ["otp"]`; and a recovery-code unlock records `authMethod = "recovery_code"`, `acr = "aal2"`, `amr = ["recovery"]`, along with creation and expiration timestamps. Locking sets `revoked_at` on every active session for the user and library.

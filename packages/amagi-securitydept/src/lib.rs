@@ -9,7 +9,7 @@ pub use model::{
     SecurityDeptAccessTokenSubstrateConfig, SecurityDeptBackendOidcConfig,
     SecurityDeptFrontendOidcConfig, SecurityDeptHttpResponse, SecurityDeptOidcGateway,
     SecurityDeptOidcSharedConfig, SecurityDeptOidcSourceEntry, SecurityDeptOidcSourceHostConfig,
-    VerifiedBearerPrincipalFacts, VerifiedOidcUserInfo,
+    VerifiedBearerPrincipalFacts,
 };
 pub use paths::{
     backend_oidc_redirect_path, frontend_oidc_config_projection_path, frontend_oidc_redirect_path,
@@ -20,7 +20,7 @@ pub use securitydept_core::{
         backend_oidc_mode::{
             BackendOidcModeAuthorizeQuery, BackendOidcModeMetadataRedemptionRequest,
             BackendOidcModeMetadataRedemptionResponse, BackendOidcModeRefreshPayload,
-            BackendOidcModeUserInfoRequest,
+            BackendOidcModeUserInfoRequest, BackendOidcModeUserInfoResponse,
         },
         frontend_oidc_mode::FrontendOidcModeConfigProjection,
     },

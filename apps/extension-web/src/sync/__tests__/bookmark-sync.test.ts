@@ -11,6 +11,7 @@ import {
 	type LocalSyncDependencies,
 	listSyncBindings,
 	previewLocalSyncPlan,
+	reopenLocalSyncPlan,
 	runScheduledSync,
 	type SyncAckPlanRequest,
 	SyncApiError,
@@ -761,6 +762,44 @@ describe("merge plans", () => {
 		).rejects.toMatchObject({ code: SyncErrorCode.InvalidLocalPlan });
 		expect(fake.calls).toEqual([]);
 		expect(api.ackSyncPlan).not.toHaveBeenCalled();
+	});
+
+	it("reopens a current preview without applying it and rejects either side changing", async () => {
+		const { api, fake, sync } = setup();
+		await previewLocalSyncPlan({ ...sync, binding });
+		let clock = plan.remoteClock;
+		const options = {
+			...sync,
+			binding,
+			planId: plan.planId,
+			api: {
+				...api,
+				startSession: async (request: { peerId: string }) => ({
+					...(await api.startSession(request)),
+					libraries: [
+						{
+							id: binding.libraryId,
+							name: "Library",
+							kind: "normal",
+							projection: "include",
+							currentRevisionClock: clock,
+						},
+					],
+				}),
+			},
+		};
+		const current = {
+			...plan,
+			expiresAt: Temporal.Now.instant().add({ minutes: 5 }).toString(),
+		};
+		api.getSyncPlan.mockResolvedValue(current);
+		expect(await reopenLocalSyncPlan(options)).toEqual(current);
+		clock++;
+		expect(await reopenLocalSyncPlan(options)).toBeNull();
+		clock--;
+		await fake.update("11", { title: "Changed" });
+		expect(await reopenLocalSyncPlan(options)).toBeNull();
+		expect(api.applySyncPlan).not.toHaveBeenCalled();
 	});
 
 	it("applies nothing when the bookmarks changed after the preview", async () => {

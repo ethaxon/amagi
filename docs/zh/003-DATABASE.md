@@ -474,6 +474,8 @@ PostgreSQL 缓存通过校验的光栅图标。字段包括 `id uuid primary key
 
 ### 7.1 `vault_unlock_sessions`
 
+`auth_context_json.vaultContext` 记录解锁时的随机 UUID。受保护的读取与写入同时匹配该值、用户、库与授权有效期。主动锁定按用户和库撤销所有上下文的授权。
+
 会话关联 `user_id` 和 `library_id`，由 `vault_unlock_sessions_owner_isolation` 同时约束用户和库的归属。仅 `revoked_at IS NULL AND expires_at > statement_timestamp()` 的会话允许访问。索引使用 `(user_id, library_id, expires_at)`。
 
 WebAuthn 解锁记录 `auth_context_json.authMethod = "webauthn"`、`acr = "phr"`、`amr = ["hwk", "user"]`；TOTP 解锁记录 `authMethod = "totp"`、`acr = "aal2"`、`amr = ["otp"]`；恢复码解锁记录 `authMethod = "recovery_code"`、`acr = "aal2"`、`amr = ["recovery"]`，均记录创建与过期时间。主动锁定为当前用户在该库的全部有效会话写入 `revoked_at`。
